@@ -8,6 +8,8 @@ Nothing in this file has been run against the real domain. The server settings i
 
 Use this if badgerstudios.net's DNS is on Cloudflare. No port forwarding, no certificate to manage, no hosting bill. The alpha is up only while the PC and both windows are running.
 
+Shortcut: get the project (`git clone https://github.com/BadgerStudios/starfall-dominion`, or unzip a release), right-click `host\setup-alpha.bat` and choose Run as administrator. It does steps 1 to 3 below except the dashboard hostname, asking for the tunnel token, then starts the server. It has never been run on Windows; the manual steps follow in case it fails.
+
 1. Install Node.js 22.5 or newer and `cloudflared`.
 2. Double-click `host\start-public-alpha.bat`. It listens on port 8787, caps the alpha at 100 accounts and reads visitor addresses from the tunnel's headers.
 3. Lucid has created a tunnel in the Cloudflare dashboard (Zero Trust, Networks, Tunnels). Install its connector as a Windows service, once, from a terminal opened as Administrator. The token is on the tunnel's page in the dashboard; it is a secret, so it is not written in this repository:
