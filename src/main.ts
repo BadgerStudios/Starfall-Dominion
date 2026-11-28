@@ -1,0 +1,356 @@
+import './ui/style.css';
+import { isMuted, setMuted, unlockAudio } from './audio/sound';
+import { CONTENT_VERSION } from './content';
+import '@fontsource/marcellus/latin-400.css';
+import '@fontsource/barlow/latin-400.css';
+import '@fontsource/barlow/latin-500.css';
+import '@fontsource/barlow/latin-600.css';
+import '@fontsource/barlow-semi-condensed/latin-500.css';
+import '@fontsource/barlow-semi-condensed/latin-600.css';
+import { HULLS } from './content';
+import { renderHullThumbnails } from './render/hulls';
+import { SystemView, type Quality } from './render/systemView';
+import { advance, createGame, dispatch } from './sim/engine';
+import type { Command, GameState, SimEvent } from './sim/types';
+import { Ui } from './ui/app';
+import type { Host } from './ui/state';
+
+/**
+ * Composition root. Owns the single canonical GameState, the display clock and
+ * the frame loop. The simulation only ever sees integer logical seconds; the
+ * fractional clock exists purely so the renderer can interpolate smoothly.
+ *
+ * Campaign time does not pass while the game is closed or a dialog is open -
+ * there are no idle timers to wait out in single-player.
+ */
+
+const SAVE_KEY = 'starfall-dominion.vantor.v6';
+const SCHEMA = 6;
+const QUALITY_KEY = 'starfall-dominion.quality';
+const SESSION_KEY = 'starfall-dominion.session';
+/** Seconds between state refreshes from the server while idle. */
+const POLL_SECONDS = 10;
+
+function loadGame(): GameState | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GameState>;
+    // Refuse rather than misread a save from different rules or content.
+    if (parsed.schema !== SCHEMA || parsed.contentVersion !== CONTENT_VERSION) return null;
+    if (!Array.isArray(parsed.ships) || typeof parsed.time !== 'number') return null;
+    return parsed as GameState;
+  } catch {
+    return null;
+  }
+}
+
+function saveGame(state: GameState): boolean {
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * When served as a normal site (not inside an embedding frame), register the
+ * manifest and service worker so the game installs as an app on desktop and
+ * Android and keeps working offline. The single-file build has neither file,
+ * so this quietly does nothing there.
+ */
+function installAsApp(): void {
+  const hosted = window.location.protocol === 'https:' || window.location.hostname === 'localhost';
+  if (!hosted || window.self !== window.top || !('serviceWorker' in navigator)) return;
+  fetch('./manifest.webmanifest', { method: 'HEAD' })
+    .then((res) => {
+      if (!res.ok) return;
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = './manifest.webmanifest';
+      document.head.appendChild(link);
+      return navigator.serviceWorker.register('./sw.js');
+    })
+    .catch(() => undefined);
+}
+
+function boot(): void {
+  const root = document.querySelector<HTMLElement>('#app');
+  const canvas = document.querySelector<HTMLCanvasElement>('#view');
+  const labels = document.querySelector<HTMLElement>('#labels');
+  if (!root || !canvas || !labels) throw new Error('missing root elements');
+
+  const loaded = loadGame();
+  /** The offline campaign. Kept aside, untouched, while playing online. */
+  let offlineState: GameState = loaded ?? createGame();
+  let state: GameState = offlineState;
+
+  /* Online play. The server owns the campaign; this copy is a prediction that
+     runs the same rules locally so orders feel instant, and is replaced by the
+     server's state whenever a reply arrives. */
+  const net = {
+    available: false,
+    token: '',
+    name: '',
+    queue: [] as Command[],
+    busy: false,
+    status: 'ok' as 'ok' | 'syncing' | 'reconnecting',
+    sincePoll: 0,
+  };
+  const isOnline = (): boolean => net.token !== '';
+
+  const api = async (path: string, body?: unknown, token = net.token): Promise<{ status: number; data: Record<string, unknown> }> => {
+    const res = await fetch(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    let data: Record<string, unknown> = {};
+    try {
+      data = (await res.json()) as Record<string, unknown>;
+    } catch {
+      data = {};
+    }
+    return { status: res.status, data };
+  };
+
+  const adopt = (next: unknown): void => {
+    if (typeof next !== 'object' || next === null) return;
+    state = next as GameState;
+    displayClock = state.time;
+    ui.invalidate();
+  };
+
+  const leaveOnline = (message: string): void => {
+    net.token = '';
+    net.name = '';
+    net.queue.length = 0;
+    net.status = 'ok';
+    try {
+      window.localStorage.removeItem(SESSION_KEY);
+    } catch {
+      /* nothing stored */
+    }
+    state = offlineState;
+    displayClock = state.time;
+    ui.ui.title = true;
+    ui.ui.modal = null;
+    ui.ui.drawer = null;
+    ui.ui.selectedShip = null;
+    ui.ui.selectedNode = null;
+    if (message) ui.toast(message, 'warn');
+    ui.invalidate();
+  };
+
+  /** Send queued orders one at a time; adopt the server's state once caught up. */
+  const flush = (): void => {
+    if (net.busy || !isOnline()) return;
+    const cmd = net.queue[0];
+    net.busy = true;
+    net.status = 'syncing';
+    const request = cmd ? api('./api/command', { command: cmd }) : api('./api/state');
+    request
+      .then(({ status, data }) => {
+        net.busy = false;
+        if (status === 401 || status === 403) return leaveOnline(String(data['error'] ?? 'Signed out.'));
+        if (status === 429) {
+          net.status = 'reconnecting';
+          window.setTimeout(flush, 1500);
+          return;
+        }
+        if (cmd) net.queue.shift();
+        net.status = 'ok';
+        net.sincePoll = 0;
+        if (net.queue.length > 0) return flush();
+        if (status === 200) adopt(data['state']);
+      })
+      .catch(() => {
+        net.busy = false;
+        net.status = 'reconnecting';
+        ui.invalidate();
+        window.setTimeout(flush, 3000);
+      });
+  };
+
+  const enterOnline = (token: string, name: string, next: unknown): void => {
+    net.token = token;
+    net.name = name;
+    net.queue.length = 0;
+    speed = 1;
+    try {
+      window.localStorage.setItem(SESSION_KEY, JSON.stringify({ token, name }));
+    } catch {
+      /* session will not survive a reload */
+    }
+    adopt(next);
+  };
+  let displayClock = state.time;
+  let speed = 1;
+  const hadSave = loaded !== null;
+  const persist = (): boolean => (isOnline() ? true : saveGame(state));
+  let quality: Quality = 'high';
+  try {
+    const stored = window.localStorage.getItem(QUALITY_KEY);
+    if (stored === 'performance' || stored === 'high' || stored === 'ultra') quality = stored;
+  } catch {
+    quality = 'high';
+  }
+  // Ship portraits for the interface, rendered once from the real models.
+  const thumbs = renderHullThumbnails(HULLS);
+
+  const host: Host = {
+    state: () => state,
+    send(cmd: Command): SimEvent[] {
+      const events = dispatch(state, cmd);
+      if (events.some((e) => e.type === 'rejected')) return events;
+      if (isOnline()) {
+        net.queue.push(cmd);
+        flush();
+      } else {
+        saveGame(state);
+      }
+      return events;
+    },
+    speed: () => speed,
+    setSpeed(multiplier: number): void {
+      // The shared world runs at one speed for everyone.
+      speed = isOnline() ? 1 : [0, 1, 5, 20].includes(multiplier) ? multiplier : 1;
+    },
+    newGame(): void {
+      if (isOnline()) return;
+      state = createGame((Date.now() % 2_000_000_000) | 0);
+      offlineState = state;
+      displayClock = state.time;
+      speed = 1;
+      saveGame(state);
+    },
+    save: () => persist(),
+    focusNode: (id) => view.focusOn(id),
+    muted: () => isMuted(),
+    setMuted: (value) => setMuted(value),
+    thumb: (hullId) => thumbs[hullId] ?? '',
+    quality: () => quality,
+    setQuality(next): void {
+      quality = next;
+      try {
+        window.localStorage.setItem(QUALITY_KEY, next);
+      } catch {
+        /* preference will not persist */
+      }
+      view.setQuality(next);
+    },
+    renderSize: () => view.renderSize(),
+    hasSave: () => hadSave || state.time > 0,
+    online: () => ({ available: net.available, signedIn: isOnline(), name: net.name, status: net.status }),
+    async signIn(name, password, create): Promise<string | null> {
+      try {
+        const auth = await api(create ? './api/register' : './api/login', { name, password }, '');
+        if (auth.status !== 200) return String(auth.data['error'] ?? 'Could not sign in.');
+        const token = String(auth.data['token'] ?? '');
+        const first = await api('./api/state', undefined, token);
+        if (first.status !== 200) return String(first.data['error'] ?? 'Could not load the campaign.');
+        enterOnline(token, String(auth.data['name'] ?? name), first.data['state']);
+        return null;
+      } catch {
+        return 'Cannot reach the server.';
+      }
+    },
+    signOut: () => leaveOnline(''),
+  };
+
+  const ui = new Ui(host, root);
+  const view = new SystemView(canvas, labels, {
+    onPickShip: (id) => ui.pickShip(id),
+    onPickNode: (id) => ui.pickNode(id),
+    onPickNothing: () => ui.pickNothing(),
+  });
+
+  view.setQuality(quality);
+  window.addEventListener('resize', () => view.resize());
+
+  // Browsers only allow audio after a gesture, so the first press starts it.
+  const unlock = (): void => unlockAudio();
+  window.addEventListener('pointerdown', unlock);
+  window.addEventListener('keydown', unlock);
+
+  installAsApp();
+
+  // Online play is offered only when this page is served by a game server.
+  if (window.location.protocol.startsWith('http')) {
+    api('./health', undefined, '')
+      .then(({ status, data }) => {
+        net.available = status === 200 && data['ok'] === true;
+        if (!net.available) return;
+        ui.invalidate();
+        let saved: { token?: string; name?: string } = {};
+        try {
+          saved = JSON.parse(window.localStorage.getItem(SESSION_KEY) ?? '{}') as { token?: string; name?: string };
+        } catch {
+          saved = {};
+        }
+        if (!saved.token) return;
+        const token = saved.token;
+        return api('./api/state', undefined, token).then((first) => {
+          if (first.status === 200) enterOnline(token, saved.name ?? '', first.data['state']);
+        });
+      })
+      .catch(() => undefined);
+  }
+
+  let last = performance.now();
+  let sinceSave = 0;
+
+  const frame = (now: number): void => {
+    // Clamp the step so a background tab does not fast-forward on return.
+    const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
+    last = now;
+
+    // Online, the world does not stop for a menu.
+    const effective = isOnline() ? 1 : ui.blocking() ? 0 : speed;
+    displayClock += dt * effective;
+    const target = Math.floor(displayClock);
+    if (target > state.time) {
+      const events = advance(state, target);
+      ui.onEvents(events);
+      ui.invalidate();
+    }
+
+    sinceSave += dt;
+    if (sinceSave > 15) {
+      sinceSave = 0;
+      persist();
+    }
+    if (isOnline()) {
+      net.sincePoll += dt;
+      if (net.sincePoll > POLL_SECONDS && !net.busy) {
+        net.sincePoll = 0;
+        flush();
+      }
+    }
+
+    view.setCinematic(ui.ui.title);
+    view.frame(state, Math.max(displayClock, state.time), {
+      selectedShip: ui.ui.selectedShip,
+      selectedNode: ui.ui.selectedNode,
+      previewTo: ui.ui.pending?.to ?? null,
+      group: ui.ui.group,
+    });
+    ui.render();
+    window.requestAnimationFrame(frame);
+  };
+
+  window.addEventListener('pagehide', () => persist());
+  ui.render(true);
+  window.requestAnimationFrame(frame);
+
+  // Debug handle for inspection from the console. Read-only by convention.
+  (window as unknown as { starfall: unknown }).starfall = {
+    state: () => state,
+    send: host.send,
+    setQuality: host.setQuality,
+    renderSize: host.renderSize,
+  };
+}
+
+boot();

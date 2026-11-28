@@ -1,0 +1,35 @@
+{
+  "name": "starfall-dominion",
+  "private": true,
+  "version": "0.9.0",
+  "description": "Starfall: Dominion - fleet command on the Vantor Shelf",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "cap open android",
+    "desktop": "npm run build && electron desktop/main.cjs",
+    "server:build": "esbuild server/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=server/dist/server.mjs",
+    "server": "npm run build && npm run server:build && node server/dist/server.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@fontsource/barlow": "^5.3.0",
+    "@fontsource/barlow-semi-condensed": "^5.3.0",
+    "@fontsource/marcellus": "^5.3.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^3.2.7"
+  }
+}

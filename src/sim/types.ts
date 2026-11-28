@@ -1,0 +1,298 @@
+/**
+ * Canonical simulation types.
+ *
+ * Invariants enforced across this module:
+ *  - Every quantity in canonical state is an integer. No floats are ever
+ *    stored. Derived display values may be fractional; canonical ones never.
+ *  - No wall-clock access, no DOM, no network, no global RNG. Time is an
+ *    explicit integer input (logical seconds since campaign start).
+ *  - State transitions happen only through `dispatch` and `advance`, both of
+ *    which return new state plus an ordered event list.
+ */
+
+export type ResourceId = 'alloy' | 'silicate' | 'volatile';
+
+export const RESOURCES: readonly ResourceId[] = ['alloy', 'silicate', 'volatile'] as const;
+
+/** Credits are tracked separately from industrial resources but share the ledger. */
+export type LedgerAccount = 'credits' | ResourceId;
+
+export type SlotId =
+  | 'reactor'
+  | 'engine'
+  | 'armor'
+  | 'shield'
+  | 'weapon'
+  | 'sensor'
+  | 'cargo'
+  | 'utility';
+
+export const SLOTS: readonly SlotId[] = [
+  'reactor',
+  'engine',
+  'armor',
+  'shield',
+  'weapon',
+  'sensor',
+  'cargo',
+  'utility',
+] as const;
+
+/** 1 = Standard … 5 = Relic. Higher tiers are earned, never purchased. */
+export type Rarity = 1 | 2 | 3 | 4 | 5;
+
+/** Hull rarity. Ultra hulls are sold in the store and never built or found. */
+export type HullRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'ultra';
+
+export const HULL_RARITIES: readonly HullRarity[] = [
+  'common',
+  'uncommon',
+  'rare',
+  'epic',
+  'legendary',
+  'ultra',
+] as const;
+
+/**
+ * hidden   - not yet located
+ * found    - located, still drifting at its site
+ * towed    - under tow by one of the player's ships
+ * yard     - delivered to the fleet yard, awaiting restoration
+ * restoring - restoration job in flight
+ * restored - commissioned as a ship
+ */
+export type WreckStatus = 'hidden' | 'found' | 'towed' | 'yard' | 'restoring' | 'restored';
+
+export type ShipRole =
+  | 'exploration'
+  | 'cargo'
+  | 'mining'
+  | 'escort'
+  | 'line'
+  | 'support';
+
+export type FactionId = 'covenant' | 'syndics' | 'verdance';
+
+/** What a ship is currently doing. Exactly one assignment per ship. */
+export type ShipJob =
+  | { kind: 'idle' }
+  | { kind: 'travelling'; from: string; to: string; departedAt: number; arrivesAt: number }
+  | { kind: 'mining'; node: string; nextYieldAt: number }
+  | { kind: 'surveying'; node: string; completesAt: number }
+  | { kind: 'engaged'; node: string; resolvesAt: number; round: number }
+  | { kind: 'activity'; node: string; activityId: string; startedAt: number; completesAt: number };
+
+export interface ShipInstance {
+  id: number;
+  hull: string;
+  name: string;
+  level: number;
+  xp: number;
+  /** Integer hull points remaining. Full health equals derived maxHp. */
+  hp: number;
+  /** Slot -> module content id. Absent key means empty slot. */
+  equip: Partial<Record<SlotId, string>>;
+  /** Node id the ship is stationed at, or the origin while travelling. */
+  node: string;
+  job: ShipJob;
+  /** Integer units of each resource currently in the hold. */
+  hold: Partial<Record<ResourceId, number>>;
+  /** Wreck id currently under tow, if any. */
+  tow?: string;
+}
+
+export interface StationModuleState {
+  level: number;
+  /** Set while an upgrade is in flight; job id completing it. */
+  upgradingJob: number | null;
+}
+
+export interface StationState {
+  node: string;
+  modules: Record<string, StationModuleState>;
+}
+
+export interface NodeState {
+  discovered: boolean;
+  surveyed: boolean;
+  /** Remaining extractable units, by resource. Mining depletes this. */
+  deposit: Partial<Record<ResourceId, number>>;
+}
+
+export type MissionPhase =
+  | 'locked'
+  | 'available'
+  | 'active'
+  | 'objectives_complete'
+  | 'completed';
+
+export interface MissionState {
+  phase: MissionPhase;
+  /** Objective index -> integer progress count. */
+  progress: Record<number, number>;
+}
+
+export type JobKind =
+  | 'arrive'
+  | 'mine_yield'
+  | 'survey_done'
+  | 'engagement_done'
+  | 'engagement_round'
+  | 'station_upgrade'
+  | 'ship_built'
+  | 'wreck_restored'
+  | 'drone_yield'
+  | 'activity_done';
+
+export interface Job {
+  id: number;
+  kind: JobKind;
+  dueAt: number;
+  shipId?: number;
+  node?: string;
+  moduleKey?: string;
+  hullId?: string;
+  activityId?: string;
+  wreckId?: string;
+}
+
+export interface LedgerEntry {
+  seq: number;
+  at: number;
+  account: LedgerAccount;
+  /** Signed integer. Positive is a credit to the player, negative a debit. */
+  delta: number;
+  /** Stable reason code, used by tests to prove conservation. */
+  reason: string;
+}
+
+export interface LogEntry {
+  at: number;
+  text: string;
+  tone: 'info' | 'good' | 'warn' | 'bad';
+}
+
+export interface GameState {
+  schema: number;
+  contentVersion: string;
+  seed: number;
+  /** Logical seconds since campaign start. Always an integer. */
+  time: number;
+  /** Deterministic RNG cursor. Every consuming call advances it. */
+  rngCursor: number;
+  revision: number;
+  nextId: number;
+  nextLedgerSeq: number;
+
+  credits: number;
+  stock: Record<ResourceId, number>;
+  ledger: LedgerEntry[];
+
+  ships: ShipInstance[];
+  station: StationState;
+  nodes: Record<string, NodeState>;
+  missions: Record<string, MissionState>;
+  /** Module content ids held in station inventory, with counts. */
+  inventory: Record<string, number>;
+  jobs: Job[];
+  flags: string[];
+  reputation: Record<FactionId, number>;
+  log: LogEntry[];
+  /** Node id -> strength of hostile forces currently holding it. */
+  hostiles: Record<string, { strength: number; name: string; full?: number }>;
+  /** Discovered side activities. Presence of a key means discovered. */
+  activities: Record<string, { readyAt: number; done: number }>;
+  /** Dialogue choice id -> chosen option id. */
+  choices: Record<string, string>;
+  /** Wreck id -> where it is in the recovery chain. */
+  wrecks: Record<string, WreckStatus>;
+  /** Hull components in store, crafted from bulk resources. */
+  parts: number;
+  /** Research points banked toward blueprint research. */
+  research: number;
+  /** Gathering drones on station, one per site. */
+  drones: { node: string }[];
+}
+
+/* ---------------------------------------------------------------- commands */
+
+export type Command =
+  | { type: 'order_travel'; shipId: number; to: string }
+  | { type: 'assign_mining'; shipId: number; node: string }
+  | { type: 'order_survey'; shipId: number }
+  | { type: 'order_engage'; shipId: number }
+  | { type: 'recall'; shipId: number }
+  | { type: 'unload'; shipId: number }
+  | { type: 'build_ship'; hullId: string }
+  | { type: 'fit_module'; shipId: number; slot: SlotId; moduleId: string }
+  | { type: 'unfit_module'; shipId: number; slot: SlotId }
+  | { type: 'upgrade_station'; moduleKey: string }
+  | { type: 'accept_mission'; missionId: string }
+  | { type: 'claim_mission'; missionId: string }
+  | { type: 'repair_ship'; shipId: number }
+  | { type: 'sell'; resource: ResourceId; amount: number }
+  | { type: 'fabricate'; moduleId: string }
+  | { type: 'start_activity'; shipId: number; activityId: string }
+  | { type: 'choose'; choiceId: string; optionId: string }
+  | { type: 'recover_wreck'; shipId: number; wreckId: string }
+  | { type: 'restore_wreck'; wreckId: string }
+  | { type: 'craft_parts'; count: number }
+  | { type: 'assign_drone'; node: string }
+  | { type: 'recall_drone'; node: string }
+  | { type: 'research_blueprint'; manufacturer: string };
+
+export type SimEvent =
+  | { type: 'ship_departed'; shipId: number; from: string; to: string; arrivesAt: number }
+  | { type: 'ship_arrived'; shipId: number; node: string }
+  | { type: 'resources_yielded'; shipId: number; node: string; resource: ResourceId; amount: number }
+  | { type: 'hold_unloaded'; shipId: number; amounts: Partial<Record<ResourceId, number>> }
+  | { type: 'survey_complete'; shipId: number; node: string }
+  | {
+      type: 'engagement_round';
+      shipId: number;
+      node: string;
+      round: number;
+      dealt: number;
+      taken: number;
+      hostileLeft: number;
+      hullLeft: number;
+    }
+  | { type: 'engagement_resolved'; shipId: number; node: string; won: boolean; damage: number; salvage: number }
+  | { type: 'station_upgraded'; moduleKey: string; level: number }
+  | { type: 'ship_built'; shipId: number; hullId: string }
+  | { type: 'module_fitted'; shipId: number; slot: SlotId; moduleId: string }
+  | { type: 'mission_accepted'; missionId: string }
+  | { type: 'mission_objectives_complete'; missionId: string }
+  | { type: 'mission_claimed'; missionId: string }
+  | { type: 'node_discovered'; node: string }
+  | { type: 'resources_sold'; resource: ResourceId; amount: number; credits: number }
+  | { type: 'module_fabricated'; moduleId: string }
+  | { type: 'objective_complete'; missionId: string; index: number }
+  | { type: 'activity_started'; shipId: number; activityId: string }
+  | {
+      type: 'activity_complete';
+      shipId: number;
+      activityId: string;
+      credits: number;
+      resource: ResourceId | null;
+      amount: number;
+      damage: number;
+      moduleId: string | null;
+    }
+  | { type: 'activities_discovered'; ids: string[]; node: string }
+  | { type: 'choice_made'; choiceId: string; optionId: string }
+  | { type: 'hostiles_appeared'; node: string; strength: number }
+  | { type: 'parts_crafted'; count: number }
+  | { type: 'drone_assigned'; node: string }
+  | { type: 'drone_recalled'; node: string; reason: 'order' | 'exhausted' | 'hostiles' }
+  | { type: 'drone_yield'; node: string; resource: ResourceId; amount: number }
+  | { type: 'blueprint_acquired'; hullId: string }
+  | { type: 'wreck_found'; wreckId: string; node: string }
+  | { type: 'wreck_recovered'; shipId: number; wreckId: string }
+  | { type: 'wreck_delivered'; shipId: number; wreckId: string }
+  | { type: 'rejected'; code: string; message: string };
+
+export interface StepResult {
+  state: GameState;
+  events: SimEvent[];
+}

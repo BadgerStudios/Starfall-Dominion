@@ -1,0 +1,236 @@
+/**
+ * Starfall: Dominion game server.
+ *
+ *   node server/dist/server.mjs
+ *
+ * Environment:
+ *   PORT         port to listen on (default 8787)
+ *   DATA_FILE    SQLite database path (default ./starfall.db)
+ *   ADMIN_TOKEN  secret for the /admin routes. Admin routes are off when unset.
+ *   CLIENT_DIR   folder holding the built client (default ./dist)
+ *
+ * Put a reverse proxy with TLS in front of this in production; it speaks plain HTTP.
+ */
+import { timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { GameState } from '../src/sim/types';
+import { World } from './world';
+import type { Account, AuditRow, Result, Store } from './world';
+
+const PORT = Number(process.env['PORT'] ?? 8787);
+const DATA_FILE = process.env['DATA_FILE'] ?? './starfall.db';
+const ADMIN_TOKEN = process.env['ADMIN_TOKEN'] ?? '';
+const CLIENT_DIR = process.env['CLIENT_DIR'] ?? './dist';
+const MAX_BODY = 4096;
+
+/* ------------------------------------------------------------ sqlite store */
+
+class SqliteStore implements Store {
+  private readonly db: DatabaseSync;
+
+  constructor(file: string) {
+    this.db = new DatabaseSync(file);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        pass_hash TEXT NOT NULL,
+        salt TEXT NOT NULL,
+        token_hash TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        banned INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS accounts_token ON accounts(token_hash);
+      CREATE TABLE IF NOT EXISTS states (
+        account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+        json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        accepted INTEGER NOT NULL,
+        detail TEXT NOT NULL
+      );
+    `);
+  }
+
+  private row(r: Record<string, unknown> | undefined): Account | undefined {
+    if (!r) return undefined;
+    return {
+      id: Number(r['id']),
+      name: String(r['name']),
+      passHash: String(r['pass_hash']),
+      salt: String(r['salt']),
+      tokenHash: String(r['token_hash']),
+      createdAt: Number(r['created_at']),
+      lastSeen: Number(r['last_seen']),
+      banned: Number(r['banned']) === 1,
+    };
+  }
+
+  accountByName(name: string): Account | undefined {
+    return this.row(this.db.prepare('SELECT * FROM accounts WHERE name = ?').get(name) as Record<string, unknown> | undefined);
+  }
+  accountByTokenHash(hash: string): Account | undefined {
+    if (!hash) return undefined;
+    return this.row(this.db.prepare('SELECT * FROM accounts WHERE token_hash = ?').get(hash) as Record<string, unknown> | undefined);
+  }
+  accountById(id: number): Account | undefined {
+    return this.row(this.db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+  }
+  insertAccount(a: Omit<Account, 'id'>): Account {
+    const info = this.db
+      .prepare('INSERT INTO accounts (name, pass_hash, salt, token_hash, created_at, last_seen, banned) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(a.name, a.passHash, a.salt, a.tokenHash, a.createdAt, a.lastSeen, a.banned ? 1 : 0);
+    return { ...a, id: Number(info.lastInsertRowid) };
+  }
+  updateAccount(a: Account): void {
+    this.db
+      .prepare('UPDATE accounts SET token_hash = ?, last_seen = ?, banned = ? WHERE id = ?')
+      .run(a.tokenHash, a.lastSeen, a.banned ? 1 : 0, a.id);
+  }
+  loadState(accountId: number): GameState | undefined {
+    const r = this.db.prepare('SELECT json FROM states WHERE account_id = ?').get(accountId) as { json: string } | undefined;
+    return r ? (JSON.parse(r.json) as GameState) : undefined;
+  }
+  saveState(accountId: number, state: GameState): void {
+    this.db
+      .prepare('INSERT INTO states (account_id, json) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET json = excluded.json')
+      .run(accountId, JSON.stringify(state));
+  }
+  audit(row: AuditRow): void {
+    this.db
+      .prepare('INSERT INTO audit (at, account_id, type, accepted, detail) VALUES (?, ?, ?, ?, ?)')
+      .run(row.at, row.accountId, row.type, row.accepted ? 1 : 0, row.detail);
+  }
+  allAccounts(): Account[] {
+    return (this.db.prepare('SELECT * FROM accounts ORDER BY id').all() as Record<string, unknown>[])
+      .map((r) => this.row(r))
+      .filter((a): a is Account => a !== undefined);
+  }
+  auditTail(limit: number): AuditRow[] {
+    return (this.db.prepare('SELECT * FROM audit ORDER BY id DESC LIMIT ?').all(limit) as Record<string, unknown>[]).map((r) => ({
+      at: Number(r['at']),
+      accountId: Number(r['account_id']),
+      type: String(r['type']),
+      accepted: Number(r['accepted']) === 1,
+      detail: String(r['detail']),
+    }));
+  }
+}
+
+/* ------------------------------------------------------------------ http */
+
+const world = new World(new SqliteStore(DATA_FILE), () => Date.now());
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(text);
+}
+
+function reply<T>(res: ServerResponse, result: Result<T>): void {
+  if (result.ok) send(res, 200, result.value);
+  else send(res, result.status, { error: result.error });
+}
+
+function readJson(req: IncomingMessage): Promise<Record<string, unknown> | null> {
+  return new Promise((resolve) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        resolve(null);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        resolve(typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null);
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+
+function bearer(req: IncomingMessage): string {
+  const header = req.headers['authorization'] ?? '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+function isAdmin(req: IncomingMessage): boolean {
+  if (!ADMIN_TOKEN) return false;
+  const given = Buffer.from(bearer(req));
+  const want = Buffer.from(ADMIN_TOKEN);
+  return given.length === want.length && timingSafeEqual(given, want);
+}
+
+let clientHtml = '';
+try {
+  clientHtml = readFileSync(join(CLIENT_DIR, 'index.html'), 'utf8');
+} catch {
+  clientHtml = '';
+}
+
+const server = createServer((req, res) => {
+  void (async () => {
+    const url = new URL(req.url ?? '/', 'http://local');
+    const path = url.pathname;
+    const address = req.socket.remoteAddress ?? 'unknown';
+
+    if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true });
+
+    if (req.method === 'POST' && (path === '/api/register' || path === '/api/login')) {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: 'Bad request.' });
+      return reply(res, path === '/api/register' ? world.register(body['name'], body['password'], address) : world.login(body['name'], body['password']));
+    }
+    if (req.method === 'GET' && path === '/api/state') return reply(res, world.state(bearer(req)));
+    if (req.method === 'POST' && path === '/api/command') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: 'Bad request.' });
+      return reply(res, world.command(bearer(req), body['command']));
+    }
+
+    if (path.startsWith('/admin/')) {
+      if (!isAdmin(req)) return send(res, 404, { error: 'Not found.' });
+      if (req.method === 'GET' && path === '/admin/players') return send(res, 200, world.players());
+      if (req.method === 'GET' && path === '/admin/economy') return send(res, 200, world.economy());
+      if (req.method === 'GET' && path === '/admin/audit') return send(res, 200, world.auditTail(Number(url.searchParams.get('limit') ?? 100)));
+      if (req.method === 'POST' && (path === '/admin/ban' || path === '/admin/unban')) {
+        const body = await readJson(req);
+        const id = Number(body?.['accountId']);
+        return send(res, world.setBanned(id, path === '/admin/ban') ? 200 : 404, { ok: true });
+      }
+      return send(res, 404, { error: 'Not found.' });
+    }
+
+    if (req.method === 'GET' && (path === '/' || path === '/index.html') && clientHtml) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(clientHtml);
+    }
+    return send(res, 404, { error: 'Not found.' });
+  })().catch(() => send(res, 500, { error: 'Server error.' }));
+});
+
+server.listen(PORT, () => {
+  console.log(`Starfall server on :${PORT}, data ${DATA_FILE}, admin ${ADMIN_TOKEN ? 'on' : 'off'}, client ${clientHtml ? 'served' : 'not found'}`);
+});

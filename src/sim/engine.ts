@@ -1,0 +1,1309 @@
+import {
+  ACTIVITIES_BY_NODE,
+  ACTIVITY_BY_ID,
+  CHOICE_BY_ID,
+  CONTENT_VERSION,
+  DRONE_INTERVAL_SECONDS,
+  RESEARCH_COST,
+  RESEARCH_WEIGHT,
+  HULL_BY_ID,
+  MISSIONS,
+  MISSION_BY_ID,
+  MODULES,
+  MODULE_BY_ID,
+  NODES,
+  NODE_BY_ID,
+  RESOURCE_PRICES,
+  STARTING_HOSTILES,
+  STARTING_HULL_UNLOCKS,
+  STARTING_STATION_LEVELS,
+  STATION_MODULES,
+  STATION_MODULE_BY_KEY,
+  WRECKS,
+  WRECK_BY_ID,
+} from '../content';
+import type { MissionDef } from '../content/types';
+import { canAfford, post, spend, stationPower } from './ledger';
+import { rollChance, rollInt } from './rng';
+import {
+  MINE_INTERVAL_SECONDS,
+  activityBlockers,
+  buildSeconds,
+  ENGAGEMENT_ROUND_SECONDS,
+  WITHDRAW_HULL_PCT,
+  fabricationBlockers,
+  fitBlockers,
+  fleetStrength,
+  hostileAt,
+  hullBlockers,
+  holdFree,
+  holdUsed,
+  miningYield,
+  missionPrereqMet,
+  nodeYieldResource,
+  objectiveTarget,
+  repairCost,
+  restoreBlockers,
+  restoreCost,
+  restoreParts,
+  restoreSeconds,
+  combatMods,
+  droneBlockers,
+  droneYield,
+  partsCost,
+  repairDockLevel,
+  researchBlockers,
+  researchPool,
+  shipLevel,
+  shipStats,
+  stationUpgradeBlockers,
+  stationUpgradeSeconds,
+  surveySeconds,
+  travelSeconds,
+  trustCount,
+} from './rules';
+import type {
+  Command,
+  GameState,
+  Job,
+  ResourceId,
+  ShipInstance,
+  SimEvent,
+  SlotId,
+  StepResult,
+} from './types';
+import { RESOURCES } from './types';
+
+/**
+ * The engine mutates state in place and bumps `revision`.
+ *
+ * Immutability is deliberately not used here: determinism is a property of
+ * the command stream, not of object identity, and in-place mutation keeps the
+ * per-frame `advance` call allocation-free. The UI treats state as read-only
+ * and re-reads it when `revision` changes. Every mutation path runs through
+ * `dispatch` or `advance`; nothing else may write canonical fields.
+ */
+
+const SCHEMA = 6;
+
+const SHIP_NAMES = [
+  'Quiet Account',
+  'Longhand',
+  'Fair Copy',
+  'Marginalia',
+  'Second Reading',
+  'Clerical Error',
+  'Standing Order',
+  'Addendum',
+  'Errata',
+  'Receipt in Full',
+  'Postscript',
+  'Fine Print',
+] as const;
+
+function nextShipName(state: GameState): string {
+  const used = new Set(state.ships.map((s) => s.name));
+  for (const name of SHIP_NAMES) if (!used.has(name)) return name;
+  return `Hull ${state.nextId}`;
+}
+
+function log(state: GameState, text: string, tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
+  state.log.unshift({ at: state.time, text, tone });
+  if (state.log.length > 120) state.log.length = 120;
+}
+
+function schedule(state: GameState, job: Omit<Job, 'id'>): number {
+  const id = state.nextId++;
+  state.jobs.push({ ...job, id });
+  state.jobs.sort((a, b) => a.dueAt - b.dueAt || a.id - b.id);
+  return id;
+}
+
+function dropJobsForShip(state: GameState, shipId: number): void {
+  state.jobs = state.jobs.filter((j) => j.shipId !== shipId);
+}
+
+function findShip(state: GameState, id: number): ShipInstance | undefined {
+  return state.ships.find((s) => s.id === id);
+}
+
+function reject(code: string, message: string): StepResult['events'] {
+  return [{ type: 'rejected', code, message }];
+}
+
+/* ------------------------------------------------------------ new campaign */
+
+export function createGame(seed = 20261128): GameState {
+  const state: GameState = {
+    schema: SCHEMA,
+    contentVersion: CONTENT_VERSION,
+    seed,
+    time: 0,
+    rngCursor: 0,
+    revision: 0,
+    nextId: 1,
+    nextLedgerSeq: 1,
+    credits: 0,
+    stock: { alloy: 0, silicate: 0, volatile: 0 },
+    ledger: [],
+    ships: [],
+    station: {
+      node: 'tallow',
+      modules: Object.fromEntries(
+        STATION_MODULES.map((m) => [
+          m.key,
+          { level: STARTING_STATION_LEVELS[m.key] ?? 0, upgradingJob: null },
+        ]),
+      ),
+    },
+    nodes: Object.fromEntries(
+      NODES.map((n) => [
+        n.id,
+        {
+          discovered: n.discoveredAtStart,
+          surveyed: false,
+          deposit: { ...(n.deposit ?? {}) },
+        },
+      ]),
+    ),
+    missions: Object.fromEntries(MISSIONS.map((m) => [m.id, { phase: 'locked', progress: {} }])),
+    inventory: {},
+    jobs: [],
+    flags: STARTING_HULL_UNLOCKS.map((h) => `hull:${h}`),
+    reputation: { covenant: 0, syndics: 0, verdance: 0 },
+    log: [],
+    hostiles: Object.fromEntries(
+      Object.entries(STARTING_HOSTILES).map(([node, h]) => [node, { ...h }]),
+    ),
+    activities: {},
+    choices: {},
+    wrecks: Object.fromEntries(WRECKS.map((w) => [w.id, 'hidden'])),
+    parts: 0,
+    research: 0,
+    drones: [],
+  };
+
+  // Starting grant, posted through the ledger so the conservation invariant
+  // holds from the very first entry rather than from the first transaction.
+  post(state, 'credits', 3200, 'licence_grant');
+  post(state, 'alloy', 240, 'licence_grant');
+  post(state, 'silicate', 90, 'licence_grant');
+  post(state, 'volatile', 60, 'licence_grant');
+
+  state.inventory['MOD-ENG-1'] = 1;
+  state.inventory['MOD-SNS-1'] = 1;
+  state.inventory['MOD-UTL-1'] = 1;
+
+  state.ships.push(makeShip(state, 'HULL-TERN'));
+  state.ships.push(makeShip(state, 'HULL-MATTOCK'));
+
+  // A handful of jobs are posted on the board from the first day.
+  discover(state, 'tallow', 6);
+  discover(state, 'gap', 2);
+  discover(state, 'vlow', 2);
+  for (const node of ['tallow']) state.flags.push(`visited:${node}`);
+
+  refreshMissionAvailability(state);
+  log(
+    state,
+    'Reclamation licence issued. Tallow Station slip three is yours. Verdance has work waiting.',
+    'good',
+  );
+  return state;
+}
+
+function makeShip(state: GameState, hullId: string): ShipInstance {
+  const hull = HULL_BY_ID[hullId];
+  if (!hull) throw new Error(`unknown hull ${hullId}`);
+  const ship: ShipInstance = {
+    id: state.nextId++,
+    hull: hullId,
+    name: '',
+    level: 1,
+    xp: 0,
+    hp: hull.base.maxHp,
+    equip: {},
+    node: state.station.node,
+    job: { kind: 'idle' },
+    hold: {},
+  };
+  ship.name = nextShipName({ ...state, ships: [...state.ships, ship] });
+  return ship;
+}
+
+/** Mark every hidden wreck at a site as located. */
+function revealWrecks(state: GameState, node: string): SimEvent[] {
+  const events: SimEvent[] = [];
+  for (const wreck of WRECKS) {
+    if (wreck.node !== node || state.wrecks[wreck.id] !== 'hidden') continue;
+    state.wrecks[wreck.id] = 'found';
+    const hull = HULL_BY_ID[wreck.hull];
+    log(state, `Wreck located at ${NODE_BY_ID[node]?.name ?? node}: ${wreck.name}, ${hull?.className ?? 'unknown hull'}.`, 'good');
+    events.push({ type: 'wreck_found', wreckId: wreck.id, node });
+  }
+  return events;
+}
+
+/* ----------------------------------------------------------- activities */
+
+/** Reveal up to `count` undiscovered activities at a location, lowest tier first. */
+function discover(state: GameState, node: string, count: number): string[] {
+  const found: string[] = [];
+  for (const def of ACTIVITIES_BY_NODE[node] ?? []) {
+    if (found.length >= count) break;
+    if (state.activities[def.id]) continue;
+    state.activities[def.id] = { readyAt: 0, done: 0 };
+    found.push(def.id);
+  }
+  return found;
+}
+
+function discoverEvent(state: GameState, node: string, count: number): SimEvent[] {
+  const ids = discover(state, node, count);
+  if (ids.length === 0) return [];
+  log(
+    state,
+    `${ids.length} new ${ids.length === 1 ? 'activity' : 'activities'} found at ${NODE_BY_ID[node]?.name ?? node}.`,
+    'info',
+  );
+  return [{ type: 'activities_discovered', ids, node }];
+}
+
+function checkLevel(state: GameState, ship: ShipInstance): void {
+  const level = shipLevel(ship.xp);
+  if (level > ship.level) {
+    ship.level = level;
+    ship.hp = Math.min(shipStats(ship).maxHp, ship.hp + 40);
+    log(state, `${ship.name} promoted to level ${level}.`, 'good');
+  }
+}
+
+/* ------------------------------------------------------------- missions */
+
+function refreshMissionAvailability(state: GameState): SimEvent[] {
+  const events: SimEvent[] = [];
+  for (const def of MISSIONS) {
+    const live = state.missions[def.id];
+    if (!live || live.phase !== 'locked') continue;
+    if (missionPrereqMet(state, def)) {
+      live.phase = 'available';
+      log(state, `New contract available: ${def.name}.`, 'info');
+    }
+  }
+  return events;
+}
+
+/** Index of the objective currently in play. Objectives resolve in order. */
+function activeObjective(state: GameState, def: MissionDef): number {
+  const live = state.missions[def.id];
+  if (!live) return -1;
+  for (let i = 0; i < def.objectives.length; i += 1) {
+    if ((live.progress[i] ?? 0) < objectiveTarget(def, i)) return i;
+  }
+  return -1;
+}
+
+type ObjectiveSignal =
+  | { kind: 'travel'; node: string }
+  | { kind: 'survey'; node: string }
+  | { kind: 'engage'; node: string }
+  | { kind: 'deliver'; resource: ResourceId; amount: number }
+  | { kind: 'station'; moduleKey: string; level: number };
+
+/**
+ * Feed a world event to every active mission. Only the current objective of
+ * each mission can advance, which is what lets a mission say "go there, then
+ * come back here" without the return leg completing itself on acceptance.
+ */
+function signal(state: GameState, sig: ObjectiveSignal): SimEvent[] {
+  const events: SimEvent[] = [];
+  for (const def of MISSIONS) {
+    const live = state.missions[def.id];
+    if (!live || live.phase !== 'active') continue;
+    const index = activeObjective(state, def);
+    if (index < 0) continue;
+    const obj = def.objectives[index];
+    if (!obj || obj.kind !== sig.kind) continue;
+
+    let add = 0;
+    if (obj.kind === 'travel' && sig.kind === 'travel' && obj.node === sig.node) add = 1;
+    else if (obj.kind === 'survey' && sig.kind === 'survey' && obj.node === sig.node) add = 1;
+    else if (obj.kind === 'engage' && sig.kind === 'engage' && obj.node === sig.node) add = 1;
+    else if (obj.kind === 'deliver' && sig.kind === 'deliver' && obj.resource === sig.resource) {
+      add = sig.amount;
+    } else if (
+      obj.kind === 'station' &&
+      sig.kind === 'station' &&
+      obj.moduleKey === sig.moduleKey &&
+      sig.level >= obj.level
+    ) {
+      add = 1;
+    }
+    if (add <= 0) continue;
+
+    const target = objectiveTarget(def, index);
+    live.progress[index] = Math.min(target, (live.progress[index] ?? 0) + add);
+    if ((live.progress[index] ?? 0) >= target) {
+      events.push({ type: 'objective_complete', missionId: def.id, index });
+    }
+  }
+  events.push(...reconcile(state));
+  return events;
+}
+
+/**
+ * Credit any current objective that the world already satisfies, then mark
+ * missions whose objectives are all met.
+ *
+ * This closes a whole class of softlock. Objectives resolve in order, so a
+ * one-shot fact (a site surveyed, a picket cleared, a facility built) can
+ * become true before its objective is the current one. Without reconciliation
+ * the event would be missed and could never fire again. Durable world facts
+ * are therefore checked directly rather than trusted to arrive as events.
+ */
+function reconcile(state: GameState): SimEvent[] {
+  const events: SimEvent[] = [];
+  for (const def of MISSIONS) {
+    const live = state.missions[def.id];
+    if (!live || live.phase !== 'active') continue;
+
+    for (;;) {
+      const index = activeObjective(state, def);
+      if (index < 0) break;
+      const obj = def.objectives[index];
+      if (!obj) break;
+      let satisfied = false;
+      if (obj.kind === 'station') {
+        satisfied = (state.station.modules[obj.moduleKey]?.level ?? 0) >= obj.level;
+      } else if (obj.kind === 'survey') {
+        satisfied = state.nodes[obj.node]?.surveyed === true;
+      } else if (obj.kind === 'engage') {
+        satisfied = state.flags.includes(`cleared:${obj.node}`) && !hostileAt(state, obj.node);
+      } else if (obj.kind === 'decide') {
+        satisfied = state.choices[obj.choiceId] !== undefined;
+      } else if (obj.kind === 'travel' && obj.node !== state.station.node) {
+        // A ship already on station at a remote site counts as having gone
+        // there. Without this, a ship left parked at the destination by an
+        // earlier contract would never produce the arrival the objective is
+        // waiting for. Returns to the home anchorage still need a real
+        // arrival, or "bring it back" would complete the moment it was asked.
+        satisfied = state.ships.some((s) => s.node === obj.node && s.job.kind !== 'travelling');
+      }
+      if (!satisfied) break;
+      live.progress[index] = objectiveTarget(def, index);
+      events.push({ type: 'objective_complete', missionId: def.id, index });
+    }
+
+    if (activeObjective(state, def) < 0) {
+      live.phase = 'objectives_complete';
+      events.push({ type: 'mission_objectives_complete', missionId: def.id });
+      log(state, `${def.name}: all objectives complete. Report in to claim.`, 'good');
+    }
+  }
+  return events;
+}
+
+function grantRewards(state: GameState, def: MissionDef): SimEvent[] {
+  const events: SimEvent[] = [];
+  const r = def.rewards;
+  if (r.credits) post(state, 'credits', r.credits, `mission:${def.id}`);
+  for (const res of RESOURCES) {
+    const amount = r[res] ?? 0;
+    if (amount) post(state, res, amount, `mission:${def.id}`);
+  }
+  for (const moduleId of r.modules ?? []) {
+    state.inventory[moduleId] = (state.inventory[moduleId] ?? 0) + 1;
+    const name = MODULE_BY_ID[moduleId]?.name ?? moduleId;
+    log(state, `Recovered component: ${name}.`, 'good');
+  }
+  for (const hullId of r.hulls ?? []) {
+    const flag = `hull:${hullId}`;
+    if (!state.flags.includes(flag)) {
+      state.flags.push(flag);
+      log(state, `Blueprint acquired: ${HULL_BY_ID[hullId]?.className ?? hullId}.`, 'good');
+    }
+  }
+  for (const node of r.discovers ?? []) {
+    const live = state.nodes[node];
+    if (live && !live.discovered) {
+      live.discovered = true;
+      events.push({ type: 'node_discovered', node });
+      log(state, `Chart updated: ${NODE_BY_ID[node]?.name ?? node}.`, 'good');
+    }
+  }
+  for (const flag of r.flags ?? []) {
+    if (!state.flags.includes(flag)) state.flags.push(flag);
+  }
+  for (const [faction, delta] of Object.entries(r.reputation ?? {})) {
+    if (typeof delta !== 'number') continue;
+    const key = faction as keyof GameState['reputation'];
+    state.reputation[key] = Math.max(-100, Math.min(100, state.reputation[key] + delta));
+  }
+
+  // Mission experience goes to the whole fleet; it is the outfit that learns.
+  for (const ship of state.ships) {
+    ship.xp += def.type === 'main' ? 60 : 35;
+    checkLevel(state, ship);
+  }
+
+  // Settling a contract gets you talked about: new work turns up everywhere
+  // you are known.
+  for (const node of NODES) {
+    if (state.nodes[node.id]?.discovered) events.push(...discoverEvent(state, node.id, 1));
+  }
+  return events;
+}
+
+/* ------------------------------------------------------------- dispatch */
+
+export function dispatch(state: GameState, cmd: Command): SimEvent[] {
+  const events = apply(state, cmd);
+  if (!events.some((e) => e.type === 'rejected')) {
+    state.revision += 1;
+    events.push(...refreshMissionAvailability(state));
+  }
+  return events;
+}
+
+function apply(state: GameState, cmd: Command): SimEvent[] {
+  switch (cmd.type) {
+    case 'order_travel': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'travelling') return reject('ship_busy', 'Ship is already under way.');
+      if (ship.job.kind === 'engaged') {
+        return reject('ship_busy', 'Cannot break off a committed engagement.');
+      }
+      if (!NODE_BY_ID[cmd.to]) return reject('no_node', 'No such location.');
+      if (!state.nodes[cmd.to]?.discovered) return reject('undiscovered', 'Location not on your charts.');
+      if (ship.node === cmd.to && ship.job.kind === 'idle') {
+        return reject('already_there', 'Ship is already on station there.');
+      }
+
+      dropJobsForShip(state, ship.id);
+      const from = ship.node;
+      const duration = travelSeconds(ship, from, cmd.to);
+      const arrivesAt = state.time + duration;
+      ship.job = { kind: 'travelling', from, to: cmd.to, departedAt: state.time, arrivesAt };
+      schedule(state, { kind: 'arrive', dueAt: arrivesAt, shipId: ship.id, node: cmd.to });
+      log(state, `${ship.name} departs for ${NODE_BY_ID[cmd.to]?.name ?? cmd.to}.`);
+      return [{ type: 'ship_departed', shipId: ship.id, from, to: cmd.to, arrivesAt }];
+    }
+
+    case 'assign_mining': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (shipStats(ship).mining <= 0) {
+        return reject('cannot_mine', `${ship.name} has no extraction capability.`);
+      }
+      if (ship.node !== cmd.node || ship.job.kind === 'travelling') {
+        return reject('not_on_station', 'Ship must be on station at the site.');
+      }
+      if (!nodeYieldResource(state, cmd.node)) {
+        return reject('no_deposit', 'Nothing left to extract here.');
+      }
+      if (holdFree(ship) <= 0) return reject('hold_full', 'Hold is full. Unload first.');
+
+      dropJobsForShip(state, ship.id);
+      const nextYieldAt = state.time + MINE_INTERVAL_SECONDS;
+      ship.job = { kind: 'mining', node: cmd.node, nextYieldAt };
+      schedule(state, { kind: 'mine_yield', dueAt: nextYieldAt, shipId: ship.id, node: cmd.node });
+      log(state, `${ship.name} begins extraction at ${NODE_BY_ID[cmd.node]?.name ?? cmd.node}.`);
+      return [];
+    }
+
+    case 'order_survey': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'travelling') return reject('ship_busy', 'Ship is under way.');
+      const node = NODE_BY_ID[ship.node];
+      if (!node?.surveyable) return reject('not_surveyable', 'Nothing here to survey.');
+      if (node.kind === 'derelict' && (state.station.modules['surveylab']?.level ?? 0) < 1) {
+        return reject('need_lab', 'Reading a derelict archive requires a Survey Lab at Tallow.');
+      }
+      if (state.nodes[ship.node]?.surveyed) {
+        return reject('already_surveyed', 'Site already surveyed.');
+      }
+      if (hostileAt(state, ship.node)) {
+        return reject('hostiles_present', 'Hostiles hold this site. Clear them before surveying.');
+      }
+
+      dropJobsForShip(state, ship.id);
+      const completesAt = state.time + surveySeconds(state, ship, ship.node);
+      ship.job = { kind: 'surveying', node: ship.node, completesAt };
+      schedule(state, { kind: 'survey_done', dueAt: completesAt, shipId: ship.id, node: ship.node });
+      log(state, `${ship.name} begins survey of ${node.name}.`);
+      return [];
+    }
+
+    case 'order_engage': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'travelling') return reject('ship_busy', 'Ship is under way.');
+      if (ship.job.kind === 'engaged') return reject('ship_busy', 'Already engaged.');
+      const node = NODE_BY_ID[ship.node];
+      if (!node || !hostileAt(state, ship.node)) {
+        return reject('no_hostiles', 'No hostiles at this location.');
+      }
+
+      dropJobsForShip(state, ship.id);
+      const resolvesAt = state.time + ENGAGEMENT_ROUND_SECONDS;
+      ship.job = { kind: 'engaged', node: ship.node, resolvesAt, round: 1 };
+      schedule(state, {
+        kind: 'engagement_round',
+        dueAt: resolvesAt,
+        shipId: ship.id,
+        node: ship.node,
+      });
+      log(state, `${ship.name} commits to the engagement at ${node.name}.`, 'warn');
+      return [];
+    }
+
+    case 'recall': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'travelling') return reject('cannot_recall', 'Cannot recall a ship in transit.');
+      if (ship.job.kind === 'engaged') return reject('cannot_recall', 'Cannot break off a committed engagement.');
+      if (ship.job.kind === 'idle') return reject('already_idle', 'Ship is already idle.');
+      dropJobsForShip(state, ship.id);
+      ship.job = { kind: 'idle' };
+      log(state, `${ship.name} stands down.`);
+      return [];
+    }
+
+    case 'unload': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.node !== state.station.node || ship.job.kind === 'travelling') {
+        return reject('not_at_station', 'Ship must be docked at Tallow Station.');
+      }
+      if (holdUsed(ship) === 0) return reject('hold_empty', 'Hold is empty.');
+
+      const amounts: Partial<Record<ResourceId, number>> = {};
+      const events: SimEvent[] = [];
+      for (const r of RESOURCES) {
+        const amount = ship.hold[r] ?? 0;
+        if (amount <= 0) continue;
+        const applied = post(state, r, amount, `unload:${ship.id}`);
+        ship.hold[r] = 0;
+        amounts[r] = applied;
+        if (applied < amount) {
+          log(state, `Warehouse full: ${amount - applied} ${r} vented on arrival.`, 'bad');
+        }
+        events.push(...signal(state, { kind: 'deliver', resource: r, amount: applied }));
+      }
+      events.unshift({ type: 'hold_unloaded', shipId: ship.id, amounts });
+      log(state, `${ship.name} discharges cargo at Tallow.`, 'good');
+      return events;
+    }
+
+    case 'build_ship': {
+      const blockers = hullBlockers(state, cmd.hullId);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot build.');
+      }
+      const hull = HULL_BY_ID[cmd.hullId];
+      if (!hull) return reject('unknown_hull', 'No such hull.');
+      spend(state, hull.cost, `build:${cmd.hullId}`);
+      state.parts -= hull.parts ?? 0;
+      const dueAt = state.time + buildSeconds(state, cmd.hullId);
+      schedule(state, { kind: 'ship_built', dueAt, hullId: cmd.hullId });
+      log(state, `${hull.className} laid down in the shipyard.`);
+      return [];
+    }
+
+    case 'fit_module': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if ((state.inventory[cmd.moduleId] ?? 0) <= 0) {
+        return reject('not_in_stock', 'That component is not in station inventory.');
+      }
+      const blockers = fitBlockers(state, ship, cmd.slot, cmd.moduleId);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot fit.');
+      }
+
+      const previous = ship.equip[cmd.slot];
+      if (previous) state.inventory[previous] = (state.inventory[previous] ?? 0) + 1;
+      state.inventory[cmd.moduleId] = (state.inventory[cmd.moduleId] ?? 0) - 1;
+      if (state.inventory[cmd.moduleId] === 0) delete state.inventory[cmd.moduleId];
+      ship.equip[cmd.slot] = cmd.moduleId;
+      ship.hp = Math.min(ship.hp, shipStats(ship).maxHp);
+      log(state, `${MODULE_BY_ID[cmd.moduleId]?.name} fitted to ${ship.name}.`);
+      return [{ type: 'module_fitted', shipId: ship.id, slot: cmd.slot, moduleId: cmd.moduleId }];
+    }
+
+    case 'unfit_module': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind !== 'idle') return reject('ship_busy', 'Ship must be idle to refit.');
+      if (ship.node !== state.station.node) {
+        return reject('not_docked', 'Ship must be docked at Tallow Station to refit.');
+      }
+      const moduleId = ship.equip[cmd.slot as SlotId];
+      if (!moduleId) return reject('slot_empty', 'Nothing fitted in that slot.');
+      delete ship.equip[cmd.slot as SlotId];
+      state.inventory[moduleId] = (state.inventory[moduleId] ?? 0) + 1;
+      ship.hp = Math.min(ship.hp, shipStats(ship).maxHp);
+      log(state, `${MODULE_BY_ID[moduleId]?.name} removed from ${ship.name}.`);
+      return [];
+    }
+
+    case 'upgrade_station': {
+      const blockers = stationUpgradeBlockers(state, cmd.moduleKey);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot upgrade.');
+      }
+      const live = state.station.modules[cmd.moduleKey];
+      const def = STATION_MODULE_BY_KEY[cmd.moduleKey];
+      if (!live || !def) return reject('unknown_module', 'No such facility.');
+
+      const next = live.level + 1;
+      const cost = def.levels[next - 1]?.cost ?? {};
+      spend(state, cost, `station:${cmd.moduleKey}:${next}`);
+      const dueAt = state.time + stationUpgradeSeconds(cmd.moduleKey, next);
+      live.upgradingJob = schedule(state, {
+        kind: 'station_upgrade',
+        dueAt,
+        moduleKey: cmd.moduleKey,
+      });
+      log(state, `${def.name} upgrade to level ${next} begins.`);
+      return [];
+    }
+
+    case 'accept_mission': {
+      const def = MISSION_BY_ID[cmd.missionId];
+      const live = state.missions[cmd.missionId];
+      if (!def || !live) return reject('no_mission', 'No such contract.');
+      if (live.phase !== 'available') return reject('not_available', 'Contract is not available.');
+      live.phase = 'active';
+
+      const events: SimEvent[] = [{ type: 'mission_accepted', missionId: def.id }];
+      // Travel objectives reveal their destination so the order can be given.
+      for (const obj of def.objectives) {
+        if (obj.kind !== 'travel' && obj.kind !== 'survey' && obj.kind !== 'engage') continue;
+        const node = state.nodes[obj.node];
+        if (node && !node.discovered) {
+          node.discovered = true;
+          events.push({ type: 'node_discovered', node: obj.node });
+          log(state, `Chart updated: ${NODE_BY_ID[obj.node]?.name ?? obj.node}.`);
+        }
+      }
+      for (const spawn of def.spawns ?? []) {
+        state.hostiles[spawn.node] = { strength: spawn.strength, name: spawn.name, full: spawn.strength };
+        state.flags = state.flags.filter((f) => f !== `cleared:${spawn.node}`);
+        events.push({ type: 'hostiles_appeared', node: spawn.node, strength: spawn.strength });
+        log(state, `${spawn.name} reported at ${NODE_BY_ID[spawn.node]?.name ?? spawn.node}.`, 'warn');
+      }
+      log(state, `Contract accepted: ${def.name}.`, 'good');
+      events.push(...reconcile(state));
+      return events;
+    }
+
+    case 'claim_mission': {
+      const def = MISSION_BY_ID[cmd.missionId];
+      const live = state.missions[cmd.missionId];
+      if (!def || !live) return reject('no_mission', 'No such contract.');
+      if (live.phase !== 'objectives_complete') {
+        return reject('not_complete', 'Objectives are not complete.');
+      }
+      live.phase = 'completed';
+      const events: SimEvent[] = grantRewards(state, def);
+      events.push({ type: 'mission_claimed', missionId: def.id });
+      log(state, `${def.name} settled.`, 'good');
+      return events;
+    }
+
+    case 'repair_ship': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.node !== state.station.node || ship.job.kind !== 'idle') {
+        return reject('not_docked', 'Ship must be idle and docked at Tallow.');
+      }
+      const max = shipStats(ship).maxHp;
+      if (ship.hp >= max) return reject('no_damage', 'Hull is already sound.');
+      if (repairDockLevel(state) < 1) return reject('no_dock', 'Requires a Repair Dock at Tallow Station.');
+      const cost = repairCost(ship, repairDockLevel(state));
+      if (!canAfford(state, cost)) return reject('cost', 'Insufficient resources for repairs.');
+      spend(state, cost, `repair:${ship.id}`);
+      ship.hp = max;
+      log(state, `${ship.name} repaired to full hull integrity.`, 'good');
+      return [];
+    }
+
+    case 'sell': {
+      if (!Number.isInteger(cmd.amount) || cmd.amount <= 0) {
+        return reject('bad_amount', 'Sell quantity must be a positive whole number.');
+      }
+      if ((state.stock[cmd.resource] ?? 0) < cmd.amount) {
+        return reject('insufficient_stock', 'Not that much in the warehouse.');
+      }
+      const price = RESOURCE_PRICES[cmd.resource] ?? 0;
+      if (price <= 0) return reject('no_market', 'Tallow has no standing order for that.');
+
+      const credits = price * cmd.amount;
+      post(state, cmd.resource, -cmd.amount, 'sale');
+      post(state, 'credits', credits, 'sale');
+      log(state, `Sold ${cmd.amount} ${cmd.resource} on standing order for ${credits} credits.`, 'good');
+      return [
+        { type: 'resources_sold', resource: cmd.resource, amount: cmd.amount, credits },
+      ];
+    }
+
+    case 'fabricate': {
+      const blockers = fabricationBlockers(state, cmd.moduleId);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot fabricate.');
+      }
+      const def = MODULE_BY_ID[cmd.moduleId];
+      if (!def) return reject('unknown_module', 'No such component.');
+      spend(state, def.cost, `fabricate:${cmd.moduleId}`);
+      state.inventory[cmd.moduleId] = (state.inventory[cmd.moduleId] ?? 0) + 1;
+      log(state, `${def.name} fabricated and placed in station inventory.`, 'good');
+      return [{ type: 'module_fabricated', moduleId: cmd.moduleId }];
+    }
+
+    case 'start_activity': {
+      const ship = findShip(state, cmd.shipId);
+      const def = ACTIVITY_BY_ID[cmd.activityId];
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (!def) return reject('no_activity', 'No such activity.');
+      const blockers = activityBlockers(state, ship, def);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot start.');
+      }
+      const completesAt = state.time + def.seconds;
+      ship.job = {
+        kind: 'activity',
+        node: ship.node,
+        activityId: def.id,
+        startedAt: state.time,
+        completesAt,
+      };
+      schedule(state, {
+        kind: 'activity_done',
+        dueAt: completesAt,
+        shipId: ship.id,
+        node: ship.node,
+        activityId: def.id,
+      });
+      log(state, `${ship.name} takes on ${def.name}.`);
+      return [{ type: 'activity_started', shipId: ship.id, activityId: def.id }];
+    }
+
+    case 'recover_wreck': {
+      const ship = findShip(state, cmd.shipId);
+      const wreck = WRECK_BY_ID[cmd.wreckId];
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (!wreck || state.wrecks[cmd.wreckId] !== 'found') return reject('no_wreck', 'No wreck to recover.');
+      if (ship.job.kind !== 'idle' || ship.node !== wreck.node) {
+        return reject('not_on_site', 'Ship must be idle at the wreck.');
+      }
+      if (ship.tow) return reject('already_towing', 'This ship already has a wreck under tow.');
+      if (hostileAt(state, ship.node)) return reject('hostiles', 'Hostiles hold this site. Clear them first.');
+      ship.tow = wreck.id;
+      state.wrecks[wreck.id] = 'towed';
+      log(state, `${ship.name} takes ${wreck.name} under tow.`, 'good');
+      return [{ type: 'wreck_recovered', shipId: ship.id, wreckId: wreck.id }];
+    }
+
+    case 'restore_wreck': {
+      const wreck = WRECK_BY_ID[cmd.wreckId];
+      if (!wreck) return reject('no_wreck', 'No such wreck.');
+      const blockers = restoreBlockers(state, cmd.wreckId);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot restore.');
+      }
+      spend(state, restoreCost(cmd.wreckId), `restore:${cmd.wreckId}`);
+      state.parts -= restoreParts(cmd.wreckId);
+      state.wrecks[cmd.wreckId] = 'restoring';
+      schedule(state, {
+        kind: 'wreck_restored',
+        dueAt: state.time + restoreSeconds(state, cmd.wreckId),
+        hullId: wreck.hull,
+        wreckId: wreck.id,
+      });
+      log(state, `${wreck.name} moved into the slip for restoration.`);
+      return [];
+    }
+
+    case 'craft_parts': {
+      if (!Number.isInteger(cmd.count) || cmd.count < 1 || cmd.count > 100) {
+        return reject('bad_count', 'Craft between 1 and 100 components at a time.');
+      }
+      if ((state.station.modules['refinery']?.level ?? 0) < 1) return reject('no_refinery', 'Requires a Refinery.');
+      const cost = partsCost(cmd.count);
+      if (!canAfford(state, cost)) return reject('cost', 'Insufficient resources for that many components.');
+      spend(state, cost, `craft_parts:${cmd.count}`);
+      state.parts += cmd.count;
+      log(state, `Refinery turns out ${cmd.count} hull component${cmd.count === 1 ? '' : 's'}.`, 'good');
+      return [{ type: 'parts_crafted', count: cmd.count }];
+    }
+
+    case 'assign_drone': {
+      const blockers = droneBlockers(state, cmd.node);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot assign a drone.');
+      }
+      state.drones.push({ node: cmd.node });
+      schedule(state, { kind: 'drone_yield', dueAt: state.time + DRONE_INTERVAL_SECONDS, node: cmd.node });
+      log(state, `Gathering drone assigned to ${NODE_BY_ID[cmd.node]?.name ?? cmd.node}.`);
+      return [{ type: 'drone_assigned', node: cmd.node }];
+    }
+
+    case 'recall_drone': {
+      const index = state.drones.findIndex((d) => d.node === cmd.node);
+      if (index < 0) return reject('no_drone', 'No drone works that site.');
+      state.drones.splice(index, 1);
+      state.jobs = state.jobs.filter((j) => !(j.kind === 'drone_yield' && j.node === cmd.node));
+      log(state, `Drone recalled from ${NODE_BY_ID[cmd.node]?.name ?? cmd.node}.`);
+      return [{ type: 'drone_recalled', node: cmd.node, reason: 'order' }];
+    }
+
+    case 'research_blueprint': {
+      const blockers = researchBlockers(state, cmd.manufacturer);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot research.');
+      }
+      // Draw without replacement: the pool only holds blueprints not yet owned,
+      // so every run is guaranteed to yield a new one.
+      const pool = researchPool(state, cmd.manufacturer);
+      const weights = pool.map((id) => RESEARCH_WEIGHT[HULL_BY_ID[id]?.rarity ?? ''] ?? 1);
+      const total = weights.reduce((a, b) => a + b, 0);
+      const roll = rollInt(state.seed, state.rngCursor, 1, total);
+      state.rngCursor = roll.cursor;
+      let acc = 0;
+      let picked = pool[0] ?? '';
+      for (let i = 0; i < pool.length; i += 1) {
+        acc += weights[i] ?? 0;
+        if (roll.value <= acc) {
+          picked = pool[i] ?? picked;
+          break;
+        }
+      }
+      state.research -= RESEARCH_COST;
+      state.flags.push(`hull:${picked}`);
+      log(state, `Research yields the ${HULL_BY_ID[picked]?.className ?? picked} blueprint.`, 'good');
+      return [{ type: 'blueprint_acquired', hullId: picked }];
+    }
+
+    case 'choose': {
+      const def = CHOICE_BY_ID[cmd.choiceId];
+      if (!def) return reject('no_choice', 'No such decision.');
+      if (state.choices[def.id] !== undefined) {
+        return reject('already_chosen', 'That decision has been made.');
+      }
+      const mission = MISSION_BY_ID[def.mission];
+      const live = state.missions[def.mission];
+      if (!mission || !live || live.phase !== 'active') {
+        return reject('not_now', 'That decision is not in front of you yet.');
+      }
+      // The decision must be the objective currently in play, so a choice can
+      // never be answered ahead of the scene that poses it.
+      const current = mission.objectives[activeObjective(state, mission)];
+      if (!current || current.kind !== 'decide' || current.choiceId !== def.id) {
+        return reject('not_now', 'That decision is not in front of you yet.');
+      }
+      const option = def.options.find((o) => o.id === cmd.optionId);
+      if (!option) return reject('no_option', 'No such option.');
+      if ((option.requiresTrust ?? 0) > trustCount(state)) {
+        return reject('locked', option.lockedText ?? 'That option is not open to you.');
+      }
+
+      state.choices[def.id] = option.id;
+      state.flags.push(`choice:${def.id}:${option.id}`);
+      for (const flag of option.effects.flags ?? []) {
+        if (!state.flags.includes(flag)) state.flags.push(flag);
+      }
+      if (option.effects.credits) post(state, 'credits', option.effects.credits, `choice:${def.id}`);
+      for (const [faction, delta] of Object.entries(option.effects.reputation ?? {})) {
+        if (typeof delta !== 'number') continue;
+        const key = faction as keyof GameState['reputation'];
+        state.reputation[key] = Math.max(-100, Math.min(100, state.reputation[key] + delta));
+      }
+      log(state, `Decision recorded: ${option.label.replace(/["\u201c\u201d]/g, '')}`, 'info');
+      const events: SimEvent[] = [{ type: 'choice_made', choiceId: def.id, optionId: option.id }];
+      events.push(...reconcile(state));
+      return events;
+    }
+
+    default:
+      return reject('unknown_command', 'Unrecognised order.');
+  }
+}
+
+/* -------------------------------------------------------------- advance */
+
+/**
+ * Advance logical time to `toTime`, resolving every due job in order.
+ *
+ * Idle travel, extraction and construction progress by due events rather than
+ * per-frame integration, so a long fast-forward costs the same as a short one
+ * and produces exactly the same result as many small steps.
+ */
+export function advance(state: GameState, toTime: number): SimEvent[] {
+  if (!Number.isInteger(toTime)) throw new Error('advance: time must be an integer');
+  if (toTime <= state.time) return [];
+
+  const events: SimEvent[] = [];
+  let guard = 0;
+
+  for (;;) {
+    const next = state.jobs[0];
+    if (!next || next.dueAt > toTime) break;
+    if (++guard > 100_000) throw new Error('advance: job loop did not terminate');
+
+    state.jobs.shift();
+    state.time = Math.max(state.time, next.dueAt);
+    events.push(...resolveJob(state, next));
+  }
+
+  state.time = toTime;
+  state.revision += 1;
+  events.push(...refreshMissionAvailability(state));
+  return events;
+}
+
+function resolveJob(state: GameState, job: Job): SimEvent[] {
+  switch (job.kind) {
+    case 'arrive': {
+      const ship = job.shipId === undefined ? undefined : findShip(state, job.shipId);
+      if (!ship || !job.node) return [];
+      ship.node = job.node;
+      ship.job = { kind: 'idle' };
+      log(state, `${ship.name} arrives at ${NODE_BY_ID[job.node]?.name ?? job.node}.`);
+      const events: SimEvent[] = [{ type: 'ship_arrived', shipId: ship.id, node: job.node }];
+      if (!state.flags.includes(`visited:${job.node}`)) {
+        state.flags.push(`visited:${job.node}`);
+        events.push(...discoverEvent(state, job.node, 3));
+      }
+      if (ship.tow && job.node === state.station.node) {
+        const wreck = WRECK_BY_ID[ship.tow];
+        state.wrecks[ship.tow] = 'yard';
+        events.push({ type: 'wreck_delivered', shipId: ship.id, wreckId: ship.tow });
+        log(state, `${wreck?.name ?? 'Wreck'} delivered to the fleet yard.`, 'good');
+        delete ship.tow;
+      }
+      if (!NODE_BY_ID[job.node]?.surveyable) events.push(...revealWrecks(state, job.node));
+      events.push(...signal(state, { kind: 'travel', node: job.node }));
+      return events;
+    }
+
+    case 'mine_yield': {
+      const ship = job.shipId === undefined ? undefined : findShip(state, job.shipId);
+      if (!ship || !job.node || ship.job.kind !== 'mining') return [];
+      const node = state.nodes[job.node];
+      const resource = nodeYieldResource(state, job.node);
+      if (!node || !resource) {
+        ship.job = { kind: 'idle' };
+        log(state, `${ship.name} reports the site exhausted.`, 'warn');
+        return [];
+      }
+
+      const wanted = miningYield(state, ship);
+      const amount = Math.min(wanted, node.deposit[resource] ?? 0, holdFree(ship));
+      if (amount <= 0) {
+        ship.job = { kind: 'idle' };
+        log(state, `${ship.name} holds full; extraction halted.`, 'warn');
+        return [];
+      }
+
+      node.deposit[resource] = (node.deposit[resource] ?? 0) - amount;
+      ship.hold[resource] = (ship.hold[resource] ?? 0) + amount;
+      ship.xp += 2;
+
+      const events: SimEvent[] = [
+        { type: 'resources_yielded', shipId: ship.id, node: job.node, resource, amount },
+      ];
+
+      if (holdFree(ship) > 0 && nodeYieldResource(state, job.node)) {
+        const nextYieldAt = state.time + MINE_INTERVAL_SECONDS;
+        ship.job = { kind: 'mining', node: job.node, nextYieldAt };
+        schedule(state, { kind: 'mine_yield', dueAt: nextYieldAt, shipId: ship.id, node: job.node });
+      } else {
+        ship.job = { kind: 'idle' };
+        log(state, `${ship.name} has a full hold at ${NODE_BY_ID[job.node]?.name}.`, 'warn');
+      }
+      return events;
+    }
+
+    case 'survey_done': {
+      const ship = job.shipId === undefined ? undefined : findShip(state, job.shipId);
+      if (!ship || !job.node) return [];
+      ship.job = { kind: 'idle' };
+      const node = state.nodes[job.node];
+      if (node) node.surveyed = true;
+      ship.xp += 25;
+      state.research += 15;
+
+      const events: SimEvent[] = [{ type: 'survey_complete', shipId: ship.id, node: job.node }];
+      log(state, `${ship.name} completes survey of ${NODE_BY_ID[job.node]?.name}.`, 'good');
+
+      // Surveying a belt reveals additional deposits that were not visible
+      // from a passing scan.
+      const def = NODE_BY_ID[job.node];
+      if (def?.deposit) {
+        const roll = rollInt(state.seed, state.rngCursor, 10, 25);
+        state.rngCursor = roll.cursor;
+        for (const r of RESOURCES) {
+          const base = def.deposit[r];
+          if (!base) continue;
+          const extra = Math.floor((base * roll.value) / 100);
+          if (node && extra > 0) node.deposit[r] = (node.deposit[r] ?? 0) + extra;
+        }
+        log(state, `Survey reveals a further ${roll.value}% of recoverable deposit.`, 'good');
+      }
+
+      checkLevel(state, ship);
+      events.push(...revealWrecks(state, job.node));
+      events.push(...discoverEvent(state, job.node, 6));
+      events.push(...signal(state, { kind: 'survey', node: job.node }));
+      return events;
+    }
+
+    case 'activity_done': {
+      const ship = job.shipId === undefined ? undefined : findShip(state, job.shipId);
+      const def = job.activityId ? ACTIVITY_BY_ID[job.activityId] : undefined;
+      if (!ship || !def || ship.job.kind !== 'activity') return [];
+      ship.job = { kind: 'idle' };
+
+      const live = (state.activities[def.id] ??= { readyAt: 0, done: 0 });
+      live.readyAt = state.time + def.cooldown;
+      live.done += 1;
+
+      // Pay varies a little run to run; everything is drawn from the seeded RNG.
+      const payRoll = rollInt(state.seed, state.rngCursor, 90, 120);
+      state.rngCursor = payRoll.cursor;
+      const credits = Math.floor((def.credits * payRoll.value) / 100);
+      post(state, 'credits', credits, `activity:${def.id}`);
+
+      let amount = 0;
+      if (def.resource) {
+        amount = post(state, def.resource.id, def.resource.amount, `activity:${def.id}`);
+      }
+      if (def.reputation) {
+        const key = def.reputation.faction;
+        state.reputation[key] = Math.max(-100, Math.min(100, state.reputation[key] + def.reputation.amount));
+      }
+
+      let damage = 0;
+      if (def.risk) {
+        const hit = rollChance(state.seed, state.rngCursor, def.risk.chance);
+        state.rngCursor = hit.cursor;
+        if (hit.hit) {
+          damage = Math.max(1, Math.floor((shipStats(ship).maxHp * def.risk.damagePct) / 100));
+          ship.hp = Math.max(1, ship.hp - damage);
+        }
+      }
+
+      let moduleId: string | null = null;
+      if (def.salvageChance) {
+        const found = rollChance(state.seed, state.rngCursor, def.salvageChance);
+        state.rngCursor = found.cursor;
+        if (found.hit) {
+          // Top-tier work occasionally turns up pre-Quietus hardware.
+          const rareRoll = rollChance(state.seed, state.rngCursor, def.tier >= 5 ? 25 : 0);
+          state.rngCursor = rareRoll.cursor;
+          const rarity = rareRoll.hit ? 4 : Math.min(3, Math.ceil(def.tier / 2));
+          const pool = MODULES.filter((m) => m.rarity === rarity);
+          if (pool.length > 0) {
+            const pick = rollInt(state.seed, state.rngCursor, 0, pool.length - 1);
+            state.rngCursor = pick.cursor;
+            moduleId = pool[pick.value]?.id ?? null;
+            if (moduleId) state.inventory[moduleId] = (state.inventory[moduleId] ?? 0) + 1;
+          }
+        }
+      }
+
+      ship.xp += def.xp;
+      checkLevel(state, ship);
+      log(
+        state,
+        `${ship.name} completes ${def.name}: ${credits} credits${amount ? `, ${amount} ${def.resource?.id}` : ''}${
+          moduleId ? `, recovered ${MODULE_BY_ID[moduleId]?.name}` : ''
+        }${damage ? `. Hull down ${damage}` : ''}.`,
+        damage ? 'warn' : 'good',
+      );
+
+      const events: SimEvent[] = [
+        {
+          type: 'activity_complete',
+          shipId: ship.id,
+          activityId: def.id,
+          credits,
+          resource: def.resource?.id ?? null,
+          amount,
+          damage,
+          moduleId,
+        },
+      ];
+      // Work leads to work: finishing a job often turns up another nearby.
+      const lead = rollChance(state.seed, state.rngCursor, 45);
+      state.rngCursor = lead.cursor;
+      if (lead.hit) events.push(...discoverEvent(state, def.node, 1));
+      return events;
+    }
+
+    // 'engagement_done' is the retired single-roll job; a save made mid-fight
+    // under the old rules simply resolves as a round.
+    case 'engagement_done':
+    case 'engagement_round': {
+      const ship = job.shipId === undefined ? undefined : findShip(state, job.shipId);
+      if (!ship || !job.node || ship.job.kind !== 'engaged') return [];
+      const force = hostileAt(state, job.node);
+      if (!force) {
+        ship.job = { kind: 'idle' };
+        return [];
+      }
+      const round = ship.job.round;
+      const full = force.full ?? force.strength;
+      force.full = full;
+
+      // Both sides fire on the state at the start of the round. Every roll
+      // comes from the seeded RNG, so a fight replays identically.
+      const dealtRoll = rollInt(state.seed, state.rngCursor, 18, 32);
+      state.rngCursor = dealtRoll.cursor;
+      const takenRoll = rollInt(state.seed, state.rngCursor, 14, 26);
+      state.rngCursor = takenRoll.cursor;
+      const mods = combatMods(state, ship);
+      const dealt = Math.max(
+        1,
+        Math.floor((fleetStrength(state, ship) * dealtRoll.value * (100 + mods.linePct)) / 10000),
+      );
+      const incoming = Math.max(
+        1,
+        Math.floor((force.strength * takenRoll.value * (100 - mods.guardPct)) / 10000),
+      );
+      // The lead takes 60% when others stand with it; the rest is shared out.
+      const taken = mods.others.length > 0 ? Math.max(1, Math.floor((incoming * 60) / 100)) : incoming;
+      if (mods.others.length > 0) {
+        const each = Math.floor((incoming - taken) / mods.others.length);
+        for (const other of mods.others) other.hp = Math.max(1, other.hp - each);
+      }
+
+      force.strength -= dealt;
+      ship.hp = Math.max(1, ship.hp - taken);
+      const maxHp = shipStats(ship).maxHp;
+      if (mods.mendPct > 0) ship.hp = Math.min(maxHp, ship.hp + Math.floor((maxHp * mods.mendPct) / 100));
+
+      const events: SimEvent[] = [
+        {
+          type: 'engagement_round',
+          shipId: ship.id,
+          node: job.node,
+          round,
+          dealt,
+          taken,
+          hostileLeft: Math.max(0, force.strength),
+          hullLeft: ship.hp,
+        },
+      ];
+      const place = NODE_BY_ID[job.node]?.name ?? job.node;
+
+      if (force.strength <= 0) {
+        ship.job = { kind: 'idle' };
+        if (!state.flags.includes(`cleared:${job.node}`)) state.flags.push(`cleared:${job.node}`);
+        delete state.hostiles[job.node];
+        const salvageRoll = rollInt(state.seed, state.rngCursor, 200, 400);
+        state.rngCursor = salvageRoll.cursor;
+        const salvage = Math.floor((full * salvageRoll.value) / 100);
+        post(state, 'credits', salvage, `salvage:${job.node}`);
+        ship.xp += 60;
+        state.research += 20;
+        checkLevel(state, ship);
+        log(state, `${ship.name} breaks the ${force.name.toLowerCase()} at ${place} in ${round} rounds. Salvage ${salvage} credits.`, 'good');
+        events.push({ type: 'engagement_resolved', shipId: ship.id, node: job.node, won: true, damage: taken, salvage });
+        events.push(...signal(state, { kind: 'engage', node: job.node }));
+        return events;
+      }
+
+      if (ship.hp * 100 < maxHp * WITHDRAW_HULL_PCT) {
+        // Damage done to the hostile force stays done: the next sortie starts
+        // against what is left, so no engagement is ever a dead end.
+        ship.job = { kind: 'idle' };
+        ship.xp += 20;
+        checkLevel(state, ship);
+        log(state, `${ship.name} breaks off at ${place} with the hull failing. ${force.name} reduced to ${force.strength}.`, 'bad');
+        events.push({ type: 'engagement_resolved', shipId: ship.id, node: job.node, won: false, damage: taken, salvage: 0 });
+        return events;
+      }
+
+      const resolvesAt = state.time + ENGAGEMENT_ROUND_SECONDS;
+      ship.job = { kind: 'engaged', node: job.node, resolvesAt, round: round + 1 };
+      schedule(state, { kind: 'engagement_round', dueAt: resolvesAt, shipId: ship.id, node: job.node });
+      return events;
+    }
+
+    case 'station_upgrade': {
+      if (!job.moduleKey) return [];
+      const live = state.station.modules[job.moduleKey];
+      const def = STATION_MODULE_BY_KEY[job.moduleKey];
+      if (!live || !def) return [];
+      live.level += 1;
+      live.upgradingJob = null;
+      log(state, `${def.name} now at level ${live.level}.`, 'good');
+      const events: SimEvent[] = [
+        { type: 'station_upgraded', moduleKey: job.moduleKey, level: live.level },
+      ];
+      events.push(...signal(state, { kind: 'station', moduleKey: job.moduleKey, level: live.level }));
+      if (job.moduleKey === 'warehouse') {
+        const power = stationPower(state);
+        if (power.net < 0) log(state, 'Station power budget is in deficit.', 'bad');
+      }
+      return events;
+    }
+
+    case 'ship_built': {
+      if (!job.hullId) return [];
+      const ship = makeShip(state, job.hullId);
+      state.ships.push(ship);
+      log(state, `${HULL_BY_ID[job.hullId]?.className} commissioned as ${ship.name}.`, 'good');
+      return [{ type: 'ship_built', shipId: ship.id, hullId: job.hullId }];
+    }
+
+    case 'drone_yield': {
+      if (!job.node) return [];
+      const index = state.drones.findIndex((d) => d.node === job.node);
+      if (index < 0) return [];
+      const resource = nodeYieldResource(state, job.node);
+      const node = state.nodes[job.node];
+      const place = NODE_BY_ID[job.node]?.name ?? job.node;
+      if (hostileAt(state, job.node) || !resource || !node) {
+        state.drones.splice(index, 1);
+        const reason = resource ? 'hostiles' : 'exhausted';
+        log(state, `Drone returns from ${place}: ${reason === 'hostiles' ? 'hostiles on site' : 'site exhausted'}.`, 'warn');
+        return [{ type: 'drone_recalled', node: job.node, reason }];
+      }
+      const amount = Math.min(droneYield(state), node.deposit[resource] ?? 0);
+      node.deposit[resource] = (node.deposit[resource] ?? 0) - amount;
+      const applied = post(state, resource, amount, `drone:${job.node}`);
+      schedule(state, { kind: 'drone_yield', dueAt: state.time + DRONE_INTERVAL_SECONDS, node: job.node });
+      const events: SimEvent[] = [{ type: 'drone_yield', node: job.node, resource, amount: applied }];
+      events.push(...signal(state, { kind: 'deliver', resource, amount: applied }));
+      return events;
+    }
+
+    case 'wreck_restored': {
+      const wreck = job.wreckId ? WRECK_BY_ID[job.wreckId] : undefined;
+      if (!wreck || !job.hullId) return [];
+      const ship = makeShip(state, job.hullId);
+      ship.name = wreck.name;
+      state.ships.push(ship);
+      state.wrecks[wreck.id] = 'restored';
+      state.research += 25;
+      log(state, `${wreck.name} restored and commissioned.`, 'good');
+      return [{ type: 'ship_built', shipId: ship.id, hullId: job.hullId }];
+    }
+
+    default:
+      return [];
+  }
+}

@@ -1,0 +1,947 @@
+import { emblem, portrait } from '../assets/portraits';
+import { play } from '../audio/sound';
+import {
+  ACTIVITY_BY_ID,
+  CHARACTER_BY_ID,
+  CHOICE_BY_ID,
+  HULL_BY_ID,
+  MISSION_BY_ID,
+  MODULE_BY_ID,
+  NODE_BY_ID,
+  SCENES,
+  SCENE_BY_ID,
+  STATION_MODULE_BY_KEY,
+  WRECK_BY_ID,
+} from '../content';
+import type { SceneLine } from '../content/types';
+import { trustCount } from '../sim/rules';
+import type { Command, ResourceId, SimEvent, SlotId } from '../sim/types';
+import { renderDrawer, rewardList } from './drawers';
+import { esc, num } from './format';
+import { morph } from './morph';
+import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderRoster, renderTicker, renderTopbar } from './panels';
+import type { DrawerId, Host, ModalSpec, UiState } from './state';
+
+type RegionId =
+  | 'topbar'
+  | 'rail'
+  | 'roster'
+  | 'inspector'
+  | 'hint'
+  | 'ticker'
+  | 'drawer'
+  | 'modal'
+  | 'mobilenav'
+  | 'title';
+
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'title'];
+
+type Queued =
+  | { kind: 'scene'; id: string; choiceOnly?: boolean }
+  | { kind: 'modal'; spec: ModalSpec };
+
+/**
+ * DOM shell. Each region is patched only when its HTML actually changes, and
+ * never while a pointer is held down inside the UI.
+ *
+ * Dialogue scenes and result dialogs are queued and shown one at a time, so a
+ * burst of events (arrive, objective complete, new chart) never stacks three
+ * things on screen at once. Campaign time is paused while any of them is up.
+ */
+export class Ui {
+  readonly ui: UiState = {
+    selectedShip: null,
+    group: [],
+    selectedNode: null,
+    pending: null,
+    drawer: null,
+    refitShip: null,
+    sheet: null,
+    modal: null,
+    menuOpen: false,
+    scene: null,
+    activityNode: '',
+    activityReadyOnly: false,
+    title: true,
+  };
+
+  private readonly regions = new Map<RegionId, HTMLElement>();
+  private readonly cache = new Map<RegionId, string>();
+  private readonly toasts: HTMLElement;
+  private readonly queue: Queued[] = [];
+  /** Rounds of the engagement in progress, per ship, for the report. */
+  private readonly battles = new Map<number, Extract<SimEvent, { type: 'engagement_round' }>[]>();
+  private pointerHeld = false;
+  private dirty = true;
+  private lastRender = 0;
+
+  constructor(
+    private readonly host: Host,
+    private readonly root: HTMLElement,
+  ) {
+    for (const id of REGIONS) {
+      const el = root.querySelector<HTMLElement>(`#${id}`);
+      if (!el) throw new Error(`missing region #${id}`);
+      this.regions.set(id, el);
+    }
+    const toasts = root.querySelector<HTMLElement>('#toasts');
+    if (!toasts) throw new Error('missing region #toasts');
+    this.toasts = toasts;
+
+    root.addEventListener('click', (e) => this.onClick(e));
+    root.addEventListener('pointerdown', (e) => {
+      if (!(e.target instanceof HTMLCanvasElement)) this.pointerHeld = true;
+    });
+    const release = (): void => {
+      if (!this.pointerHeld) return;
+      // Defer past the click event that follows pointerup.
+      window.setTimeout(() => {
+        this.pointerHeld = false;
+        this.render(true);
+      }, 0);
+    };
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    window.addEventListener('keydown', (e) => this.onKey(e));
+  }
+
+  /** True while a scene or dialog is on screen and time should stand still. */
+  blocking(): boolean {
+    return this.ui.title || this.ui.modal !== null || this.ui.scene !== null;
+  }
+
+  invalidate(): void {
+    this.dirty = true;
+  }
+
+  /** Re-render changed regions, at most five times a second unless forced. */
+  render(force = false): void {
+    if (this.pointerHeld) return;
+    const now = performance.now();
+    if (!force && (!this.dirty || now - this.lastRender < 200)) return;
+    this.lastRender = now;
+    this.dirty = false;
+    if (!this.ui.title) this.pump();
+
+    const { host, ui } = this;
+    this.paint('topbar', renderTopbar(host));
+    this.paint('rail', renderRail(host, ui));
+    this.paint('title', ui.title ? this.titleHtml() : '');
+    this.paint('roster', renderRoster(host, ui));
+    this.paint('inspector', renderInspector(host, ui));
+    this.paint('hint', renderHint(host));
+    this.paint('ticker', renderTicker(host));
+    this.paint('drawer', renderDrawer(host, ui));
+    this.paint('modal', ui.scene ? this.sceneHtml() : ui.modal ? this.modalHtml(ui.modal) : '');
+    this.paint(
+      'mobilenav',
+      `<button data-act="sheet" data-v="roster" class="${ui.sheet === 'roster' ? 'on' : ''}">Fleet</button>
+       <button data-act="sheet" data-v="inspector" class="${ui.sheet === 'inspector' ? 'on' : ''}">Selected</button>`,
+    );
+
+    this.regions.get('drawer')?.toggleAttribute('hidden', !ui.drawer);
+    const modal = this.regions.get('modal');
+    modal?.toggleAttribute('hidden', !ui.scene && !ui.modal);
+    modal?.classList.toggle('scene-mode', ui.scene !== null);
+    this.regions.get('title')?.toggleAttribute('hidden', !ui.title);
+    this.root.classList.toggle('titled', ui.title);
+    this.root.classList.toggle('cinema', ui.scene !== null);
+    this.regions.get('roster')?.classList.toggle('open', ui.sheet === 'roster');
+    this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
+  }
+
+  private paint(id: RegionId, html: string): void {
+    if (this.cache.get(id) === html) return;
+    this.cache.set(id, html);
+    const el = this.regions.get(id);
+    if (!el) return;
+    // Patched in place, so buttons keep their identity and scroll positions
+    // survive a countdown ticking beside them.
+    morph(el, html);
+  }
+
+  private modalHtml(m: ModalSpec): string {
+    return `<div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(m.title)}">
+      ${m.kicker ? `<p class="kicker">${esc(m.kicker)}</p>` : ''}
+      <h1>${esc(m.title)}</h1>
+      <div class="modal-body">${m.dynamic === 'settings' ? this.settingsHtml() : m.body}</div>
+      <div class="actions">
+        ${m.confirm ? `<button class="primary danger" data-act="${m.confirm.act}">${esc(m.confirm.label)}</button>` : ''}
+        <button class="${m.confirm ? '' : 'primary'}" data-act="close-modal">${esc(m.dismiss)}</button>
+      </div>
+    </div>`;
+  }
+
+  private settingsHtml(): string {
+    const q = this.host.quality();
+    const size = this.host.renderSize();
+    const option = (id: string, label: string, note: string): string =>
+      `<button data-act="quality" data-v="${id}" class="option${q === id ? ' on' : ''}" aria-pressed="${q === id}"><b>${label}</b><span>${note}</span></button>`;
+    return `<h4>Graphics</h4>
+      <div class="options">
+        ${option('performance', 'Performance', 'Native resolution capped at 1×, no bloom. For older phones and laptops.')}
+        ${option('high', 'High', 'Up to 2× resolution with bloom and filmic tone mapping.')}
+        ${option('ultra', 'Ultra, 4K', 'Renders a 3840-pixel-wide frame and scales it to the window. Needs a strong graphics card.')}
+      </div>
+      <p class="fine">Rendering now at ${size.width} × ${size.height} pixels.</p>
+      <h4>Sound</h4>
+      <div class="options">
+        <button data-act="mute" class="option${this.host.muted() ? '' : ' on'}"><b>${this.host.muted() ? 'Sound is off' : 'Sound is on'}</b><span>Effects and ambient music. Select to switch.</span></button>
+      </div>`;
+  }
+
+  private titleHtml(): string {
+    const has = this.host.hasSave();
+    const on = this.host.online();
+    return `<div class="title-block">
+      <h1>Starfall: Dominion</h1>
+      <p class="title-sub">A hundred years ago the Vantor Shelf went quiet in a single hour. Somebody is still keeping the books.</p>
+      <div class="title-actions">
+        ${
+          on.signedIn
+            ? `<button class="primary" data-act="title-continue">Continue online as ${esc(on.name)}</button><button data-act="online-out">Sign out</button>`
+            : `${has ? '<button class="primary" data-act="title-continue">Continue campaign</button>' : '<button class="primary" data-act="title-begin">Begin campaign</button>'}
+        ${has ? '<button data-act="ask-new">New campaign</button>' : ''}
+        ${on.available ? '<button data-act="online-open">Play online</button>' : ''}`
+        }
+        <button data-act="settings">Settings</button>
+      </div>
+      <p class="title-foot">Build 0.9. ${on.available ? 'Online play is available on this server.' : 'Three chapters, three endings, 500 activities.'}</p>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------- scenes */
+
+  /** Show the next queued scene or dialog if nothing is on screen. */
+  private pump(): void {
+    while (!this.blocking() && this.queue.length > 0) {
+      const next = this.queue.shift();
+      if (!next) break;
+      if (next.kind === 'modal') {
+        this.ui.modal = next.spec;
+        break;
+      }
+      const scene = SCENE_BY_ID[next.id];
+      if (!scene) continue;
+      if (next.choiceOnly) {
+        if (!this.choiceOpen(scene.choiceId)) continue;
+        this.ui.scene = { sceneId: scene.id, index: 0, phase: 'choice', optionId: null };
+      } else {
+        this.ui.scene = { sceneId: scene.id, index: 0, phase: 'lines', optionId: null };
+        play('line');
+      }
+    }
+  }
+
+  /** Whether a choice can be answered right now. */
+  private choiceOpen(choiceId: string | undefined): boolean {
+    if (!choiceId) return false;
+    const def = CHOICE_BY_ID[choiceId];
+    const state = this.host.state();
+    if (!def || state.choices[choiceId] !== undefined) return false;
+    return state.missions[def.mission]?.phase === 'active';
+  }
+
+  private currentLine(): SceneLine | null {
+    const cursor = this.ui.scene;
+    if (!cursor) return null;
+    const scene = SCENE_BY_ID[cursor.sceneId];
+    if (!scene) return null;
+    if (cursor.phase === 'lines') return scene.lines[cursor.index] ?? null;
+    if (cursor.phase === 'reply') {
+      const option = CHOICE_BY_ID[scene.choiceId ?? '']?.options.find((o) => o.id === cursor.optionId);
+      return option?.reply[cursor.index] ?? null;
+    }
+    return null;
+  }
+
+  private advanceScene(skip = false): void {
+    const cursor = this.ui.scene;
+    if (!cursor) return;
+    const scene = SCENE_BY_ID[cursor.sceneId];
+    if (!scene) {
+      this.ui.scene = null;
+      return;
+    }
+    if (cursor.phase === 'choice') return;
+
+    const total =
+      cursor.phase === 'lines'
+        ? scene.lines.length
+        : (CHOICE_BY_ID[scene.choiceId ?? '']?.options.find((o) => o.id === cursor.optionId)?.reply.length ?? 0);
+
+    if (!skip && cursor.index + 1 < total) {
+      cursor.index += 1;
+      play('line');
+      return;
+    }
+    if (cursor.phase === 'lines' && this.choiceOpen(scene.choiceId)) {
+      cursor.phase = 'choice';
+      cursor.index = 0;
+      play('alert');
+      return;
+    }
+    this.ui.scene = null;
+  }
+
+  private sceneHtml(): string {
+    const cursor = this.ui.scene;
+    if (!cursor) return '';
+    const scene = SCENE_BY_ID[cursor.sceneId];
+    if (!scene) return '';
+
+    if (cursor.phase === 'choice') {
+      const def = CHOICE_BY_ID[scene.choiceId ?? ''];
+      if (!def) return '';
+      const trust = trustCount(this.host.state());
+      const options = def.options
+        .map((o) => {
+          const locked = (o.requiresTrust ?? 0) > trust;
+          return `<button class="choice${locked ? ' locked' : ''}" data-act="choose" data-v="${def.id}" data-o="${o.id}" ${locked ? 'disabled' : ''}>
+            <span>${esc(o.label)}</span>${locked ? `<em>${esc(o.lockedText ?? 'Not available.')}</em>` : ''}</button>`;
+        })
+        .join('');
+      return `<div class="scene-card choice-card" role="dialog" aria-modal="true" aria-label="Decision">
+        <p class="kicker">Your decision, ${esc(MISSION_BY_ID[def.mission]?.name ?? '')}</p>
+        <p class="prompt">${esc(def.prompt)}</p>
+        <div class="choices">${options}</div>
+        <div class="actions"><button data-act="scene-later">Decide later</button></div>
+      </div>`;
+    }
+
+    const line = this.currentLine();
+    if (!line) return '';
+    const who = CHARACTER_BY_ID[line.who];
+    const total =
+      cursor.phase === 'lines'
+        ? scene.lines.length
+        : (CHOICE_BY_ID[scene.choiceId ?? '']?.options.find((o) => o.id === cursor.optionId)?.reply.length ?? 0);
+    const last = cursor.index + 1 >= total;
+    const leadsToChoice = cursor.phase === 'lines' && last && this.choiceOpen(scene.choiceId);
+
+    // Words fade in one after another, like a transcript arriving.
+    const words = line.text
+      .split(' ')
+      .map((w, i) => `<span style="animation-delay:${Math.min(i * 26, 2600)}ms">${esc(w)}</span>`)
+      .join(' ');
+
+    return `<div class="scene-card${line.who === 'tally' ? ' custodian' : ''}" role="dialog" aria-modal="true" aria-label="${esc(who?.name ?? 'Dialogue')}">
+      <div class="portrait" data-key="${esc(line.who)}">${portrait(who)}</div>
+      <div class="scene-text">
+        <header><div><h2>${esc(who?.name ?? '')}</h2><p>${emblem(who?.faction ?? 'tallow', 16)}${esc(who?.title ?? '')}</p></div>
+          <span class="scene-count">${cursor.index + 1} of ${total}</span></header>
+        <p class="line" data-key="${cursor.sceneId}:${cursor.phase}:${cursor.index}" aria-label="${esc(line.text)}">${words}</p>
+        <div class="actions">
+          ${!last ? '<button data-act="scene-skip">Skip</button>' : ''}
+          <button class="primary" data-act="scene-next">${leadsToChoice ? 'Respond' : last ? 'Continue' : 'Next'}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /* --------------------------------------------------------------- intents */
+
+  private send(cmd: Command): SimEvent[] {
+    const events = this.host.send(cmd);
+    this.onEvents(events);
+    this.invalidate();
+    return events;
+  }
+
+  toast(text: string, tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
+    const el = document.createElement('div');
+    el.className = `toast ${tone}`;
+    el.textContent = text;
+    this.toasts.appendChild(el);
+    while (this.toasts.children.length > 4) this.toasts.firstElementChild?.remove();
+    window.setTimeout(() => el.classList.add('out'), 3600);
+    window.setTimeout(() => el.remove(), 4200);
+  }
+
+  /** React to simulation events with feedback. Never alters canonical state. */
+  onEvents(events: SimEvent[]): void {
+    if (events.length) this.invalidate();
+    const state = this.host.state();
+    for (const e of events) {
+      switch (e.type) {
+        case 'rejected':
+          this.toast(e.message, 'warn');
+          play('bad');
+          break;
+        case 'mission_accepted':
+          this.queue.push({ kind: 'scene', id: `${e.missionId}:brief` });
+          play('confirm');
+          break;
+        case 'objective_complete':
+          if (SCENE_BY_ID[`${e.missionId}:obj${e.index}`]) {
+            this.queue.push({ kind: 'scene', id: `${e.missionId}:obj${e.index}` });
+          }
+          break;
+        case 'mission_objectives_complete':
+          this.toast(`${MISSION_BY_ID[e.missionId]?.name ?? 'Contract'}: objectives complete.`, 'good');
+          play('good');
+          break;
+        case 'survey_complete':
+          this.toast(`Survey of ${nodeName(e.node)} complete.`, 'good');
+          play('arrive');
+          break;
+        case 'engagement_round': {
+          const list = this.battles.get(e.shipId) ?? [];
+          list.push(e);
+          this.battles.set(e.shipId, list);
+          play('engage');
+          break;
+        }
+        case 'engagement_resolved': {
+          const rounds = this.battles.get(e.shipId) ?? [];
+          this.battles.delete(e.shipId);
+          const ship = state.ships.find((s) => s.id === e.shipId);
+          const dealt = rounds.reduce((t, r) => t + r.dealt, 0);
+          const taken = rounds.reduce((t, r) => t + r.taken, 0);
+          const rows = rounds
+            .map(
+              (r) =>
+                `<tr><td>${r.round}</td><td class="pos">${num(r.dealt)}</td><td>${num(r.hostileLeft)}</td><td class="neg">${num(r.taken)}</td><td>${num(r.hullLeft)}</td></tr>`,
+            )
+            .join('');
+          this.queue.push({
+            kind: 'modal',
+            spec: {
+              kicker: `Engagement report, ${nodeName(e.node)}`,
+              title: e.won ? 'Line broken' : 'Forced to break off',
+              body: `<p>${
+                e.won
+                  ? `${esc(ship?.name ?? 'Your ship')} cleared the site in ${rounds.length} ${rounds.length === 1 ? 'round' : 'rounds'}. Salvage recovered: ${num(e.salvage)} credits.`
+                  : `${esc(ship?.name ?? 'Your ship')} withdrew with the hull failing. The ${num(dealt)} damage dealt stays dealt: the next sortie starts against what is left. Repair at Tallow first.`
+              }</p>
+              <div class="table-wrap"><table>
+                <thead><tr><th>Round</th><th>Damage dealt</th><th>Hostile left</th><th>Damage taken</th><th>Hull left</th></tr></thead>
+                <tbody>${rows}</tbody>
+                <tfoot><tr><th>Total</th><th>${num(dealt)}</th><th></th><th>${num(taken)}</th><th></th></tr></tfoot>
+              </table></div>`,
+              dismiss: 'Continue',
+            },
+          });
+          play(e.won ? 'good' : 'bad');
+          break;
+        }
+        case 'blueprint_acquired':
+          this.toast(`Blueprint acquired: ${HULL_BY_ID[e.hullId]?.className ?? 'new hull'}.`, 'good');
+          play('good');
+          break;
+        case 'drone_recalled':
+          if (e.reason !== 'order') this.toast(`Drone returned from ${nodeName(e.node)}: ${e.reason === 'hostiles' ? 'hostiles on site' : 'site exhausted'}.`, 'warn');
+          break;
+        case 'wreck_found':
+          this.toast(`Wreck located at ${nodeName(e.node)}: ${WRECK_BY_ID[e.wreckId]?.name ?? 'unknown hull'}. Send a ship to tow it home.`, 'good');
+          play('good');
+          break;
+        case 'wreck_recovered':
+          this.toast(`${WRECK_BY_ID[e.wreckId]?.name ?? 'Wreck'} under tow. Dock at Tallow to deliver it.`, 'info');
+          break;
+        case 'wreck_delivered':
+          this.toast(`${WRECK_BY_ID[e.wreckId]?.name ?? 'Wreck'} is in the fleet yard. Restore it from the Shipyard.`, 'good');
+          play('good');
+          break;
+        case 'hostiles_appeared':
+          this.toast(`Hostile force at ${nodeName(e.node)}, strength ${e.strength}.`, 'warn');
+          play('alert');
+          break;
+        case 'ship_built': {
+          const ship = state.ships.find((s) => s.id === e.shipId);
+          this.toast(`${HULL_BY_ID[e.hullId]?.className ?? 'Hull'} commissioned${ship ? ` as ${ship.name}` : ''}.`, 'good');
+          play('good');
+          break;
+        }
+        case 'station_upgraded':
+          this.toast(`${STATION_MODULE_BY_KEY[e.moduleKey]?.name ?? 'Facility'} now level ${e.level}.`, 'good');
+          play('good');
+          break;
+        case 'node_discovered':
+          this.toast(`Chart updated: ${nodeName(e.node)}.`, 'info');
+          break;
+        case 'ship_arrived': {
+          const ship = state.ships.find((s) => s.id === e.shipId);
+          if (ship) this.toast(`${ship.name} arrives at ${nodeName(e.node)}.`, 'info');
+          play('arrive');
+          break;
+        }
+        case 'activity_complete': {
+          const def = ACTIVITY_BY_ID[e.activityId];
+          const parts = [`${num(e.credits)} cr`];
+          if (e.resource && e.amount) parts.push(`${e.amount} ${e.resource}`);
+          if (e.moduleId) parts.push(`recovered ${MODULE_BY_ID[e.moduleId]?.name ?? 'a component'}`);
+          if (e.damage) parts.push(`hull down ${e.damage}`);
+          this.toast(`${def?.name ?? 'Activity'} done: ${parts.join(', ')}.`, e.damage ? 'warn' : 'good');
+          play(e.damage ? 'alert' : 'confirm');
+          break;
+        }
+        case 'activities_discovered':
+          this.toast(
+            `${e.ids.length} new ${e.ids.length === 1 ? 'activity' : 'activities'} at ${nodeName(e.node)}.`,
+            'info',
+          );
+          play('discover');
+          break;
+        case 'mission_claimed': {
+          const def = MISSION_BY_ID[e.missionId];
+          if (!def) break;
+          this.queue.push({ kind: 'scene', id: `${def.id}:debrief` });
+          const finale = def.rewards.flags?.includes('chapter_3_complete');
+          this.queue.push({
+            kind: 'modal',
+            spec: {
+              kicker: `${def.type === 'main' ? 'Main contract' : 'Side contract'} settled`,
+              title: def.name,
+              body: `<p>${esc(def.debrief)}</p><h4>Received</h4>${rewardList(def)}${
+                finale
+                  ? '<p class="fine">That is the end of the story. The Shelf stays open: your station, your fleet and every activity you have found are still yours to run.</p>'
+                  : ''
+              }`,
+              dismiss: 'Continue',
+            },
+          });
+          play('good');
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  showIntro(): void {
+    this.queue.push({
+      kind: 'modal',
+      spec: {
+        kicker: 'Reclamation licence issued',
+        title: 'The Vantor Shelf',
+        body: `<p>A hundred years ago the industrial belt around the gas giant Vantor went dark inside a single hour. No wreckage, no bodies. Every station intact, pressurised, and empty. The Authority called it the Quietus and sealed the system.</p>
+        <p>Salvage law reopened the Shelf five years ago. You hold a new licence, a slip at Tallow Station, a survey boat and a prospector.</p>
+        <h4>First steps</h4>
+        <ul class="rewards">
+          <li>Open <b>Contracts</b> and accept work. Ministry Verdance is waiting.</li>
+          <li>Select a ship, then a location on the map. You see distance, transit time and what awaits before you commit.</li>
+          <li><b>Activities</b> lists side jobs you have found. There are 500 out there; most are still undiscovered.</li>
+          <li>Time runs at 1×. Use 5× and 20× for long transits, or pause to think.</li>
+        </ul>`,
+        dismiss: 'Take the slip',
+      },
+    });
+    this.invalidate();
+  }
+
+  /* --------------------------------------------------------------- picking */
+
+  pickShip(id: number, additive = false): void {
+    const ui = this.ui;
+    if (additive && ui.selectedShip !== null && ui.selectedShip !== id) {
+      // Shift-click toggles a ship in or out of the group around the primary.
+      ui.group = ui.group.includes(id) ? ui.group.filter((g) => g !== id) : [...ui.group, id];
+      play('click');
+      this.invalidate();
+      return;
+    }
+    if (!additive) ui.group = [];
+    this.ui.selectedShip = id;
+    this.ui.selectedNode = null;
+    this.ui.pending = null;
+    this.ui.sheet = 'inspector';
+    play('click');
+    this.invalidate();
+  }
+
+  pickNode(id: string): void {
+    const state = this.host.state();
+    if (!state.nodes[id]?.discovered) return;
+    const ship = state.ships.find((s) => s.id === this.ui.selectedShip);
+    this.ui.selectedNode = id;
+    // With a ship selected, picking another location previews a course there
+    // rather than committing it: cost and consequence come before the order.
+    if (ship && (ship.node !== id || ship.job.kind === 'travelling')) {
+      this.ui.pending = { shipId: ship.id, to: id };
+    } else {
+      this.ui.pending = null;
+    }
+    this.ui.sheet = 'inspector';
+    play('click');
+    this.invalidate();
+  }
+
+  pickNothing(): void {
+    if (this.ui.pending) {
+      this.ui.pending = null;
+    } else {
+      this.ui.selectedNode = null;
+      this.ui.selectedShip = null;
+      this.ui.group = [];
+      this.ui.sheet = null;
+    }
+    this.ui.menuOpen = false;
+    this.invalidate();
+  }
+
+  private onlineModal(message: string, name = ''): void {
+    this.ui.modal = {
+      kicker: 'Online play',
+      title: 'Sign in',
+      body: `<p>Your online campaign lives on the server and keeps running while you are away. It is separate from the offline campaign on this device.</p>
+        <div class="form">
+          <label for="on-name">Commander name</label>
+          <input id="on-name" type="text" maxlength="20" autocomplete="username" value="${esc(name)}" />
+          <label for="on-pass">Password, at least 8 characters</label>
+          <input id="on-pass" type="password" maxlength="128" autocomplete="current-password" />
+        </div>
+        ${message ? `<p class="fine reason" data-key="msg-${esc(message)}">${esc(message)}</p>` : ''}
+        <div class="pause-list">
+          <button class="primary" data-act="online-login">Sign in</button>
+          <button data-act="online-register">Create account</button>
+        </div>`,
+      dismiss: 'Cancel',
+    };
+    this.invalidate();
+  }
+
+  /** The pause menu. Campaign time stands still while any modal is up. */
+  private openPause(): void {
+    this.ui.menuOpen = false;
+    const on = this.host.online();
+    this.ui.modal = {
+      kicker: on.signedIn ? `Signed in as ${on.name}. The Shelf keeps running while this is open.` : 'Campaign time is stopped',
+      title: on.signedIn ? 'Menu' : 'Paused',
+      body: `<div class="pause-list">
+          <button class="primary" data-act="close-modal">Resume</button>
+          <button data-act="settings">Settings</button>
+          ${on.signedIn ? '' : '<button data-act="save">Save now</button>'}
+          <button data-act="about">About this build</button>
+          <button data-act="to-title">Title screen</button>
+          ${on.signedIn ? '<button data-act="online-out">Sign out</button>' : '<button class="danger" data-act="ask-new">New campaign</button>'}
+        </div>
+        <p class="fine">${on.signedIn ? 'Space, P or Escape closes this menu. Your campaign is stored on the server.' : 'Space, P or Escape resumes. Progress also saves automatically on this device.'}</p>`,
+      dismiss: 'Resume',
+      pause: true,
+    };
+    this.invalidate();
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement) return;
+    if (this.ui.scene) {
+      if ((e.key === 'Enter' || e.key === ' ') && this.ui.scene.phase !== 'choice') {
+        e.preventDefault();
+        this.advanceScene();
+        this.invalidate();
+        this.render(true);
+      }
+      return;
+    }
+    if (this.ui.title) return;
+    if (e.key === 'Escape') {
+      if (this.ui.modal) this.ui.modal = null;
+      else if (this.ui.drawer) this.ui.drawer = null;
+      else if (this.ui.selectedShip !== null || this.ui.selectedNode !== null || this.ui.pending) this.pickNothing();
+      else this.openPause();
+      this.invalidate();
+    } else if ((e.key === ' ' || e.key === 'p' || e.key === 'P') && (!this.ui.modal || this.ui.modal.pause)) {
+      e.preventDefault();
+      if (this.ui.modal) this.ui.modal = null;
+      else this.openPause();
+      this.invalidate();
+    } else if (!this.ui.modal && ['1', '2', '3'].includes(e.key)) {
+      this.host.setSpeed(e.key === '1' ? 1 : e.key === '2' ? 5 : 20);
+      this.invalidate();
+    }
+  }
+
+  private onClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-act]') : null;
+    if (!target) {
+      // Clicking the dimmed backdrop of the drawer closes it.
+      if (e.target instanceof HTMLElement && e.target.id === 'drawer') {
+        this.ui.drawer = null;
+        this.invalidate();
+      }
+      return;
+    }
+    if (target instanceof HTMLButtonElement && target.disabled) return;
+
+    const act = target.dataset['act'] ?? '';
+    const v = target.dataset['v'] ?? '';
+    const shipId = Number(v);
+    const ui = this.ui;
+    if (act !== 'menu') ui.menuOpen = false;
+    if (!act.startsWith('scene-')) play('click');
+
+    switch (act) {
+      case 'scene-next':
+        this.advanceScene();
+        break;
+      case 'scene-skip':
+        this.advanceScene(true);
+        break;
+      case 'scene-later':
+        ui.scene = null;
+        break;
+      case 'choose': {
+        const optionId = target.dataset['o'] ?? '';
+        const events = this.send({ type: 'choose', choiceId: v, optionId });
+        if (!events.some((ev) => ev.type === 'rejected') && ui.scene) {
+          ui.scene.phase = 'reply';
+          ui.scene.index = 0;
+          ui.scene.optionId = optionId;
+          play('confirm');
+          // The final choice is followed at once by its ending.
+          if (v === 'c-ending') this.queue.unshift({ kind: 'scene', id: `ending:${optionId}` });
+        }
+        break;
+      }
+      case 'decide': {
+        const scene = SCENES.find((s) => s.choiceId === v);
+        if (scene) {
+          ui.drawer = null;
+          this.queue.unshift({ kind: 'scene', id: scene.id, choiceOnly: true });
+        }
+        break;
+      }
+      case 'speed':
+        this.host.setSpeed(Number(v));
+        break;
+      case 'drawer':
+        ui.drawer = ui.drawer === v ? null : (v as DrawerId);
+        break;
+      case 'close-drawer':
+        ui.drawer = null;
+        break;
+      case 'menu':
+        ui.menuOpen = !ui.menuOpen;
+        break;
+      case 'mute':
+        this.host.setMuted(!this.host.muted());
+        break;
+      case 'settings':
+        ui.modal = { kicker: 'Settings', title: 'Picture and sound', body: '', dynamic: 'settings', dismiss: 'Done' };
+        break;
+      case 'quality':
+        this.host.setQuality(v as 'performance' | 'high' | 'ultra');
+        break;
+      case 'to-title':
+        ui.modal = null;
+        ui.title = true;
+        ui.drawer = null;
+        break;
+      case 'title-continue':
+        ui.title = false;
+        break;
+      case 'title-begin':
+        ui.title = false;
+        this.showIntro();
+        break;
+      case 'save':
+        this.toast(this.host.save() ? 'Campaign saved to this browser.' : 'Could not save: browser storage is unavailable.', 'info');
+        break;
+      case 'about':
+        ui.modal = {
+          kicker: 'Build 0.9',
+          title: 'About this build',
+          body: `<p>Starfall: Dominion. One system, twelve locations, nine hulls in six rarities, seven wrecks to recover, a three-chapter story with three endings, and 500 repeatable side activities.</p>
+            <p>The simulation is deterministic and integer-only: the same orders always produce the same outcome, and every credit and unit of stock is accounted for in the ledger.</p>
+            <p class="fine">Keys: Space, P or Escape opens the pause menu, 1 / 2 / 3 set speed, Enter advances dialogue, Escape closes panels. Progress saves automatically on this device.</p>`,
+          dismiss: 'Close',
+        };
+        break;
+      case 'ask-new':
+        ui.modal = {
+          kicker: 'This cannot be undone',
+          title: 'Start a new campaign?',
+          body: '<p>Your current fleet, station, contracts and discovered activities will be erased and replaced with a fresh licence.</p>',
+          confirm: { label: 'Erase and restart', act: 'new-game' },
+          dismiss: 'Keep playing',
+        };
+        break;
+      case 'new-game':
+        ui.modal = null;
+        ui.scene = null;
+        this.queue.length = 0;
+        ui.selectedShip = null;
+        ui.selectedNode = null;
+        ui.pending = null;
+        ui.drawer = null;
+        ui.title = false;
+        this.host.newGame();
+        this.showIntro();
+        break;
+      case 'close-modal':
+        ui.modal = null;
+        break;
+      case 'sheet':
+        ui.sheet = ui.sheet === v ? null : (v as 'roster' | 'inspector');
+        break;
+      case 'select-ship':
+        this.pickShip(shipId, e.shiftKey || e.ctrlKey || e.metaKey);
+        ui.drawer = null;
+        break;
+      case 'group-here': {
+        const lead = this.host.state().ships.find((s) => s.id === shipId);
+        if (lead) {
+          ui.group = this.host
+            .state()
+            .ships.filter((s) => s.id !== lead.id && s.node === lead.node && s.job.kind !== 'travelling')
+            .map((s) => s.id);
+        }
+        break;
+      }
+      case 'group-clear':
+        ui.group = [];
+        break;
+      case 'focus-node':
+        if (NODE_BY_ID[v]) this.host.focusNode(v);
+        break;
+      case 'confirm-order':
+        if (ui.pending) {
+          const to = ui.pending.to;
+          const movers = groupFor(this.host.state(), ui, to);
+          // One order per ship; a lone ship still reports its own rejection.
+          const ids = movers.length > 1 ? movers.map((s) => s.id) : [ui.pending.shipId];
+          let sent = 0;
+          for (const id of ids) {
+            const events = this.send({ type: 'order_travel', shipId: id, to });
+            if (!events.some((ev) => ev.type === 'rejected')) sent += 1;
+          }
+          if (sent > 0) {
+            ui.pending = null;
+            play('confirm');
+          }
+        }
+        break;
+      case 'course':
+        this.pickNode(v);
+        this.host.focusNode(v);
+        break;
+      case 'cancel-order':
+        ui.pending = null;
+        break;
+      case 'engage': {
+        const events = this.send({ type: 'order_engage', shipId });
+        if (!events.some((ev) => ev.type === 'rejected')) play('engage');
+        break;
+      }
+      case 'survey':
+        this.send({ type: 'order_survey', shipId });
+        break;
+      case 'mine': {
+        const ship = this.host.state().ships.find((s) => s.id === shipId);
+        if (ship) this.send({ type: 'assign_mining', shipId, node: ship.node });
+        break;
+      }
+      case 'activity':
+        this.send({ type: 'start_activity', shipId, activityId: target.dataset['a'] ?? '' });
+        break;
+      case 'activities-at':
+        ui.activityNode = v;
+        ui.drawer = 'activities';
+        break;
+      case 'activity-node':
+        ui.activityNode = v;
+        break;
+      case 'activity-ready':
+        ui.activityReadyOnly = !ui.activityReadyOnly;
+        break;
+      case 'recall':
+        this.send({ type: 'recall', shipId });
+        break;
+      case 'unload':
+        this.send({ type: 'unload', shipId });
+        break;
+      case 'repair':
+        this.send({ type: 'repair_ship', shipId });
+        break;
+      case 'open-refit':
+        ui.refitShip = shipId;
+        ui.drawer = 'refit';
+        break;
+      case 'refit-ship':
+        ui.refitShip = shipId;
+        break;
+      case 'accept':
+        ui.drawer = null;
+        this.send({ type: 'accept_mission', missionId: v });
+        break;
+      case 'claim':
+        ui.drawer = null;
+        this.send({ type: 'claim_mission', missionId: v });
+        break;
+      case 'upgrade':
+        this.send({ type: 'upgrade_station', moduleKey: v });
+        break;
+      case 'sell':
+        this.send({ type: 'sell', resource: v as ResourceId, amount: Number(target.dataset['n'] ?? 0) });
+        break;
+      case 'craft':
+        this.send({ type: 'craft_parts', count: Number(v) });
+        break;
+      case 'drone':
+        this.send({ type: 'assign_drone', node: v });
+        break;
+      case 'drone-recall':
+        this.send({ type: 'recall_drone', node: v });
+        break;
+      case 'research':
+        this.send({ type: 'research_blueprint', manufacturer: v });
+        break;
+      case 'online-open':
+        this.onlineModal('');
+        break;
+      case 'online-login':
+      case 'online-register': {
+        const name = this.root.querySelector<HTMLInputElement>('#on-name')?.value.trim() ?? '';
+        const password = this.root.querySelector<HTMLInputElement>('#on-pass')?.value ?? '';
+        this.onlineModal('Contacting the server…', name);
+        void this.host.signIn(name, password, act === 'online-register').then((error) => {
+          if (error) {
+            this.onlineModal(error, name);
+          } else {
+            this.ui.modal = null;
+            this.ui.title = false;
+            if (this.host.state().time < 30) this.showIntro();
+            this.toast(`Signed in as ${this.host.online().name}. Your campaign runs on the server.`, 'good');
+          }
+          this.invalidate();
+          this.render(true);
+        });
+        break;
+      }
+      case 'online-out':
+        this.host.signOut();
+        break;
+      case 'recover':
+        if (ui.selectedShip !== null) this.send({ type: 'recover_wreck', shipId: ui.selectedShip, wreckId: v });
+        break;
+      case 'restore':
+        this.send({ type: 'restore_wreck', wreckId: v });
+        break;
+      case 'pause':
+        this.openPause();
+        break;
+      case 'build':
+        this.send({ type: 'build_ship', hullId: v });
+        break;
+      case 'fit':
+        this.send({
+          type: 'fit_module',
+          shipId,
+          slot: (target.dataset['slot'] ?? '') as SlotId,
+          moduleId: target.dataset['m'] ?? '',
+        });
+        break;
+      case 'unfit':
+        this.send({ type: 'unfit_module', shipId, slot: (target.dataset['slot'] ?? '') as SlotId });
+        break;
+      case 'fabricate':
+        this.send({ type: 'fabricate', moduleId: v });
+        break;
+      default:
+        break;
+    }
+    this.invalidate();
+  }
+}

@@ -1,0 +1,400 @@
+/**
+ * Server-side game world.
+ *
+ * The server owns every player's state. A client sends an intent; the server
+ * checks who is asking, checks the shape of the request, advances that
+ * player's campaign to the present, runs the same deterministic rules the
+ * offline game uses, and stores the result. Nothing a client sends is trusted:
+ * it can ask for an order, never for an outcome.
+ *
+ * This module has no network or disk code. `Store` and `Clock` are injected so
+ * the whole thing runs inside a test with simulated time.
+ */
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { HULL_BY_ID, MISSION_BY_ID, MODULE_BY_ID, NODE_BY_ID, STATION_MODULE_BY_KEY, WRECK_BY_ID } from '../src/content';
+import { advance, createGame, dispatch } from '../src/sim/engine';
+import type { Command, GameState, LedgerAccount, SimEvent } from '../src/sim/types';
+import { RESOURCES, SLOTS } from '../src/sim/types';
+
+export interface Account {
+  id: number;
+  name: string;
+  /** scrypt hash, hex. */
+  passHash: string;
+  salt: string;
+  /** sha256 of the current session token, hex. Empty when signed out. */
+  tokenHash: string;
+  createdAt: number;
+  /** Wall-clock milliseconds the campaign was last advanced to. */
+  lastSeen: number;
+  banned: boolean;
+}
+
+export interface AuditRow {
+  at: number;
+  accountId: number;
+  type: string;
+  accepted: boolean;
+  detail: string;
+}
+
+/** Persistence boundary. The SQLite store and the in-memory test store both implement it. */
+export interface Store {
+  accountByName(name: string): Account | undefined;
+  accountByTokenHash(hash: string): Account | undefined;
+  accountById(id: number): Account | undefined;
+  insertAccount(account: Omit<Account, 'id'>): Account;
+  updateAccount(account: Account): void;
+  loadState(accountId: number): GameState | undefined;
+  saveState(accountId: number, state: GameState): void;
+  audit(row: AuditRow): void;
+  allAccounts(): Account[];
+  auditTail(limit: number): AuditRow[];
+}
+
+export type Clock = () => number;
+
+export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+const fail = (status: number, error: string): { ok: false; status: number; error: string } => ({
+  ok: false,
+  status,
+  error,
+});
+
+/** Longest stretch of absence that is simulated when a player returns. */
+export const MAX_OFFLINE_SECONDS = 7 * 24 * 3600;
+/** Orders a player may send in a burst, and how fast the allowance refills. */
+export const RATE_BURST = 20;
+export const RATE_PER_SECOND = 4;
+/** New accounts one address may create per hour. */
+export const SIGNUPS_PER_HOUR = 5;
+
+const NAME_RE = /^[A-Za-z0-9_\- ]{3,20}$/;
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function hashPassword(password: string, salt: string): string {
+  return scryptSync(password, salt, 32).toString('hex');
+}
+
+/* ------------------------------------------------------------ validation */
+
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2 ** 31;
+const isId = (v: unknown, table: Readonly<Record<string, unknown>>): v is string =>
+  typeof v === 'string' && v.length <= 40 && Object.prototype.hasOwnProperty.call(table, v);
+
+/**
+ * Rebuild a command from untrusted input, keeping only the fields each order
+ * defines. Anything unknown, mistyped or out of range is refused before it
+ * reaches the rules. Returns null for a request that is not a valid order.
+ */
+export function sanitizeCommand(raw: unknown): Command | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const c = raw as Record<string, unknown>;
+  switch (c['type']) {
+    case 'order_travel':
+      return isInt(c['shipId']) && isId(c['to'], NODE_BY_ID) ? { type: 'order_travel', shipId: c['shipId'], to: c['to'] } : null;
+    case 'assign_mining':
+      return isInt(c['shipId']) && isId(c['node'], NODE_BY_ID) ? { type: 'assign_mining', shipId: c['shipId'], node: c['node'] } : null;
+    case 'order_survey':
+    case 'order_engage':
+    case 'recall':
+    case 'unload':
+    case 'repair_ship':
+      return isInt(c['shipId']) ? { type: c['type'], shipId: c['shipId'] } : null;
+    case 'build_ship':
+      return isId(c['hullId'], HULL_BY_ID) ? { type: 'build_ship', hullId: c['hullId'] } : null;
+    case 'fit_module': {
+      const slot = SLOTS.find((s) => s === c['slot']);
+      return isInt(c['shipId']) && slot && isId(c['moduleId'], MODULE_BY_ID)
+        ? { type: 'fit_module', shipId: c['shipId'], slot, moduleId: c['moduleId'] }
+        : null;
+    }
+    case 'unfit_module': {
+      const slot = SLOTS.find((s) => s === c['slot']);
+      return isInt(c['shipId']) && slot ? { type: 'unfit_module', shipId: c['shipId'], slot } : null;
+    }
+    case 'upgrade_station':
+      return isId(c['moduleKey'], STATION_MODULE_BY_KEY) ? { type: 'upgrade_station', moduleKey: c['moduleKey'] } : null;
+    case 'accept_mission':
+    case 'claim_mission':
+      return isId(c['missionId'], MISSION_BY_ID) ? { type: c['type'], missionId: c['missionId'] } : null;
+    case 'sell': {
+      const resource = RESOURCES.find((r) => r === c['resource']);
+      return resource && isInt(c['amount']) && c['amount'] > 0 ? { type: 'sell', resource, amount: c['amount'] } : null;
+    }
+    case 'fabricate':
+      return isId(c['moduleId'], MODULE_BY_ID) ? { type: 'fabricate', moduleId: c['moduleId'] } : null;
+    case 'start_activity':
+      return isInt(c['shipId']) && typeof c['activityId'] === 'string' && c['activityId'].length <= 40
+        ? { type: 'start_activity', shipId: c['shipId'], activityId: c['activityId'] }
+        : null;
+    case 'choose':
+      return typeof c['choiceId'] === 'string' && typeof c['optionId'] === 'string' && c['choiceId'].length <= 40 && c['optionId'].length <= 40
+        ? { type: 'choose', choiceId: c['choiceId'], optionId: c['optionId'] }
+        : null;
+    case 'recover_wreck':
+      return isInt(c['shipId']) && isId(c['wreckId'], WRECK_BY_ID) ? { type: 'recover_wreck', shipId: c['shipId'], wreckId: c['wreckId'] } : null;
+    case 'restore_wreck':
+      return isId(c['wreckId'], WRECK_BY_ID) ? { type: 'restore_wreck', wreckId: c['wreckId'] } : null;
+    case 'craft_parts':
+      return isInt(c['count']) ? { type: 'craft_parts', count: c['count'] } : null;
+    case 'assign_drone':
+    case 'recall_drone':
+      return isId(c['node'], NODE_BY_ID) ? { type: c['type'], node: c['node'] } : null;
+    case 'research_blueprint':
+      return typeof c['manufacturer'] === 'string' && c['manufacturer'].length <= 40
+        ? { type: 'research_blueprint', manufacturer: c['manufacturer'] }
+        : null;
+    default:
+      return null;
+  }
+}
+
+/** True when every ledger account sums exactly to the balance held. */
+export function ledgerBalanced(state: GameState): boolean {
+  const accounts: LedgerAccount[] = ['credits', ...RESOURCES];
+  return accounts.every((account) => {
+    const sum = state.ledger.filter((e) => e.account === account).reduce((a, e) => a + e.delta, 0);
+    const held = account === 'credits' ? state.credits : state.stock[account];
+    return sum === held && held >= 0;
+  });
+}
+
+/* ------------------------------------------------------------------ world */
+
+interface Bucket {
+  tokens: number;
+  at: number;
+}
+
+export class World {
+  private readonly buckets = new Map<number, Bucket>();
+  private readonly signups = new Map<string, number[]>();
+
+  constructor(
+    private readonly store: Store,
+    private readonly clock: Clock,
+  ) {}
+
+  register(name: unknown, password: unknown, address: string): Result<{ token: string; name: string }> {
+    if (typeof name !== 'string' || !NAME_RE.test(name)) {
+      return fail(400, 'Names are 3 to 20 letters, digits, spaces, hyphens or underscores.');
+    }
+    if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
+      return fail(400, 'Passwords are 8 to 128 characters.');
+    }
+    const now = this.clock();
+    const recent = (this.signups.get(address) ?? []).filter((t) => now - t < 3600_000);
+    if (recent.length >= SIGNUPS_PER_HOUR) return fail(429, 'Too many new accounts from this address. Try again later.');
+    if (this.store.accountByName(name.toLowerCase())) return fail(409, 'That name is taken.');
+
+    const salt = randomBytes(16).toString('hex');
+    const token = randomBytes(32).toString('hex');
+    const account = this.store.insertAccount({
+      name: name.toLowerCase(),
+      passHash: hashPassword(password, salt),
+      salt,
+      tokenHash: hashToken(token),
+      createdAt: now,
+      lastSeen: now,
+      banned: false,
+    });
+    // Each account gets its own seed so no two campaigns roll the same dice.
+    this.store.saveState(account.id, createGame(20261128 + account.id * 7919));
+    recent.push(now);
+    this.signups.set(address, recent);
+    this.store.audit({ at: now, accountId: account.id, type: 'register', accepted: true, detail: '' });
+    return { ok: true, value: { token, name: account.name } };
+  }
+
+  login(name: unknown, password: unknown): Result<{ token: string; name: string }> {
+    if (typeof name !== 'string' || typeof password !== 'string' || password.length > 128) {
+      return fail(400, 'Name and password are required.');
+    }
+    const account = this.store.accountByName(name.toLowerCase());
+    // Hash even when the account is unknown so timing does not reveal which names exist.
+    const expected = Buffer.from(account?.passHash ?? '00'.repeat(32), 'hex');
+    const given = Buffer.from(hashPassword(password, account?.salt ?? 'no-such-account'), 'hex');
+    if (!account || !timingSafeEqual(expected, given)) return fail(401, 'Wrong name or password.');
+    if (account.banned) return fail(403, 'This account is suspended.');
+    const token = randomBytes(32).toString('hex');
+    account.tokenHash = hashToken(token);
+    this.store.updateAccount(account);
+    this.store.audit({ at: this.clock(), accountId: account.id, type: 'login', accepted: true, detail: '' });
+    return { ok: true, value: { token, name: account.name } };
+  }
+
+  private authed(token: unknown): Result<Account> {
+    if (typeof token !== 'string' || token.length !== 64) return fail(401, 'Sign in first.');
+    const account = this.store.accountByTokenHash(hashToken(token));
+    if (!account) return fail(401, 'Session expired. Sign in again.');
+    if (account.banned) return fail(403, 'This account is suspended.');
+    return { ok: true, value: account };
+  }
+
+  /** Load a campaign and run it forward to the present. */
+  private present(account: Account): { state: GameState; events: SimEvent[] } | null {
+    const state = this.store.loadState(account.id);
+    if (!state) return null;
+    const now = this.clock();
+    const elapsed = Math.min(MAX_OFFLINE_SECONDS, Math.max(0, Math.floor((now - account.lastSeen) / 1000)));
+    const events = elapsed > 0 ? advance(state, state.time + elapsed) : [];
+    if (elapsed > 0) {
+      // Keep the unspent fraction of a second so time never drifts.
+      account.lastSeen += elapsed * 1000;
+      if (now - account.lastSeen > 1000) account.lastSeen = now;
+      this.store.updateAccount(account);
+    }
+    return { state, events };
+  }
+
+  state(token: unknown): Result<{ state: GameState; events: SimEvent[] }> {
+    const auth = this.authed(token);
+    if (!auth.ok) return auth;
+    const live = this.present(auth.value);
+    if (!live) return fail(500, 'Campaign not found.');
+    this.store.saveState(auth.value.id, live.state);
+    return { ok: true, value: live };
+  }
+
+  private allow(accountId: number): boolean {
+    const now = this.clock();
+    const bucket = this.buckets.get(accountId) ?? { tokens: RATE_BURST, at: now };
+    bucket.tokens = Math.min(RATE_BURST, bucket.tokens + ((now - bucket.at) / 1000) * RATE_PER_SECOND);
+    bucket.at = now;
+    this.buckets.set(accountId, bucket);
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+  }
+
+  command(token: unknown, raw: unknown): Result<{ state: GameState; events: SimEvent[] }> {
+    const auth = this.authed(token);
+    if (!auth.ok) return auth;
+    const account = auth.value;
+    const now = this.clock();
+    if (!this.allow(account.id)) {
+      this.store.audit({ at: now, accountId: account.id, type: 'rate_limited', accepted: false, detail: '' });
+      return fail(429, 'Too many orders at once. Slow down.');
+    }
+    const cmd = sanitizeCommand(raw);
+    if (!cmd) {
+      const type = typeof raw === 'object' && raw !== null ? String((raw as Record<string, unknown>)['type']).slice(0, 40) : 'malformed';
+      this.store.audit({ at: now, accountId: account.id, type: 'forged', accepted: false, detail: type });
+      return fail(400, 'That is not a valid order.');
+    }
+    const live = this.present(account);
+    if (!live) return fail(500, 'Campaign not found.');
+    const events = dispatch(live.state, cmd);
+    const rejected = events.find((e) => e.type === 'rejected');
+    this.store.saveState(account.id, live.state);
+    this.store.audit({
+      at: now,
+      accountId: account.id,
+      type: cmd.type,
+      accepted: !rejected,
+      detail: rejected && rejected.type === 'rejected' ? rejected.code : '',
+    });
+    return { ok: true, value: { state: live.state, events: [...live.events, ...events] } };
+  }
+
+  /* --------------------------------------------------------------- admin */
+
+  players(): { id: number; name: string; credits: number; ships: number; time: number; banned: boolean; balanced: boolean }[] {
+    return this.store.allAccounts().map((a) => {
+      const s = this.store.loadState(a.id);
+      return {
+        id: a.id,
+        name: a.name,
+        credits: s?.credits ?? 0,
+        ships: s?.ships.length ?? 0,
+        time: s?.time ?? 0,
+        banned: a.banned,
+        balanced: s ? ledgerBalanced(s) : false,
+      };
+    });
+  }
+
+  /** Every currency created and destroyed across all players, grouped by cause. */
+  economy(): { account: string; reason: string; created: number; destroyed: number }[] {
+    const totals = new Map<string, { created: number; destroyed: number }>();
+    for (const a of this.store.allAccounts()) {
+      const s = this.store.loadState(a.id);
+      if (!s) continue;
+      for (const e of s.ledger) {
+        const key = `${e.account}|${e.reason.split(':')[0] ?? e.reason}`;
+        const t = totals.get(key) ?? { created: 0, destroyed: 0 };
+        if (e.delta > 0) t.created += e.delta;
+        else t.destroyed -= e.delta;
+        totals.set(key, t);
+      }
+    }
+    return [...totals.entries()]
+      .map(([key, t]) => {
+        const [account, reason] = key.split('|');
+        return { account: account ?? '', reason: reason ?? '', ...t };
+      })
+      .sort((a, b) => a.account.localeCompare(b.account) || b.created + b.destroyed - (a.created + a.destroyed));
+  }
+
+  setBanned(accountId: number, banned: boolean): boolean {
+    const account = this.store.accountById(accountId);
+    if (!account) return false;
+    account.banned = banned;
+    if (banned) account.tokenHash = '';
+    this.store.updateAccount(account);
+    this.store.audit({ at: this.clock(), accountId, type: banned ? 'ban' : 'unban', accepted: true, detail: 'admin' });
+    return true;
+  }
+
+  auditTail(limit: number): AuditRow[] {
+    return this.store.auditTail(Math.min(500, Math.max(1, limit)));
+  }
+}
+
+/* ----------------------------------------------------------- memory store */
+
+/** Store that keeps everything in memory and round-trips state through JSON, as a database would. */
+export class MemoryStore implements Store {
+  private accounts: Account[] = [];
+  private states = new Map<number, string>();
+  private log: AuditRow[] = [];
+
+  accountByName(name: string): Account | undefined {
+    return this.accounts.find((a) => a.name === name);
+  }
+  accountByTokenHash(hash: string): Account | undefined {
+    return hash ? this.accounts.find((a) => a.tokenHash === hash) : undefined;
+  }
+  accountById(id: number): Account | undefined {
+    return this.accounts.find((a) => a.id === id);
+  }
+  insertAccount(account: Omit<Account, 'id'>): Account {
+    const row = { ...account, id: this.accounts.length + 1 };
+    this.accounts.push(row);
+    return row;
+  }
+  updateAccount(): void {
+    /* rows are held by reference */
+  }
+  loadState(accountId: number): GameState | undefined {
+    const raw = this.states.get(accountId);
+    return raw ? (JSON.parse(raw) as GameState) : undefined;
+  }
+  saveState(accountId: number, state: GameState): void {
+    this.states.set(accountId, JSON.stringify(state));
+  }
+  audit(row: AuditRow): void {
+    this.log.push(row);
+  }
+  allAccounts(): Account[] {
+    return [...this.accounts];
+  }
+  auditTail(limit: number): AuditRow[] {
+    return this.log.slice(-limit);
+  }
+}

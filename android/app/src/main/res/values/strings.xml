@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Starfall: Dominion</string>
+    <string name="title_activity_main">Starfall: Dominion</string>
+    <string name="package_name">net.badgerstudios.starfalldominion</string>
+    <string name="custom_url_scheme">net.badgerstudios.starfalldominion</string>
+</resources>
