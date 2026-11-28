@@ -1,4 +1,5 @@
-import type { FactionDef, NodeDef, StationModuleDef } from './types';
+import type { RefinedId, ResourceId } from '../sim/types';
+import type { DoctrineDef, FactionDef, NodeDef, StationModuleDef } from './types';
 
 /**
  * THE VANTOR SHELF
@@ -272,6 +273,19 @@ export const STATION_MODULES: readonly StationModuleDef[] = [
     ],
   },
   {
+    key: 'fabricator',
+    name: 'Fabricator',
+    maxLevel: 3,
+    requires: { key: 'refinery', level: 1 },
+    effect: 'Turns refined materials into hull components. Each level adds a production line and shortens the run.',
+    blurb: 'Three presses, a welding gantry and a foreman who signs every component out by hand.',
+    levels: [
+      { cost: {}, seconds: 0, power: 0, crew: 4 },
+      { cost: { credits: 2000, alloy: 170, silicate: 90 }, seconds: 390, power: 12, crew: 8 },
+      { cost: { credits: 5400, alloy: 430, silicate: 240, volatile: 120 }, seconds: 720, power: 22, crew: 13 },
+    ],
+  },
+  {
     key: 'warehouse',
     name: 'Warehouse',
     maxLevel: 4,
@@ -359,6 +373,7 @@ export const STARTING_STATION_LEVELS: Readonly<Record<string, number>> = {
   reactor: 1,
   shipyard: 1,
   refinery: 1,
+  fabricator: 1,
   warehouse: 1,
   surveylab: 0,
   repairdock: 1,
@@ -366,9 +381,47 @@ export const STARTING_STATION_LEVELS: Readonly<Record<string, number>> = {
 };
 
 /** Starting hostile forces, by node. Contracts can add more when accepted. */
-export const STARTING_HOSTILES: Readonly<Record<string, { strength: number; name: string }>> = {
-  needle: { strength: 220, name: 'Syndic picket' },
+export const STARTING_HOSTILES: Readonly<Record<string, { strength: number; name: string; doctrine?: string }>> = {
+  needle: { strength: 220, name: 'Syndic picket', doctrine: 'raiders' },
 };
+
+/**
+ * How each kind of hostile force fights. A force with no doctrine is treated
+ * as neutral: no preferred range, no weakness and nothing to blunt its fire.
+ */
+export const DOCTRINES: readonly DoctrineDef[] = [
+  {
+    id: 'raiders',
+    name: 'Raiders',
+    damage: 'explosive',
+    range: 'close',
+    weak: 'kinetic',
+    resist: 'energy',
+    blurb: 'Fast boats that close and unload torpedoes. Thin hulls: solid shot goes straight through them.',
+  },
+  {
+    id: 'sentries',
+    name: 'Sentry drones',
+    damage: 'energy',
+    range: 'long',
+    weak: 'explosive',
+    resist: 'energy',
+    blurb: 'Automated lance platforms that hold the range open. Mirror-plated against beams, fragile to blast.',
+  },
+  {
+    id: 'gunline',
+    name: 'Gun line',
+    damage: 'kinetic',
+    range: 'medium',
+    weak: 'energy',
+    resist: 'explosive',
+    blurb: 'Armoured warships trading broadsides. Point defence swats ordnance; their plate does nothing against beams.',
+  },
+] as const;
+
+export const DOCTRINE_BY_ID: Readonly<Record<string, DoctrineDef>> = Object.fromEntries(
+  DOCTRINES.map((d) => [d.id, d]),
+);
 
 /** Drones a bay can field, indexed by Drone Bay level. */
 export const DRONE_SLOTS: readonly number[] = [0, 1, 2, 4] as const;
@@ -376,12 +429,39 @@ export const DRONE_SLOTS: readonly number[] = [0, 1, 2, 4] as const;
 /** Seconds between drone deliveries. */
 export const DRONE_INTERVAL_SECONDS = 60;
 
-/** Bulk resources that make one hull component. */
-export const PARTS_RECIPE: Readonly<Record<string, number>> = {
-  alloy: 40,
-  silicate: 20,
-  volatile: 10,
+/**
+ * The crafting chain: gather raw stock, refine it, fabricate hull components,
+ * assemble a hull at the shipyard.
+ *
+ * Step two. One refinery batch turns REFINE_INPUT units of a raw resource into
+ * one unit of its refined material.
+ */
+export const REFINE_INPUT = 4;
+
+export const REFINE_OUTPUT: Readonly<Record<ResourceId, RefinedId>> = {
+  alloy: 'plating',
+  silicate: 'ceramic',
+  volatile: 'reagent',
 };
+
+/** Most batches one refinery run can take. */
+export const REFINE_MAX_BATCHES = 250;
+
+/** Seconds per refinery batch, indexed by Refinery level. Level also sets the number of runs at once. */
+export const REFINE_SECONDS: readonly number[] = [0, 6, 4, 3] as const;
+
+/** Step three. Refined materials that make one hull component. */
+export const PARTS_RECIPE: Readonly<Record<RefinedId, number>> = {
+  plating: 10,
+  ceramic: 5,
+  reagent: 3,
+};
+
+/** Most components one fabricator run can take. */
+export const PARTS_MAX_RUN = 60;
+
+/** Seconds per hull component, indexed by Fabricator level. Level also sets the number of runs at once. */
+export const PARTS_SECONDS: readonly number[] = [0, 20, 14, 10] as const;
 
 /** Research points one blueprint research run costs. */
 export const RESEARCH_COST = 60;

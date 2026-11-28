@@ -16,6 +16,7 @@ import {
 import type { SceneLine } from '../content/types';
 import { trustCount } from '../sim/rules';
 import type { Command, ResourceId, SimEvent, SlotId } from '../sim/types';
+import { FORMATIONS } from '../sim/types';
 import { renderDrawer, rewardList } from './drawers';
 import { esc, num } from './format';
 import { morph } from './morph';
@@ -821,7 +822,8 @@ export class Ui {
         ui.pending = null;
         break;
       case 'engage': {
-        const events = this.send({ type: 'order_engage', shipId });
+        const formation = FORMATIONS.find((f) => f === target.dataset['f']) ?? 'line';
+        const events = this.send({ type: 'order_engage', shipId, formation });
         if (!events.some((ev) => ev.type === 'rejected')) play('engage');
         break;
       }
@@ -878,6 +880,9 @@ export class Ui {
         break;
       case 'craft':
         this.send({ type: 'craft_parts', count: Number(v) });
+        break;
+      case 'refine':
+        this.send({ type: 'refine', resource: v as ResourceId, batches: Number(target.dataset['n'] ?? 0) });
         break;
       case 'drone':
         this.send({ type: 'assign_drone', node: v });

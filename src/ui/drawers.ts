@@ -11,7 +11,11 @@ import {
   MODULE_BY_ID,
   NODES,
   NODE_BY_ID,
+  PARTS_MAX_RUN,
   PARTS_RECIPE,
+  REFINE_INPUT,
+  REFINE_MAX_BATCHES,
+  REFINE_OUTPUT,
   RARITY_NAMES,
   RESEARCH_COST,
   RESTORE_PCT,
@@ -21,7 +25,7 @@ import {
   STATION_MODULE_BY_KEY,
 } from '../content';
 import type { ActivityDef, MissionDef, ModuleDef, StatId } from '../content/types';
-import { canAfford, stationPower, stationPowerIf, storageCap } from '../sim/ledger';
+import { stationPower, stationPowerIf, storageCap } from '../sim/ledger';
 import {
   activityBlockers,
   buildSeconds,
@@ -36,7 +40,16 @@ import {
   droneSlots,
   droneYield,
   nodeYieldResource,
+  fabricatorLevel,
+  partsBlockers,
   partsCost,
+  partsIncoming,
+  partsRuns,
+  partsSeconds,
+  refineBlockers,
+  refineRuns,
+  refineSeconds,
+  refineryLevel,
   researchBlockers,
   researchPool,
   objectiveTarget,
@@ -46,8 +59,8 @@ import {
   stationUpgradeSeconds,
 } from '../sim/rules';
 import type { GameState, ShipInstance, SlotId } from '../sim/types';
-import { RESOURCES } from '../sim/types';
-import { RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag } from './format';
+import { REFINED, RESOURCES } from '../sim/types';
+import { DAMAGE_NAME, RANGE_NAME, REFINED_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag } from './format';
 import { currentObjective, roleLabel } from './panels';
 import type { DrawerId, Host, UiState } from './state';
 
@@ -236,18 +249,44 @@ function renderStation(state: GameState): string {
     </div>`;
   }).join('');
 
-  const one = partsCost(1);
-  const maxCraft = Math.min(
-    100,
-    Math.floor(state.stock.alloy / (PARTS_RECIPE['alloy'] ?? 1)),
-    Math.floor(state.stock.silicate / (PARTS_RECIPE['silicate'] ?? 1)),
-    Math.floor(state.stock.volatile / (PARTS_RECIPE['volatile'] ?? 1)),
-  );
-  const craft = `<div class="market-row">
-      <div><b>Hull components</b><span>${num(state.parts)} in store · one takes ${one.alloy} alloy, ${one.silicate} silicate, ${one.volatile} volatile</span></div>
-      <button data-act="craft" data-v="1" ${canAfford(state, one) ? '' : 'disabled'}>Craft 1</button>
-      <button data-act="craft" data-v="${Math.max(1, maxCraft)}" ${maxCraft > 1 ? '' : 'disabled'}>Craft ${Math.max(1, maxCraft)}</button>
+  // Step two of the chain: raw stock into refined materials.
+  const refLevel = refineryLevel(state);
+  const refFree = refLevel - refineRuns(state);
+  const refine = RESOURCES.map((r) => {
+    const out = REFINE_OUTPUT[r];
+    const most = Math.min(REFINE_MAX_BATCHES, Math.floor(state.stock[r] / REFINE_INPUT));
+    const lot = Math.min(25, most);
+    const reason = refineBlockers(state, r, Math.max(1, lot))[0]?.message ?? '';
+    const ok = refFree > 0 && most > 0;
+    return `<div class="market-row">
+      <div><b>${REFINED_NAME[out]}</b><span>${num(state.refined[out])} in store · ${REFINE_INPUT} ${RESOURCE_NAME[r].toLowerCase()} makes 1${ok || !reason ? '' : ` · ${esc(reason)}`}</span></div>
+      <button data-act="refine" data-v="${r}" data-n="${Math.max(1, lot)}" ${ok ? '' : 'disabled'}>Refine ${Math.max(1, lot)} · ${duration(refineSeconds(state, Math.max(1, lot)))}</button>
+      <button data-act="refine" data-v="${r}" data-n="${Math.max(1, most)}" ${ok && most > lot ? '' : 'disabled'}>Refine ${Math.max(1, most)} · ${duration(refineSeconds(state, Math.max(1, most)))}</button>
     </div>`;
+  }).join('');
+
+  // Step three: refined materials into hull components.
+  const one = partsCost(1);
+  const fabFree = fabricatorLevel(state) - partsRuns(state);
+  const maxCraft = Math.min(PARTS_MAX_RUN, ...REFINED.map((r) => Math.floor(state.refined[r] / PARTS_RECIPE[r])));
+  const fabReason = partsBlockers(state, 1)[0]?.message ?? '';
+  const onLine = partsIncoming(state);
+  const craft = `<div class="market-row">
+      <div><b>Hull components</b><span>${num(state.parts)} in store${onLine ? ` · ${onLine} on the line` : ''} · one takes ${one.plating} plating, ${one.ceramic} ceramic, ${one.reagent} reagent${fabReason ? ` · ${esc(fabReason)}` : ''}</span></div>
+      <button data-act="craft" data-v="1" ${fabFree > 0 && maxCraft >= 1 ? '' : 'disabled'}>Fabricate 1 · ${duration(partsSeconds(state, 1))}</button>
+      <button data-act="craft" data-v="${Math.max(1, maxCraft)}" ${fabFree > 0 && maxCraft > 1 ? '' : 'disabled'}>Fabricate ${Math.max(1, maxCraft)} · ${duration(partsSeconds(state, Math.max(1, maxCraft)))}</button>
+    </div>`;
+
+  const runs = state.jobs
+    .filter((j) => j.kind === 'refine_done' || j.kind === 'parts_done')
+    .map((j) => {
+      const what =
+        j.kind === 'refine_done'
+          ? `Refinery: ${j.count ?? 0} ${REFINED_NAME[j.refined ?? 'plating'].toLowerCase()}`
+          : `Fabricator: ${j.count ?? 0} hull component${j.count === 1 ? '' : 's'}`;
+      return `<div class="market-row"><div><b>${what}</b><span>Done in ${duration(Math.max(0, j.dueAt - state.time))}</span></div></div>`;
+    })
+    .join('');
 
   const slots = droneSlots(state);
   const working = state.drones
@@ -277,9 +316,12 @@ function renderStation(state: GameState): string {
     <div class="grid two">${modules}</div>
     <h2 class="section">Gathering drones</h2>
     ${drones}
-    <h2 class="section">Fabrication</h2>
-    <p class="lede">Hull components are built from bulk stock. Epic and legendary hulls need them, new or restored.</p>
-    <div class="market">${craft}</div>
+    <h2 class="section">Refinery</h2>
+    <p class="lede">Raw stock becomes refined material here. ${refLevel > 0 ? `${Math.max(0, refFree)} of ${refLevel} ${refLevel === 1 ? 'line' : 'lines'} free. Raise the Refinery for more lines and faster batches.` : 'Build a Refinery first.'}</p>
+    <div class="market">${refine}</div>
+    <h2 class="section">Fabricator</h2>
+    <p class="lede">Refined material becomes hull components. Epic and legendary hulls need them, new or restored.</p>
+    <div class="market">${craft}${runs}</div>
     <h2 class="section">Standing order</h2>
     <p class="lede">Tallow buys industrial stock at a fixed rate. It is the only way to turn extraction into credits.</p>
     <div class="market">${market}</div>`;
@@ -377,8 +419,8 @@ function renderShipyard(host: Host): string {
       .filter((b) => b.code !== 'cost')
       .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
       .join('');
-    const stat = (label: string, value: number): string =>
-      value > 0 ? `<div><span>${label}</span><b>${value}</b></div>` : `<div><span>${label}</span><b>—</b></div>`;
+    const stat = (label: string, value: number | string): string =>
+      typeof value === 'string' || value > 0 ? `<div><span>${label}</span><b>${value}</b></div>` : `<div><span>${label}</span><b>—</b></div>`;
     const thumb = host.thumb(hull.id);
     const owned = state.flags.includes(`hull:${hull.id}`);
     const how = hull.storeOnly
@@ -395,7 +437,7 @@ function renderShipyard(host: Host): string {
       <header><div><h3>${esc(hull.className)}</h3><p>${hull.slots.length} component slots, crew of ${hull.crew} · ${how}</p></div></header>
       <p class="blurb">${esc(hull.blurb)}</p>
       <div class="stat-grid">
-        ${stat('Hull', hull.base.maxHp)}${stat('Shield', hull.base.shield)}${stat('Speed', hull.base.speed)}${stat('Firepower', hull.base.firepower)}
+        ${stat('Hull', hull.base.maxHp)}${stat('Shield', hull.base.shield)}${stat('Speed', hull.base.speed)}${stat('Firepower', hull.base.firepower)}${stat('Battery', `${DAMAGE_NAME[hull.battery.damage]}, ${RANGE_NAME[hull.battery.range].replace(' range', '')}`)}
         ${stat('Cargo', hull.base.cargo)}${stat('Extraction', hull.base.mining)}${stat('Scan', hull.base.scan)}${stat('Power', hull.base.power)}
       </div>
       <div class="upgrade">
@@ -418,7 +460,7 @@ function renderShipyard(host: Host): string {
 
 function moduleLine(m: ModuleDef): string {
   return `<b class="rarity r${m.rarity}">${esc(m.name)}</b>
-    <span>${RARITY_NAMES[m.rarity]} · +${m.bonusPct}% ${STAT_LABEL[m.stat].toLowerCase()}${m.powerDraw ? ` · ${m.powerDraw} power` : ''}</span>`;
+    <span>${RARITY_NAMES[m.rarity]} · +${m.bonusPct}% ${STAT_LABEL[m.stat].toLowerCase()}${m.powerDraw ? ` · ${m.powerDraw} power` : ''}${m.battery ? ` · ${DAMAGE_NAME[m.battery.damage].toLowerCase()}, ${RANGE_NAME[m.battery.range]}` : ''}</span>`;
 }
 
 function renderRefit(state: GameState, ui: UiState): string {

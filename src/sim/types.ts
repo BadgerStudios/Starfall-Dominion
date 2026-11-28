@@ -14,8 +14,32 @@ export type ResourceId = 'alloy' | 'silicate' | 'volatile';
 
 export const RESOURCES: readonly ResourceId[] = ['alloy', 'silicate', 'volatile'] as const;
 
-/** Credits are tracked separately from industrial resources but share the ledger. */
-export type LedgerAccount = 'credits' | ResourceId;
+/**
+ * Refined materials. The refinery turns each raw resource into one of these,
+ * and the fabricator turns them into hull components.
+ */
+export type RefinedId = 'plating' | 'ceramic' | 'reagent';
+
+export const REFINED: readonly RefinedId[] = ['plating', 'ceramic', 'reagent'] as const;
+
+/** Credits, raw stock, refined stock and hull components all share the ledger. */
+export type LedgerAccount = 'credits' | ResourceId | RefinedId | 'parts';
+
+/* ------------------------------------------------------------------ combat */
+
+export type DamageType = 'kinetic' | 'energy' | 'explosive';
+
+export const DAMAGE_TYPES: readonly DamageType[] = ['kinetic', 'energy', 'explosive'] as const;
+
+/** Distance a fight is held at. Every battery has one band it is built for. */
+export type RangeBand = 'long' | 'medium' | 'close';
+
+export const RANGE_BANDS: readonly RangeBand[] = ['long', 'medium', 'close'] as const;
+
+/** How the fleet is ordered to fight. Chosen when the engagement is committed. */
+export type Formation = 'line' | 'screen' | 'standoff' | 'wedge';
+
+export const FORMATIONS: readonly Formation[] = ['line', 'screen', 'standoff', 'wedge'] as const;
 
 export type SlotId =
   | 'reactor'
@@ -79,7 +103,7 @@ export type ShipJob =
   | { kind: 'travelling'; from: string; to: string; departedAt: number; arrivesAt: number }
   | { kind: 'mining'; node: string; nextYieldAt: number }
   | { kind: 'surveying'; node: string; completesAt: number }
-  | { kind: 'engaged'; node: string; resolvesAt: number; round: number }
+  | { kind: 'engaged'; node: string; resolvesAt: number; round: number; formation?: Formation }
   | { kind: 'activity'; node: string; activityId: string; startedAt: number; completesAt: number };
 
 export interface ShipInstance {
@@ -142,6 +166,8 @@ export type JobKind =
   | 'ship_built'
   | 'wreck_restored'
   | 'drone_yield'
+  | 'refine_done'
+  | 'parts_done'
   | 'activity_done';
 
 export interface Job {
@@ -154,6 +180,10 @@ export interface Job {
   hullId?: string;
   activityId?: string;
   wreckId?: string;
+  /** Refined material a refinery run turns out. */
+  refined?: RefinedId;
+  /** Units a refinery or fabricator run delivers. */
+  count?: number;
 }
 
 export interface LedgerEntry {
@@ -199,14 +229,16 @@ export interface GameState {
   reputation: Record<FactionId, number>;
   log: LogEntry[];
   /** Node id -> strength of hostile forces currently holding it. */
-  hostiles: Record<string, { strength: number; name: string; full?: number }>;
+  hostiles: Record<string, { strength: number; name: string; full?: number; doctrine?: string }>;
   /** Discovered side activities. Presence of a key means discovered. */
   activities: Record<string, { readyAt: number; done: number }>;
   /** Dialogue choice id -> chosen option id. */
   choices: Record<string, string>;
   /** Wreck id -> where it is in the recovery chain. */
   wrecks: Record<string, WreckStatus>;
-  /** Hull components in store, crafted from bulk resources. */
+  /** Refined materials in store, turned out by the refinery. */
+  refined: Record<RefinedId, number>;
+  /** Hull components in store, fabricated from refined materials. */
   parts: number;
   /** Research points banked toward blueprint research. */
   research: number;
@@ -220,7 +252,7 @@ export type Command =
   | { type: 'order_travel'; shipId: number; to: string }
   | { type: 'assign_mining'; shipId: number; node: string }
   | { type: 'order_survey'; shipId: number }
-  | { type: 'order_engage'; shipId: number }
+  | { type: 'order_engage'; shipId: number; formation?: Formation }
   | { type: 'recall'; shipId: number }
   | { type: 'unload'; shipId: number }
   | { type: 'build_ship'; hullId: string }
@@ -236,6 +268,7 @@ export type Command =
   | { type: 'choose'; choiceId: string; optionId: string }
   | { type: 'recover_wreck'; shipId: number; wreckId: string }
   | { type: 'restore_wreck'; wreckId: string }
+  | { type: 'refine'; resource: ResourceId; batches: number }
   | { type: 'craft_parts'; count: number }
   | { type: 'assign_drone'; node: string }
   | { type: 'recall_drone'; node: string }
@@ -256,6 +289,7 @@ export type SimEvent =
       taken: number;
       hostileLeft: number;
       hullLeft: number;
+      band?: RangeBand;
     }
   | { type: 'engagement_resolved'; shipId: number; node: string; won: boolean; damage: number; salvage: number }
   | { type: 'station_upgraded'; moduleKey: string; level: number }
@@ -282,6 +316,9 @@ export type SimEvent =
   | { type: 'activities_discovered'; ids: string[]; node: string }
   | { type: 'choice_made'; choiceId: string; optionId: string }
   | { type: 'hostiles_appeared'; node: string; strength: number }
+  | { type: 'refine_started'; refined: RefinedId; count: number; doneAt: number }
+  | { type: 'refine_complete'; refined: RefinedId; count: number }
+  | { type: 'parts_started'; count: number; doneAt: number }
   | { type: 'parts_crafted'; count: number }
   | { type: 'drone_assigned'; node: string }
   | { type: 'drone_recalled'; node: string; reason: 'order' | 'exhausted' | 'hostiles' }

@@ -164,7 +164,7 @@ export const MISSIONS: readonly MissionDef[] = [
     faction: null,
     prereq: ['M-06'],
     estimateMinutes: 20,
-    spawns: [{ node: 'deepwell', strength: 420, name: 'Covenant sentry drones' }],
+    spawns: [{ node: 'deepwell', strength: 420, name: 'Covenant sentry drones', doctrine: 'sentries' }],
     briefing:
       'Tally’s coordinates resolve to an uncharted structure on Vantor’s night side, guarded by automated Covenant sentries. Break the sentry line and survey what they are guarding. Other ships of yours on station lend half their strength to the one that engages.',
     debrief:
@@ -291,7 +291,7 @@ export const MISSIONS: readonly MissionDef[] = [
     faction: 'covenant',
     prereq: ['M-11'],
     estimateMinutes: 18,
-    spawns: [{ node: 'gap', strength: 700, name: 'Covenant injunction squadron' }],
+    spawns: [{ node: 'gap', strength: 700, name: 'Covenant injunction squadron', doctrine: 'gunline' }],
     briefing:
       'A Covenant squadron is holding Shepherd’s Gap to enforce an injunction over the estate. Break the line. Bring your heaviest hull and park the rest of the fleet beside it: every other ship on station lends half its strength.',
     debrief: 'The injunction has lapsed. The way to the Marker is open, and so is the instrument.',

@@ -51,7 +51,7 @@ export function hashState(state: GameState): string {
       .map(([k, v]) => `${k}=${v}`)
       .join('|');
     parts.push(
-      `s${ship.id}:${ship.hull}:${ship.level}:${ship.xp}:${ship.hp}:${ship.node}:${ship.job.kind}:${equip}:${hold}`,
+      `s${ship.id}:${ship.hull}:${ship.level}:${ship.xp}:${ship.hp}:${ship.node}:${ship.job.kind}${ship.job.kind === 'engaged' ? `/${ship.job.formation ?? 'line'}` : ''}:${equip}:${hold}`,
     );
   }
 
@@ -70,6 +70,14 @@ export function hashState(state: GameState): string {
       .join('|');
     parts.push(`m:${key}=${mission.phase}:${prog}`);
   }
+  parts.push(
+    `refined:${sortedEntries(state.refined)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(',')}`,
+  );
+  for (const [key, force] of sortedEntries(state.hostiles)) {
+    parts.push(`h:${key}=${force.strength}:${force.doctrine ?? ''}`);
+  }
   parts.push(`parts:${state.parts}`, `research:${state.research}`, `drones:${state.drones.map((d) => d.node).sort().join(',')}`);
   for (const [key, status] of sortedEntries(state.wrecks)) {
     parts.push(`w:${key}=${status}`);
@@ -78,7 +86,7 @@ export function hashState(state: GameState): string {
     if (ship.tow) parts.push(`tow:${ship.id}=${ship.tow}`);
   }
   for (const job of [...state.jobs].sort((a, b) => a.id - b.id)) {
-    parts.push(`j${job.id}:${job.kind}@${job.dueAt}`);
+    parts.push(`j${job.id}:${job.kind}@${job.dueAt}:${job.refined ?? ''}:${job.count ?? ''}`);
   }
 
   return fnv1a(parts.join(';'));

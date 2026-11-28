@@ -1,6 +1,5 @@
 import './ui/style.css';
 import { isMuted, setMuted, unlockAudio } from './audio/sound';
-import { CONTENT_VERSION } from './content';
 import '@fontsource/marcellus/latin-400.css';
 import '@fontsource/barlow/latin-400.css';
 import '@fontsource/barlow/latin-500.css';
@@ -10,7 +9,7 @@ import '@fontsource/barlow-semi-condensed/latin-600.css';
 import { HULLS } from './content';
 import { renderHullThumbnails } from './render/hulls';
 import { SystemView, type Quality } from './render/systemView';
-import { advance, createGame, dispatch } from './sim/engine';
+import { advance, createGame, dispatch, migrate } from './sim/engine';
 import type { Command, GameState, SimEvent } from './sim/types';
 import { Ui } from './ui/app';
 import type { Host } from './ui/state';
@@ -24,8 +23,9 @@ import type { Host } from './ui/state';
  * there are no idle timers to wait out in single-player.
  */
 
-const SAVE_KEY = 'starfall-dominion.vantor.v6';
-const SCHEMA = 6;
+const SAVE_KEY = 'starfall-dominion.vantor.v7';
+/** Where 0.8 and 0.9 kept the campaign. Read once and migrated forward. */
+const OLD_SAVE_KEYS = ['starfall-dominion.vantor.v6'];
 const QUALITY_KEY = 'starfall-dominion.quality';
 const SESSION_KEY = 'starfall-dominion.session';
 /** Seconds between state refreshes from the server while idle. */
@@ -33,13 +33,13 @@ const POLL_SECONDS = 10;
 
 function loadGame(): GameState | null {
   try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
+    const raw = [SAVE_KEY, ...OLD_SAVE_KEYS].map((k) => window.localStorage.getItem(k)).find((r) => r);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<GameState>;
-    // Refuse rather than misread a save from different rules or content.
-    if (parsed.schema !== SCHEMA || parsed.contentVersion !== CONTENT_VERSION) return null;
     if (!Array.isArray(parsed.ships) || typeof parsed.time !== 'number') return null;
-    return parsed as GameState;
+    // Bring an older save forward, or refuse rather than misread one this
+    // build has no migration for.
+    return migrate(parsed as GameState) ? (parsed as GameState) : null;
   } catch {
     return null;
   }

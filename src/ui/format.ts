@@ -1,5 +1,5 @@
 import type { Cost } from '../content/types';
-import type { GameState, ResourceId } from '../sim/types';
+import type { DamageType, GameState, RangeBand, RefinedId, ResourceId } from '../sim/types';
 import { RESOURCES } from '../sim/types';
 
 /** Escape text for insertion into HTML templates. */
@@ -41,6 +41,24 @@ export const RESOURCE_NAME: Record<ResourceId, string> = {
 };
 
 /** Cost rendered as chips; lines the player cannot currently meet are marked. */
+export const REFINED_NAME: Record<RefinedId, string> = {
+  plating: 'Plating',
+  ceramic: 'Ceramic',
+  reagent: 'Reagent',
+};
+
+export const DAMAGE_NAME: Record<DamageType, string> = {
+  kinetic: 'Kinetic',
+  energy: 'Energy',
+  explosive: 'Explosive',
+};
+
+export const RANGE_NAME: Record<RangeBand, string> = {
+  long: 'long range',
+  medium: 'medium range',
+  close: 'close range',
+};
+
 export function costChips(state: GameState, cost: Cost): string {
   const chips: string[] = [];
   if (cost.credits) {

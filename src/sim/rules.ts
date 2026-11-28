@@ -1,6 +1,13 @@
 import {
   ACTIVITY_BY_ID,
+  DOCTRINE_BY_ID,
   DRONE_SLOTS,
+  PARTS_MAX_RUN,
+  PARTS_SECONDS,
+  REFINE_INPUT,
+  REFINE_MAX_BATCHES,
+  REFINE_OUTPUT,
+  REFINE_SECONDS,
   HULLS,
   HULL_BY_ID,
   MISSION_BY_ID,
@@ -12,10 +19,10 @@ import {
   STATION_MODULE_BY_KEY,
   WRECK_BY_ID,
 } from '../content';
-import type { ActivityDef, Cost, MissionDef, StatId } from '../content/types';
+import type { ActivityDef, Battery, Cost, DoctrineDef, MissionDef, StatId } from '../content/types';
 import { canAfford, stationPowerIf } from './ledger';
-import type { GameState, ShipInstance, SlotId } from './types';
-import { RESOURCES } from './types';
+import type { DamageType, Formation, GameState, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
+import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
  * Derived rules. Everything here is a pure function of (content, state) and
@@ -166,58 +173,211 @@ export function engagementStrength(ship: ShipInstance): number {
 export function hostileAt(
   state: GameState,
   node: string,
-): { strength: number; name: string; full?: number } | null {
+): { strength: number; name: string; full?: number; doctrine?: string } | null {
   const h = state.hostiles[node];
   return h && h.strength > 0 ? h : null;
 }
 
+/** How the force at a location fights, or null for a force with no doctrine. */
+export function doctrineAt(state: GameState, node: string): DoctrineDef | null {
+  const id = hostileAt(state, node)?.doctrine;
+  return id ? (DOCTRINE_BY_ID[id] ?? null) : null;
+}
+
+/* ------------------------------------------------- types, ranges, formations */
+
+export interface FormationDef {
+  id: Formation;
+  name: string;
+  /** Distance the formation holds the fight at. */
+  band: RangeBand;
+  /** Percent added to damage dealt. */
+  dealtPct: number;
+  /** Percent added to damage taken. */
+  takenPct: number;
+  /** Share of incoming damage the lead absorbs when others stand with it. */
+  leadSharePct: number;
+  /** Percent of incoming fire each escort screens, and the cap on the total. */
+  guardPer: number;
+  guardCap: number;
+  blurb: string;
+}
+
+export const FORMATION_DEFS: Readonly<Record<Formation, FormationDef>> = {
+  line: {
+    id: 'line',
+    name: 'Line',
+    band: 'medium',
+    dealtPct: 0,
+    takenPct: 0,
+    leadSharePct: 60,
+    guardPer: 15,
+    guardCap: 30,
+    blurb: 'Hold at medium range and trade fire. No bonus and no penalty.',
+  },
+  screen: {
+    id: 'screen',
+    name: 'Screen',
+    band: 'medium',
+    dealtPct: -10,
+    takenPct: 0,
+    leadSharePct: 45,
+    guardPer: 20,
+    guardCap: 45,
+    blurb: 'Escorts forward at medium range. They stop more, the lead takes less, and the fleet hits 10% softer.',
+  },
+  standoff: {
+    id: 'standoff',
+    name: 'Standoff',
+    band: 'long',
+    dealtPct: -15,
+    takenPct: 0,
+    leadSharePct: 60,
+    guardPer: 15,
+    guardCap: 30,
+    blurb: 'Keep the range open. Long guns work at full effect, anything built for a brawl does not, and the fleet hits 15% softer.',
+  },
+  wedge: {
+    id: 'wedge',
+    name: 'Wedge',
+    band: 'close',
+    dealtPct: 15,
+    takenPct: 15,
+    leadSharePct: 60,
+    guardPer: 15,
+    guardCap: 30,
+    blurb: 'Drive in to close range. 15% more damage both ways.',
+  },
+};
+
+const BAND_INDEX: Readonly<Record<RangeBand, number>> = { long: 0, medium: 1, close: 2 };
+
+/** Percent of full effect a battery built for `built` has when the fight is held at `held`. */
+export function rangePct(built: RangeBand, held: RangeBand): number {
+  return 100 - 25 * Math.abs(BAND_INDEX[built] - BAND_INDEX[held]);
+}
+
+/** Percent of full effect a damage type has against a doctrine. */
+export function typePct(damage: DamageType, doctrine: DoctrineDef | null): number {
+  if (!doctrine) return 100;
+  if (doctrine.weak === damage) return 125;
+  if (doctrine.resist === damage) return 75;
+  return 100;
+}
+
+/** The guns a ship fights with: a fitted weapon component, else the hull's own. */
+export function shipBattery(ship: ShipInstance): Battery {
+  const fitted = ship.equip.weapon ? MODULE_BY_ID[ship.equip.weapon]?.battery : undefined;
+  return fitted ?? HULL_BY_ID[ship.hull]?.battery ?? { damage: 'kinetic', range: 'medium' };
+}
+
+/**
+ * Percent of incoming fire a ship's own fit blunts. Armour stops kinetic
+ * rounds and shield generators stop beams; better components stop more.
+ * Explosive ordnance is not blunted by either: it has to be shot down, which
+ * is the escorts' job (see `combatMods`).
+ */
+export function mitigationPct(ship: ShipInstance, damage: DamageType | null): number {
+  const slot: SlotId | null = damage === 'kinetic' ? 'armor' : damage === 'energy' ? 'shield' : null;
+  if (!slot) return 0;
+  const fitted = ship.equip[slot];
+  const def = fitted ? MODULE_BY_ID[fitted] : undefined;
+  return def ? 6 + def.rarity * 4 : 0;
+}
+
+/** A ship's strength in this fight: its own, scaled by range and by what the enemy resists. */
+export function effectiveStrength(ship: ShipInstance, band: RangeBand, doctrine: DoctrineDef | null): number {
+  const battery = shipBattery(ship);
+  return Math.floor(
+    (engagementStrength(ship) * rangePct(battery.range, band) * typePct(battery.damage, doctrine)) / 10000,
+  );
+}
+
 /**
  * Strength a ship brings to an engagement: its own, plus half the strength of
- * every other idle ship of yours on station at the same location. This is the
- * first step toward fleets - a second hull parked alongside genuinely matters.
+ * every other idle ship of yours on station at the same location. Each ship's
+ * share is scaled by how well its guns suit the range the formation holds and
+ * the force it is shooting at.
  */
-export function fleetStrength(state: GameState, ship: ShipInstance): number {
-  let total = engagementStrength(ship);
+export function fleetStrength(state: GameState, ship: ShipInstance, formation: Formation = 'line'): number {
+  const band = FORMATION_DEFS[formation].band;
+  const doctrine = doctrineAt(state, ship.node);
+  let total = effectiveStrength(ship, band, doctrine);
   for (const other of state.ships) {
     if (other.id === ship.id || other.node !== ship.node || other.job.kind !== 'idle') continue;
-    total += Math.floor(engagementStrength(other) / 2);
+    total += Math.floor(effectiveStrength(other, band, doctrine) / 2);
   }
   return total;
 }
 
-/** Number of trust marks earned with the custodian through dialogue choices. */
 export interface CombatMods {
+  formation: FormationDef;
   /** Idle friendly ships sharing the fight, excluding the lead. */
   others: ShipInstance[];
   /** Percent of incoming damage screened by escorts. */
   guardPct: number;
   /** Percent of the lead's hull that tenders patch each round. */
   mendPct: number;
-  /** Percent bonus to damage dealt when a line hull leads. */
-  linePct: number;
+  /** Percent bonus to damage dealt: a line hull leading, plus the formation. */
+  dealtPct: number;
+  /** Percent of full effect the hostile guns have at the range held. */
+  hostileRangePct: number;
+  /** Percent of what gets through that the lead's own fit blunts. */
+  mitigationPct: number;
+  /** Incoming damage as parts per million of hostile strength times the dice roll. */
+  takenPpm: number;
+  /** Share of incoming damage the lead absorbs when others stand with it. */
+  leadSharePct: number;
 }
 
 /**
- * Roles in a fight. Escorts on station screen incoming fire, tenders patch the
- * lead between rounds, and a line hull leading the fight hits harder. Damage
- * taken is shared: the lead absorbs 60% and the rest is split across the ships
- * standing with it.
+ * Everything that shapes a fight. Escorts on station screen incoming fire
+ * (and screen explosive ordnance half as well again), tenders patch the lead
+ * between rounds, and a line hull leading the fight hits harder. The formation
+ * sets the range, which decides how much of each side's fire lands.
  */
-export function combatMods(state: GameState, ship: ShipInstance): CombatMods {
+export function combatMods(state: GameState, ship: ShipInstance, formation: Formation = 'line'): CombatMods {
+  const def = FORMATION_DEFS[formation];
+  const doctrine = doctrineAt(state, ship.node);
   const others = state.ships.filter(
     (o) => o.id !== ship.id && o.node === ship.node && o.job.kind === 'idle',
   );
   const role = (s: ShipInstance): string => HULL_BY_ID[s.hull]?.role ?? '';
   const escorts = others.filter((o) => role(o) === 'escort').length;
   const tenders = others.filter((o) => role(o) === 'support').length;
+  const per = doctrine?.damage === 'explosive' ? Math.floor((def.guardPer * 3) / 2) : def.guardPer;
+  const guardPct = Math.min(def.guardCap, escorts * per);
+  const hostileRangePct = doctrine ? rangePct(doctrine.range, def.band) : 100;
+  const mitigation = mitigationPct(ship, doctrine?.damage ?? null);
   return {
+    formation: def,
     others,
-    guardPct: Math.min(30, escorts * 15),
+    guardPct,
     mendPct: Math.min(6, tenders * 3),
-    linePct: role(ship) === 'line' ? 10 : 0,
+    dealtPct: (role(ship) === 'line' ? 10 : 0) + def.dealtPct,
+    hostileRangePct,
+    mitigationPct: mitigation,
+    takenPpm: Math.floor(((100 - guardPct) * hostileRangePct * (100 + def.takenPct) * (100 - mitigation)) / 100),
+    leadSharePct: def.leadSharePct,
   };
 }
 
+/** Damage dealt this round for a dice roll (a percentage of fleet strength). */
+export function roundDealt(strength: number, roll: number, mods: CombatMods): number {
+  return Math.max(1, Math.floor((strength * roll * (100 + mods.dealtPct)) / 10000));
+}
+
+/** Damage arriving this round, before it is shared across the ships present. */
+export function roundIncoming(hostile: number, roll: number, mods: CombatMods): number {
+  return Math.max(1, Math.floor((hostile * roll * mods.takenPpm) / 100_000_000));
+}
+
+/** The lead's share of incoming damage. */
+export function leadTaken(incoming: number, mods: CombatMods): number {
+  return mods.others.length > 0 ? Math.max(1, Math.floor((incoming * mods.leadSharePct) / 100)) : incoming;
+}
+
+/** Number of trust marks earned with the custodian through dialogue choices. */
 export function trustCount(state: GameState): number {
   return state.flags.filter((f) => f.startsWith('trust:')).length;
 }
@@ -264,18 +424,22 @@ export interface Projection {
  * Expected course of an engagement using the middle of each dice range. The
  * real fight rolls every round, so this is a forecast, not a promise.
  */
-export function projectEngagement(state: GameState, ship: ShipInstance, hostileStrength: number): Projection {
-  const strength = fleetStrength(state, ship);
-  const mods = combatMods(state, ship);
+export function projectEngagement(
+  state: GameState,
+  ship: ShipInstance,
+  hostileStrength: number,
+  formation: Formation = 'line',
+): Projection {
+  const strength = fleetStrength(state, ship, formation);
+  const mods = combatMods(state, ship, formation);
   const maxHp = shipStats(ship).maxHp;
   let hostile = hostileStrength;
   let hp = ship.hp;
   let rounds = 0;
   while (rounds < 60) {
     rounds += 1;
-    const dealt = Math.max(1, Math.floor((strength * 25 * (100 + mods.linePct)) / 10000));
-    const incoming = Math.max(1, Math.floor((hostile * 20 * (100 - mods.guardPct)) / 10000));
-    const taken = mods.others.length > 0 ? Math.max(1, Math.floor((incoming * 60) / 100)) : incoming;
+    const dealt = roundDealt(strength, 25, mods);
+    const taken = leadTaken(roundIncoming(hostile, 20, mods), mods);
     hostile -= dealt;
     hp = Math.max(1, hp - taken);
     if (mods.mendPct > 0) hp = Math.min(maxHp, hp + Math.floor((maxHp * mods.mendPct) / 100));
@@ -283,6 +447,24 @@ export function projectEngagement(state: GameState, ship: ShipInstance, hostileS
     if (hp * 100 < maxHp * WITHDRAW_HULL_PCT) break;
   }
   return { win: false, rounds, hullPct: Math.floor((hp * 100) / maxHp), hostileLeft: Math.max(0, hostile) };
+}
+
+/**
+ * The formation with the best forecast: a win that leaves the most hull, or
+ * failing that the one that leaves the least of the hostile force standing.
+ */
+export function bestFormation(state: GameState, ship: ShipInstance, hostileStrength: number): Formation {
+  let best: Formation = 'line';
+  let bestScore = -Infinity;
+  for (const f of FORMATIONS) {
+    const p = projectEngagement(state, ship, hostileStrength, f);
+    const score = p.win ? 1_000_000 + p.hullPct * 100 - p.rounds : -p.hostileLeft;
+    if (score > bestScore) {
+      bestScore = score;
+      best = f;
+    }
+  }
+  return best;
 }
 
 /* ------------------------------------------------------------------ builds */
@@ -550,12 +732,81 @@ export function restoreParts(wreckId: string): number {
 
 /* ---------------------------------------------------------- crafting, drones */
 
-export function partsCost(count: number): Cost {
+/** Refined materials a run of hull components consumes. */
+export function partsCost(count: number): Record<RefinedId, number> {
   return {
-    alloy: (PARTS_RECIPE['alloy'] ?? 0) * count,
-    silicate: (PARTS_RECIPE['silicate'] ?? 0) * count,
-    volatile: (PARTS_RECIPE['volatile'] ?? 0) * count,
+    plating: PARTS_RECIPE.plating * count,
+    ceramic: PARTS_RECIPE.ceramic * count,
+    reagent: PARTS_RECIPE.reagent * count,
   };
+}
+
+export function refineryLevel(state: GameState): number {
+  return state.station.modules['refinery']?.level ?? 0;
+}
+
+export function fabricatorLevel(state: GameState): number {
+  return state.station.modules['fabricator']?.level ?? 0;
+}
+
+/** Refinery runs in flight. The refinery takes one run per level at a time. */
+export function refineRuns(state: GameState): number {
+  return state.jobs.filter((j) => j.kind === 'refine_done').length;
+}
+
+export function refineSeconds(state: GameState, batches: number): number {
+  return batches * (REFINE_SECONDS[refineryLevel(state)] ?? 0);
+}
+
+export function refineBlockers(state: GameState, resource: ResourceId, batches: number): Blocker[] {
+  if (!REFINE_OUTPUT[resource]) return [{ code: 'bad_resource', message: 'That cannot be refined.' }];
+  if (!Number.isInteger(batches) || batches < 1 || batches > REFINE_MAX_BATCHES) {
+    return [{ code: 'bad_count', message: `Refine between 1 and ${REFINE_MAX_BATCHES} batches at a time.` }];
+  }
+  const out: Blocker[] = [];
+  const level = refineryLevel(state);
+  if (level < 1) out.push({ code: 'no_refinery', message: 'Requires a Refinery.' });
+  else if (refineRuns(state) >= level) {
+    out.push({ code: 'busy', message: level === 1 ? 'The refinery is already running.' : 'Every refinery line is running.' });
+  }
+  if (state.stock[resource] < batches * REFINE_INPUT) {
+    out.push({ code: 'cost', message: `Needs ${batches * REFINE_INPUT} ${resource}.` });
+  }
+  return out;
+}
+
+/** Fabricator runs in flight. The fabricator takes one run per level at a time. */
+export function partsRuns(state: GameState): number {
+  return state.jobs.filter((j) => j.kind === 'parts_done').length;
+}
+
+export function partsSeconds(state: GameState, count: number): number {
+  return count * (PARTS_SECONDS[fabricatorLevel(state)] ?? 0);
+}
+
+export function canAffordRefined(state: GameState, cost: Partial<Record<RefinedId, number>>): boolean {
+  return REFINED.every((r) => (cost[r] ?? 0) <= state.refined[r]);
+}
+
+export function partsBlockers(state: GameState, count: number): Blocker[] {
+  if (!Number.isInteger(count) || count < 1 || count > PARTS_MAX_RUN) {
+    return [{ code: 'bad_count', message: `Fabricate between 1 and ${PARTS_MAX_RUN} components at a time.` }];
+  }
+  const out: Blocker[] = [];
+  const level = fabricatorLevel(state);
+  if (level < 1) out.push({ code: 'no_fabricator', message: 'Requires a Fabricator.' });
+  else if (partsRuns(state) >= level) {
+    out.push({ code: 'busy', message: level === 1 ? 'The fabricator is already running.' : 'Every fabricator line is running.' });
+  }
+  if (!canAffordRefined(state, partsCost(count))) {
+    out.push({ code: 'cost', message: 'Not enough refined materials for that many components.' });
+  }
+  return out;
+}
+
+/** Hull components already on the fabricator line. */
+export function partsIncoming(state: GameState): number {
+  return state.jobs.reduce((n, j) => (j.kind === 'parts_done' ? n + (j.count ?? 0) : n), 0);
 }
 
 export function droneSlots(state: GameState): number {

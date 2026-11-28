@@ -12,9 +12,10 @@
  */
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { HULL_BY_ID, MISSION_BY_ID, MODULE_BY_ID, NODE_BY_ID, STATION_MODULE_BY_KEY, WRECK_BY_ID } from '../src/content';
-import { advance, createGame, dispatch } from '../src/sim/engine';
-import type { Command, GameState, LedgerAccount, SimEvent } from '../src/sim/types';
-import { RESOURCES, SLOTS } from '../src/sim/types';
+import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
+import { ledgerBalanced } from '../src/sim/ledger';
+import type { Command, GameState, SimEvent } from '../src/sim/types';
+import { FORMATIONS, RESOURCES, SLOTS } from '../src/sim/types';
 
 export interface Account {
   id: number;
@@ -99,8 +100,17 @@ export function sanitizeCommand(raw: unknown): Command | null {
       return isInt(c['shipId']) && isId(c['to'], NODE_BY_ID) ? { type: 'order_travel', shipId: c['shipId'], to: c['to'] } : null;
     case 'assign_mining':
       return isInt(c['shipId']) && isId(c['node'], NODE_BY_ID) ? { type: 'assign_mining', shipId: c['shipId'], node: c['node'] } : null;
+    case 'order_engage': {
+      if (!isInt(c['shipId'])) return null;
+      if (c['formation'] === undefined) return { type: 'order_engage', shipId: c['shipId'] };
+      const formation = FORMATIONS.find((f) => f === c['formation']);
+      return formation ? { type: 'order_engage', shipId: c['shipId'], formation } : null;
+    }
+    case 'refine': {
+      const resource = RESOURCES.find((r) => r === c['resource']);
+      return resource && isInt(c['batches']) ? { type: 'refine', resource, batches: c['batches'] } : null;
+    }
     case 'order_survey':
-    case 'order_engage':
     case 'recall':
     case 'unload':
     case 'repair_ship':
@@ -154,15 +164,7 @@ export function sanitizeCommand(raw: unknown): Command | null {
   }
 }
 
-/** True when every ledger account sums exactly to the balance held. */
-export function ledgerBalanced(state: GameState): boolean {
-  const accounts: LedgerAccount[] = ['credits', ...RESOURCES];
-  return accounts.every((account) => {
-    const sum = state.ledger.filter((e) => e.account === account).reduce((a, e) => a + e.delta, 0);
-    const held = account === 'credits' ? state.credits : state.stock[account];
-    return sum === held && held >= 0;
-  });
-}
+export { ledgerBalanced };
 
 /* ------------------------------------------------------------------ world */
 
@@ -236,9 +238,16 @@ export class World {
     return { ok: true, value: account };
   }
 
+  /** Read a stored campaign, bringing one saved under older rules up to date. */
+  private load(accountId: number): GameState | undefined {
+    const state = this.store.loadState(accountId);
+    if (!state) return undefined;
+    return migrate(state) ? state : undefined;
+  }
+
   /** Load a campaign and run it forward to the present. */
   private present(account: Account): { state: GameState; events: SimEvent[] } | null {
-    const state = this.store.loadState(account.id);
+    const state = this.load(account.id);
     if (!state) return null;
     const now = this.clock();
     const elapsed = Math.min(MAX_OFFLINE_SECONDS, Math.max(0, Math.floor((now - account.lastSeen) / 1000)));
@@ -306,7 +315,7 @@ export class World {
 
   players(): { id: number; name: string; credits: number; ships: number; time: number; banned: boolean; balanced: boolean }[] {
     return this.store.allAccounts().map((a) => {
-      const s = this.store.loadState(a.id);
+      const s = this.load(a.id);
       return {
         id: a.id,
         name: a.name,
@@ -323,7 +332,7 @@ export class World {
   economy(): { account: string; reason: string; created: number; destroyed: number }[] {
     const totals = new Map<string, { created: number; destroyed: number }>();
     for (const a of this.store.allAccounts()) {
-      const s = this.store.loadState(a.id);
+      const s = this.load(a.id);
       if (!s) continue;
       for (const e of s.ledger) {
         const key = `${e.account}|${e.reason.split(':')[0] ?? e.reason}`;

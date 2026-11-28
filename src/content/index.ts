@@ -12,4 +12,4 @@ export * from './wrecks';
  * invalidate a save. Saves record this and refuse to load across a mismatch
  * rather than silently misreading old data.
  */
-export const CONTENT_VERSION = '0.8.0-phase-one';
+export const CONTENT_VERSION = '0.10.0-chain-and-formations';

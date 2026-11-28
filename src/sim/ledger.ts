@@ -16,8 +16,36 @@ import { RESOURCES } from './types';
  * keeps the invariant exact rather than approximately true.
  */
 
+function isRaw(account: LedgerAccount): account is ResourceId {
+  return account === 'alloy' || account === 'silicate' || account === 'volatile';
+}
+
 export function balanceOf(state: GameState, account: LedgerAccount): number {
-  return account === 'credits' ? state.credits : state.stock[account];
+  if (account === 'credits') return state.credits;
+  if (account === 'parts') return state.parts;
+  return isRaw(account) ? state.stock[account] : state.refined[account];
+}
+
+/** Every account the ledger keeps, in a fixed order. */
+export const LEDGER_ACCOUNTS: readonly LedgerAccount[] = [
+  'credits',
+  'alloy',
+  'silicate',
+  'volatile',
+  'plating',
+  'ceramic',
+  'reagent',
+  'parts',
+] as const;
+
+/** True when every account's ledger entries sum exactly to the balance held. */
+export function ledgerBalanced(state: GameState): boolean {
+  const sums = new Map<LedgerAccount, number>();
+  for (const e of state.ledger) sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+  return LEDGER_ACCOUNTS.every((a) => {
+    const held = balanceOf(state, a);
+    return (sums.get(a) ?? 0) === held && held >= 0;
+  });
 }
 
 /** Storage ceiling per industrial resource, from warehouse level. */
@@ -33,7 +61,9 @@ function write(state: GameState, account: LedgerAccount, delta: number, reason: 
   }
   if (delta === 0) return;
   if (account === 'credits') state.credits += delta;
-  else state.stock[account] += delta;
+  else if (account === 'parts') state.parts += delta;
+  else if (isRaw(account)) state.stock[account] += delta;
+  else state.refined[account] += delta;
   state.ledger.push({ seq: state.nextLedgerSeq, at: state.time, account, delta, reason });
   state.nextLedgerSeq += 1;
 }
@@ -63,7 +93,9 @@ export function post(
 
   write(state, account, delta, reason);
 
-  if (account !== 'credits') {
+  // Only raw stock is held in the warehouse bays. Refined materials and hull
+  // components are racked at the refinery and fabricator and have no ceiling.
+  if (isRaw(account)) {
     const cap = storageCap(state);
     const over = state.stock[account] - cap;
     if (over > 0) {

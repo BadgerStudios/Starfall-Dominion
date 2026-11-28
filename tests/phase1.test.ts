@@ -1,39 +1,107 @@
 import { describe, expect, it } from 'vitest';
-import { HULLS, HULL_BY_ID, NODES, PARTS_RECIPE, RESEARCH_COST, WRECKS } from '../src/content';
-import { advance, createGame, dispatch } from '../src/sim/engine';
+import { HULLS, HULL_BY_ID, NODES, PARTS_RECIPE, REFINE_INPUT, REFINE_OUTPUT, RESEARCH_COST, WRECKS } from '../src/content';
+import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
+import { LEDGER_ACCOUNTS, balanceOf } from '../src/sim/ledger';
 import { hashState } from '../src/sim/hash';
 import { rollInt } from '../src/sim/rng';
-import { droneYield, repairCost, researchPool, shipStats } from '../src/sim/rules';
-import type { Command, GameState, LedgerAccount } from '../src/sim/types';
+import { droneYield, partsCost, partsIncoming, partsSeconds, refineSeconds, repairCost, researchPool, shipStats } from '../src/sim/rules';
+import type { Command, GameState, ResourceId } from '../src/sim/types';
+import { FORMATIONS } from '../src/sim/types';
 import { RESOURCES } from '../src/sim/types';
 
 function balanced(state: GameState): void {
-  const accounts: LedgerAccount[] = ['credits', ...RESOURCES];
-  for (const account of accounts) {
+  for (const account of LEDGER_ACCOUNTS) {
     const sum = state.ledger.filter((e) => e.account === account).reduce((a, e) => a + e.delta, 0);
-    const held = account === 'credits' ? state.credits : state.stock[account];
+    const held = balanceOf(state, account);
     expect(sum, account).toBe(held);
     expect(held, account).toBeGreaterThanOrEqual(0);
   }
 }
 
-describe('fabrication', () => {
-  it('turns bulk stock into hull components through the ledger', () => {
+describe('crafting chain', () => {
+  it('refines raw stock on a timer, through the ledger', () => {
     const state = createGame();
-    const before = { ...state.stock };
-    expect(dispatch(state, { type: 'craft_parts', count: 2 })[0]?.type).toBe('parts_crafted');
-    expect(state.parts).toBe(2);
-    expect(before.alloy - state.stock.alloy).toBe((PARTS_RECIPE['alloy'] ?? 0) * 2);
-    expect(dispatch(state, { type: 'craft_parts', count: 100 })[0]?.type).toBe('rejected');
-    expect(dispatch(state, { type: 'craft_parts', count: 0 })[0]?.type).toBe('rejected');
-    expect(dispatch(state, { type: 'craft_parts', count: 1.5 })[0]?.type).toBe('rejected');
+    const before = state.stock.alloy;
+    const started = dispatch(state, { type: 'refine', resource: 'alloy', batches: 20 })[0];
+    expect(started?.type).toBe('refine_started');
+    expect(before - state.stock.alloy).toBe(20 * REFINE_INPUT);
+    expect(state.refined.plating).toBe(0);
+    // A level 1 refinery runs one line at a time.
+    expect(dispatch(state, { type: 'refine', resource: 'silicate', batches: 1 })[0]).toMatchObject({ type: 'rejected', code: 'busy' });
+    advance(state, state.time + refineSeconds(state, 20) - 1);
+    expect(state.refined.plating).toBe(0);
+    advance(state, state.time + 1);
+    expect(state.refined.plating).toBe(20);
+    expect(REFINE_OUTPUT.alloy).toBe('plating');
     balanced(state);
+  });
+
+  it('refuses bad refinery orders', () => {
+    const state = createGame();
+    for (const batches of [0, -3, 1.5, 100000]) {
+      expect(dispatch(state, { type: 'refine', resource: 'alloy', batches })[0]?.type).toBe('rejected');
+    }
+    expect(dispatch(state, { type: 'refine', resource: 'alloy', batches: 200 })[0]).toMatchObject({ type: 'rejected', code: 'cost' });
+    balanced(state);
+  });
+
+  it('fabricates hull components from refined materials, never from raw stock', () => {
+    const state = createGame();
+    expect(dispatch(state, { type: 'craft_parts', count: 1 })[0]).toMatchObject({ type: 'rejected', code: 'cost' });
+    // Refine enough of each material for two components, one run at a time.
+    const need = partsCost(2);
+    const runs: [ResourceId, number][] = [
+      ['alloy', need.plating],
+      ['silicate', need.ceramic],
+      ['volatile', need.reagent],
+    ];
+    for (const [resource, batches] of runs) {
+      expect(dispatch(state, { type: 'refine', resource, batches })[0]?.type).toBe('refine_started');
+      advance(state, state.time + refineSeconds(state, batches));
+    }
+    expect(state.refined).toEqual(need);
+    expect(dispatch(state, { type: 'craft_parts', count: 2 })[0]?.type).toBe('parts_started');
+    expect(state.refined).toEqual({ plating: 0, ceramic: 0, reagent: 0 });
+    expect(state.parts).toBe(0);
+    expect(partsIncoming(state)).toBe(2);
+    const events = advance(state, state.time + partsSeconds(state, 2));
+    expect(events.some((e) => e.type === 'parts_crafted' && e.count === 2)).toBe(true);
+    expect(state.parts).toBe(2);
+    expect(PARTS_RECIPE.plating).toBeGreaterThan(0);
+    for (const count of [0, 1.5, 100000]) {
+      expect(dispatch(state, { type: 'craft_parts', count })[0]?.type).toBe('rejected');
+    }
+    balanced(state);
+  });
+
+  it('adds a line per facility level', () => {
+    const state = createGame();
+    state.station.modules['refinery']!.level = 2;
+    expect(dispatch(state, { type: 'refine', resource: 'alloy', batches: 5 })[0]?.type).toBe('refine_started');
+    expect(dispatch(state, { type: 'refine', resource: 'silicate', batches: 5 })[0]?.type).toBe('refine_started');
+    expect(dispatch(state, { type: 'refine', resource: 'volatile', batches: 5 })[0]).toMatchObject({ type: 'rejected', code: 'busy' });
   });
 
   it('gates epic and legendary hulls on components', () => {
     for (const hull of HULLS.filter((h) => h.rarity === 'epic' || h.rarity === 'legendary')) {
       expect(hull.parts ?? 0).toBeGreaterThan(0);
     }
+  });
+
+  it('carries a 0.9 save forward with a balanced ledger', () => {
+    const state = createGame();
+    const old = JSON.parse(JSON.stringify(state)) as GameState;
+    old.schema = 6;
+    delete (old as { refined?: unknown }).refined;
+    delete old.station.modules['fabricator'];
+    old.parts = 7;
+    for (const h of Object.values(old.hostiles)) delete h.doctrine;
+    expect(migrate(old)).toBe(true);
+    expect(old.parts).toBe(7);
+    expect(old.station.modules['fabricator']?.level).toBe(1);
+    expect(old.hostiles['needle']?.doctrine).toBe('raiders');
+    balanced(old);
+    expect(migrate({ ...old, schema: 3 })).toBe(false);
   });
 });
 
@@ -157,6 +225,7 @@ describe('twenty-hour soak', () => {
       const options: Command[] = [
         { type: 'upgrade_station', moduleKey: modules[pick(modules.length)] ?? 'command' },
         { type: 'craft_parts', count: 1 + pick(3) },
+        { type: 'refine', resource: RESOURCES[pick(RESOURCES.length)] ?? 'alloy', batches: 1 + pick(30) },
         { type: 'assign_drone', node },
         { type: 'recall_drone', node },
         { type: 'research_blueprint', manufacturer: makers[pick(makers.length)] ?? '' },
@@ -170,7 +239,7 @@ describe('twenty-hour soak', () => {
           { type: 'order_travel', shipId: ship.id, to: 'tallow' },
           { type: 'order_survey', shipId: ship.id },
           { type: 'assign_mining', shipId: ship.id, node: ship.node },
-          { type: 'order_engage', shipId: ship.id },
+          { type: 'order_engage', shipId: ship.id, formation: FORMATIONS[pick(FORMATIONS.length)] ?? 'line' },
           { type: 'unload', shipId: ship.id },
           { type: 'repair_ship', shipId: ship.id },
           { type: 'recover_wreck', shipId: ship.id, wreckId: WRECKS[pick(WRECKS.length)]?.id ?? '' },

@@ -22,6 +22,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 120,
     crew: 4,
     base: { maxHp: 180, shield: 40, power: 60, speed: 95, cargo: 40, mining: 0, scan: 70, firepower: 10 },
+    battery: { damage: 'energy', range: 'long' },
     slots: ['reactor', 'engine', 'sensor', 'cargo', 'utility'],
     blurb:
       'A two-berth survey boat with an oversized sensor mast. Hallow Yards sold three thousand of them to the Shelf Authority before the Quietus; most are still parked where their crews left them.',
@@ -39,6 +40,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 180,
     crew: 6,
     base: { maxHp: 320, shield: 60, power: 80, speed: 55, cargo: 220, mining: 18, scan: 30, firepower: 15 },
+    battery: { damage: 'explosive', range: 'close' },
     slots: ['reactor', 'engine', 'armor', 'sensor', 'cargo', 'utility'],
     blurb:
       'Cutting head forward, hold amidships, crew quarters bolted on as an afterthought. The Mattock is the reason anyone can afford to work the Shelf at all.',
@@ -56,6 +58,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 300,
     crew: 8,
     base: { maxHp: 420, shield: 90, power: 90, speed: 42, cargo: 640, mining: 0, scan: 25, firepower: 10 },
+    battery: { damage: 'kinetic', range: 'close' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'cargo', 'utility'],
     blurb:
       'Six modular bays on a spine, with just enough drive to make the trip inside a shift. Slow enough that Syndic raiders consider it a standing invitation.',
@@ -73,6 +76,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 330,
     crew: 12,
     base: { maxHp: 480, shield: 160, power: 110, speed: 88, cargo: 60, mining: 0, scan: 45, firepower: 110 },
+    battery: { damage: 'kinetic', range: 'medium' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'weapon', 'sensor'],
     blurb:
       'Ketch built the Halberd to escort ore convoys through contested lanes, which it does well, and to win arguments with anything lighter than itself, which it does enthusiastically.',
@@ -90,6 +94,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 420,
     crew: 14,
     base: { maxHp: 520, shield: 140, power: 140, speed: 60, cargo: 300, mining: 6, scan: 60, firepower: 25 },
+    battery: { damage: 'energy', range: 'medium' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'sensor', 'cargo', 'utility'],
     blurb:
       'A mobile repair slip with fabrication arms and a surgical bay. A Corvid in the formation is the difference between losing a frigate and spending a week fixing one.',
@@ -108,6 +113,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 600,
     crew: 24,
     base: { maxHp: 900, shield: 320, power: 180, speed: 58, cargo: 120, mining: 0, scan: 55, firepower: 260 },
+    battery: { damage: 'kinetic', range: 'long' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'weapon', 'sensor', 'cargo', 'utility'],
     blurb:
       'The heaviest thing a private licence will cover. Eight slots, a spinal mount, and enough armour that the Covenant files a formal objection every time one is registered.',
@@ -126,6 +132,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 960,
     crew: 38,
     base: { maxHp: 1250, shield: 380, power: 230, speed: 46, cargo: 90, mining: 0, scan: 50, firepower: 330 },
+    battery: { damage: 'explosive', range: 'long' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'weapon', 'sensor', 'cargo', 'utility'],
     blurb:
       'Ketch built eleven for a blockade that never happened. Slower than anything else with a spinal mount, and built to still be there when the shooting stops.',
@@ -144,6 +151,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 1500,
     crew: 52,
     base: { maxHp: 1100, shield: 520, power: 300, speed: 60, cargo: 420, mining: 0, scan: 120, firepower: 180 },
+    battery: { damage: 'energy', range: 'long' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'weapon', 'sensor', 'cargo', 'utility'],
     blurb:
       'The Shelf Authority flagship pattern: a sensor suite that sees the whole Shelf and shields rated for a siege. No yard has the drawings. The only way to own one is to find one.',
@@ -162,6 +170,7 @@ export const HULLS: readonly HullDef[] = [
     buildSeconds: 0,
     crew: 18,
     base: { maxHp: 620, shield: 300, power: 260, speed: 118, cargo: 60, mining: 0, scan: 90, firepower: 310 },
+    battery: { damage: 'energy', range: 'close' },
     slots: ['reactor', 'engine', 'armor', 'shield', 'weapon', 'sensor', 'cargo', 'utility'],
     blurb:
       'A strike hull in oxide red, faster than anything its weight should be. It hits like a frigate and folds like a corvette: a specialist, not a flagship.',

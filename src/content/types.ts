@@ -1,4 +1,4 @@
-import type { FactionId, HullRarity, Rarity, ResourceId, ShipRole, SlotId } from '../sim/types';
+import type { DamageType, FactionId, HullRarity, RangeBand, Rarity, ResourceId, ShipRole, SlotId } from '../sim/types';
 
 /** Content definitions are immutable per release and never mutated at runtime. */
 
@@ -20,6 +20,25 @@ export type StatId =
   | 'scan'
   | 'firepower';
 
+/** What a ship's guns fire and the distance they are built for. */
+export interface Battery {
+  damage: DamageType;
+  range: RangeBand;
+}
+
+/** How a hostile force fights: what it fires, where it wants the range, what hurts it. */
+export interface DoctrineDef {
+  id: string;
+  name: string;
+  damage: DamageType;
+  range: RangeBand;
+  /** Damage type this force takes 25% more from. */
+  weak: DamageType;
+  /** Damage type this force takes 25% less from. */
+  resist: DamageType;
+  blurb: string;
+}
+
 export interface HullDef {
   id: string;
   name: string;
@@ -38,6 +57,8 @@ export interface HullDef {
   crew: number;
   /** Base integer stats before modules. */
   base: Record<StatId, number>;
+  /** Built-in guns. A fitted weapon component replaces them. */
+  battery: Battery;
   slots: readonly SlotId[];
   /** Short in-fiction description shown in the hull gallery. */
   blurb: string;
@@ -71,6 +92,8 @@ export interface ModuleDef {
   source: 'fabricate' | 'reward';
   /** Refinery level required to fabricate. Ignored for reward-only modules. */
   refineryLevel: number;
+  /** Weapon components only: the battery this mount gives the ship. */
+  battery?: Battery;
   blurb: string;
 }
 
@@ -124,7 +147,7 @@ export interface MissionDef {
   /** Station requirements before the mission becomes available. */
   stationPrereq?: { key: string; level: number }[];
   /** Hostile forces that appear when the contract is accepted. */
-  spawns?: { node: string; strength: number; name: string }[];
+  spawns?: { node: string; strength: number; name: string; doctrine?: string }[];
   briefing: string;
   debrief: string;
   objectives: Objective[];

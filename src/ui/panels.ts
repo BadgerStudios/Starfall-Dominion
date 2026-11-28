@@ -5,9 +5,13 @@ import {
   MINE_INTERVAL_SECONDS,
   XP_PER_LEVEL,
   activityBlockers,
+  FORMATION_DEFS,
+  bestFormation,
+  doctrineAt,
   projectEngagement,
   fleetStrength,
   hostileAt,
+  shipBattery,
   holdUsed,
   miningYield,
   nodeDistance,
@@ -21,8 +25,8 @@ import {
   wrecksAt,
 } from '../sim/rules';
 import type { GameState, ShipInstance } from '../sim/types';
-import { RESOURCES } from '../sim/types';
-import { RESOURCE_NAME, bar, clock, costChips, duration, esc, num } from './format';
+import { FORMATIONS, RESOURCES } from '../sim/types';
+import { DAMAGE_NAME, RANGE_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num } from './format';
 import { icon } from './icons';
 import type { Host, UiState } from './state';
 
@@ -263,6 +267,7 @@ function statGrid(ship: ShipInstance): string {
     ${row('hull', 'Hull', `${ship.hp} / ${s.maxHp}`, s.maxHp / STAT_SCALE.maxHp)}
     ${row('shield', 'Shield', String(s.shield), s.shield / STAT_SCALE.shield)}
     ${row('firepower', 'Firepower', String(s.firepower), s.firepower / STAT_SCALE.firepower)}
+    ${row('firepower', 'Battery', `${DAMAGE_NAME[shipBattery(ship).damage]}, ${RANGE_NAME[shipBattery(ship).range].replace(' range', '')}`, 0)}
     ${row('speed', 'Speed', String(s.speed), s.speed / STAT_SCALE.speed)}
     ${row('scan', 'Scan', String(s.scan), s.scan / STAT_SCALE.scan)}
     ${row('cargo', 'Cargo', `${holdUsed(ship)} / ${s.cargo}`, s.cargo / STAT_SCALE.cargo)}
@@ -299,7 +304,7 @@ function arrivalNotes(state: GameState, ship: ShipInstance, to: string): string 
   const force = hostileAt(state, to);
   if (force) {
     notes.push(
-      `${force.name}, strength ${force.strength}. This ship alone rates ${fleetStrength({ ...state, ships: [ship] }, ship)}; other ships of yours on station add half their strength.`,
+      `${force.name}, strength ${force.strength}${(() => { const d = doctrineAt(state, to); return d ? ` (${d.name.toLowerCase()}: weak to ${DAMAGE_NAME[d.weak].toLowerCase()}, prefers ${RANGE_NAME[d.range]})` : ''; })()}. Other ships of yours on station add half their strength.`,
     );
   }
   const jobs = (ACTIVITIES_BY_NODE[to] ?? []).filter((a) => state.activities[a.id]).length;
@@ -367,14 +372,26 @@ function shipActions(state: GameState, ship: ShipInstance): string {
 
   const force = hostileAt(state, ship.node);
   if (def && force) {
-    const p = projectEngagement(state, ship, force.strength);
-    const forecast = p.win
-      ? `Forecast: the line breaks in about ${p.rounds} rounds, with ${p.hullPct}% hull left.`
-      : `Forecast: forced to break off after about ${p.rounds} rounds, leaving ${p.hostileLeft} of ${force.strength}. Damage you do is kept for the next sortie.`;
+    const doctrine = doctrineAt(state, ship.node);
+    const battery = shipBattery(ship);
+    const pick = bestFormation(state, ship, force.strength);
+    const rows = FORMATIONS.map((f) => {
+      const fd = FORMATION_DEFS[f];
+      const p = projectEngagement(state, ship, force.strength, f);
+      const forecast = p.win
+        ? `Wins in about ${p.rounds} rounds, ${p.hullPct}% hull left.`
+        : `Breaks off after about ${p.rounds} rounds, leaving ${p.hostileLeft} of ${force.strength}.`;
+      return `<button class="${f === pick ? 'danger' : ''}" data-act="engage" data-v="${ship.id}" data-f="${f}" ${idle ? '' : 'disabled'}>${fd.name}${f === pick ? ' · best forecast' : ''}</button>
+        <p class="fine ${p.win ? '' : 'reason'}">${esc(fd.blurb)} Strength ${fleetStrength(state, ship, f)}. ${forecast}</p>`;
+    }).join('');
     out.push(
-      button('engage', `Engage ${esc(force.name.toLowerCase())}`, idle, 'Ship is busy.', 'danger'),
-      `<p class="fine ${p.win ? '' : 'reason'}">${forecast}</p>
-       <p class="fine">Your strength here is ${fleetStrength(state, ship)} against ${force.strength}. Each other idle ship of yours on station adds half its own. A ship breaks off below 20% hull.</p>`,
+      `<p class="fine"><b>Engage ${esc(force.name.toLowerCase())}</b>, strength ${force.strength}. ${
+        doctrine
+          ? `${esc(doctrine.name)}: fires ${DAMAGE_NAME[doctrine.damage].toLowerCase()} at ${RANGE_NAME[doctrine.range]}. Weak to ${DAMAGE_NAME[doctrine.weak].toLowerCase()}, resists ${DAMAGE_NAME[doctrine.resist].toLowerCase()}.`
+          : 'No known doctrine.'
+      } This ship fires ${DAMAGE_NAME[battery.damage].toLowerCase()} at ${RANGE_NAME[battery.range]}.</p>`,
+      rows,
+      `<p class="fine">${idle ? '' : 'Ship is busy. '}Guns lose a quarter of their effect for each range band away from the one they are built for. Each other idle ship of yours on station adds half its strength. A ship breaks off below 20% hull, and damage you do is kept for the next sortie.</p>`,
     );
   }
 

@@ -4,6 +4,8 @@ import {
   CHOICE_BY_ID,
   CONTENT_VERSION,
   DRONE_INTERVAL_SECONDS,
+  REFINE_INPUT,
+  REFINE_OUTPUT,
   RESEARCH_COST,
   RESEARCH_WEIGHT,
   HULL_BY_ID,
@@ -50,7 +52,15 @@ import {
   combatMods,
   droneBlockers,
   droneYield,
+  leadTaken,
+  partsBlockers,
   partsCost,
+  partsSeconds,
+  refineBlockers,
+  refineSeconds,
+  roundDealt,
+  roundIncoming,
+  FORMATION_DEFS,
   repairDockLevel,
   researchBlockers,
   researchPool,
@@ -72,7 +82,7 @@ import type {
   SlotId,
   StepResult,
 } from './types';
-import { RESOURCES } from './types';
+import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
  * The engine mutates state in place and bumps `revision`.
@@ -84,7 +94,7 @@ import { RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 6;
+const SCHEMA = 7;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -129,6 +139,44 @@ function findShip(state: GameState, id: number): ShipInstance | undefined {
 
 function reject(code: string, message: string): StepResult['events'] {
   return [{ type: 'rejected', code, message }];
+}
+
+/* -------------------------------------------------------------- migration */
+
+export const CURRENT_SCHEMA = SCHEMA;
+
+/**
+ * Bring a saved campaign up to the current schema, in place. Returns false
+ * when the save is from rules this build cannot read, in which case the
+ * caller must not use it.
+ *
+ * 6 -> 7: refined materials, the Fabricator, hull components on the ledger,
+ * and a doctrine for each hostile force.
+ */
+export function migrate(state: GameState): boolean {
+  if (state.schema === SCHEMA) {
+    state.contentVersion = CONTENT_VERSION;
+    return true;
+  }
+  if (state.schema !== 6) return false;
+
+  state.refined = { plating: 0, ceramic: 0, reagent: 0 };
+  state.station.modules['fabricator'] ??= { level: STARTING_STATION_LEVELS['fabricator'] ?? 1, upgradingJob: null };
+  // Components crafted under the old rules never touched the ledger. Book them
+  // now so the conservation invariant holds for the migrated save.
+  const held = Number.isInteger(state.parts) && state.parts > 0 ? state.parts : 0;
+  state.parts = 0;
+  if (held > 0) post(state, 'parts', held, 'migration');
+  for (const [node, force] of Object.entries(state.hostiles)) {
+    const known =
+      STARTING_HOSTILES[node]?.name === force.name
+        ? STARTING_HOSTILES[node]
+        : MISSIONS.flatMap((m) => m.spawns ?? []).find((s) => s.node === node && s.name === force.name);
+    if (known?.doctrine) force.doctrine = known.doctrine;
+  }
+  state.schema = SCHEMA;
+  state.contentVersion = CONTENT_VERSION;
+  return true;
 }
 
 /* ------------------------------------------------------------ new campaign */
@@ -178,6 +226,7 @@ export function createGame(seed = 20261128): GameState {
     activities: {},
     choices: {},
     wrecks: Object.fromEntries(WRECKS.map((w) => [w.id, 'hidden'])),
+    refined: { plating: 0, ceramic: 0, reagent: 0 },
     parts: 0,
     research: 0,
     drones: [],
@@ -546,16 +595,23 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
         return reject('no_hostiles', 'No hostiles at this location.');
       }
 
+      const formation = cmd.formation ?? 'line';
+      if (!FORMATIONS.includes(formation)) return reject('bad_formation', 'No such formation.');
+
       dropJobsForShip(state, ship.id);
       const resolvesAt = state.time + ENGAGEMENT_ROUND_SECONDS;
-      ship.job = { kind: 'engaged', node: ship.node, resolvesAt, round: 1 };
+      ship.job = { kind: 'engaged', node: ship.node, resolvesAt, round: 1, formation };
       schedule(state, {
         kind: 'engagement_round',
         dueAt: resolvesAt,
         shipId: ship.id,
         node: ship.node,
       });
-      log(state, `${ship.name} commits to the engagement at ${node.name}.`, 'warn');
+      log(
+        state,
+        `${ship.name} commits to the engagement at ${node.name} in ${FORMATION_DEFS[formation].name.toLowerCase()} formation.`,
+        'warn',
+      );
       return [];
     }
 
@@ -606,7 +662,7 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
       const hull = HULL_BY_ID[cmd.hullId];
       if (!hull) return reject('unknown_hull', 'No such hull.');
       spend(state, hull.cost, `build:${cmd.hullId}`);
-      state.parts -= hull.parts ?? 0;
+      if (hull.parts) post(state, 'parts', -hull.parts, `build:${cmd.hullId}`);
       const dueAt = state.time + buildSeconds(state, cmd.hullId);
       schedule(state, { kind: 'ship_built', dueAt, hullId: cmd.hullId });
       log(state, `${hull.className} laid down in the shipyard.`);
@@ -693,7 +749,12 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
         }
       }
       for (const spawn of def.spawns ?? []) {
-        state.hostiles[spawn.node] = { strength: spawn.strength, name: spawn.name, full: spawn.strength };
+        state.hostiles[spawn.node] = {
+          strength: spawn.strength,
+          name: spawn.name,
+          full: spawn.strength,
+          ...(spawn.doctrine ? { doctrine: spawn.doctrine } : {}),
+        };
         state.flags = state.flags.filter((f) => f !== `cleared:${spawn.node}`);
         events.push({ type: 'hostiles_appeared', node: spawn.node, strength: spawn.strength });
         log(state, `${spawn.name} reported at ${NODE_BY_ID[spawn.node]?.name ?? spawn.node}.`, 'warn');
@@ -821,7 +882,7 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
         return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot restore.');
       }
       spend(state, restoreCost(cmd.wreckId), `restore:${cmd.wreckId}`);
-      state.parts -= restoreParts(cmd.wreckId);
+      if (restoreParts(cmd.wreckId) > 0) post(state, 'parts', -restoreParts(cmd.wreckId), `restore:${cmd.wreckId}`);
       state.wrecks[cmd.wreckId] = 'restoring';
       schedule(state, {
         kind: 'wreck_restored',
@@ -833,17 +894,32 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
       return [];
     }
 
-    case 'craft_parts': {
-      if (!Number.isInteger(cmd.count) || cmd.count < 1 || cmd.count > 100) {
-        return reject('bad_count', 'Craft between 1 and 100 components at a time.');
+    case 'refine': {
+      const blockers = refineBlockers(state, cmd.resource, cmd.batches);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot refine.');
       }
-      if ((state.station.modules['refinery']?.level ?? 0) < 1) return reject('no_refinery', 'Requires a Refinery.');
+      const refined = REFINE_OUTPUT[cmd.resource];
+      post(state, cmd.resource, -cmd.batches * REFINE_INPUT, `refine:${refined}`);
+      const doneAt = state.time + refineSeconds(state, cmd.batches);
+      schedule(state, { kind: 'refine_done', dueAt: doneAt, refined, count: cmd.batches });
+      log(state, `Refinery starts a run of ${cmd.batches} ${refined}.`);
+      return [{ type: 'refine_started', refined, count: cmd.batches, doneAt }];
+    }
+
+    case 'craft_parts': {
+      const blockers = partsBlockers(state, cmd.count);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot fabricate.');
+      }
       const cost = partsCost(cmd.count);
-      if (!canAfford(state, cost)) return reject('cost', 'Insufficient resources for that many components.');
-      spend(state, cost, `craft_parts:${cmd.count}`);
-      state.parts += cmd.count;
-      log(state, `Refinery turns out ${cmd.count} hull component${cmd.count === 1 ? '' : 's'}.`, 'good');
-      return [{ type: 'parts_crafted', count: cmd.count }];
+      for (const r of REFINED) if (cost[r] > 0) post(state, r, -cost[r], 'fabricate_parts');
+      const doneAt = state.time + partsSeconds(state, cmd.count);
+      schedule(state, { kind: 'parts_done', dueAt: doneAt, count: cmd.count });
+      log(state, `Fabricator starts a run of ${cmd.count} hull component${cmd.count === 1 ? '' : 's'}.`);
+      return [{ type: 'parts_started', count: cmd.count, doneAt }];
     }
 
     case 'assign_drone': {
@@ -1173,17 +1249,13 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       state.rngCursor = dealtRoll.cursor;
       const takenRoll = rollInt(state.seed, state.rngCursor, 14, 26);
       state.rngCursor = takenRoll.cursor;
-      const mods = combatMods(state, ship);
-      const dealt = Math.max(
-        1,
-        Math.floor((fleetStrength(state, ship) * dealtRoll.value * (100 + mods.linePct)) / 10000),
-      );
-      const incoming = Math.max(
-        1,
-        Math.floor((force.strength * takenRoll.value * (100 - mods.guardPct)) / 10000),
-      );
-      // The lead takes 60% when others stand with it; the rest is shared out.
-      const taken = mods.others.length > 0 ? Math.max(1, Math.floor((incoming * 60) / 100)) : incoming;
+      const formation = ship.job.formation ?? 'line';
+      const mods = combatMods(state, ship, formation);
+      const dealt = roundDealt(fleetStrength(state, ship, formation), dealtRoll.value, mods);
+      const incoming = roundIncoming(force.strength, takenRoll.value, mods);
+      // The lead takes its formation's share when others stand with it; the
+      // rest is split across them.
+      const taken = leadTaken(incoming, mods);
       if (mods.others.length > 0) {
         const each = Math.floor((incoming - taken) / mods.others.length);
         for (const other of mods.others) other.hp = Math.max(1, other.hp - each);
@@ -1204,6 +1276,7 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
           taken,
           hostileLeft: Math.max(0, force.strength),
           hullLeft: ship.hp,
+          band: mods.formation.band,
         },
       ];
       const place = NODE_BY_ID[job.node]?.name ?? job.node;
@@ -1237,7 +1310,7 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       }
 
       const resolvesAt = state.time + ENGAGEMENT_ROUND_SECONDS;
-      ship.job = { kind: 'engaged', node: job.node, resolvesAt, round: round + 1 };
+      ship.job = { kind: 'engaged', node: job.node, resolvesAt, round: round + 1, formation };
       schedule(state, { kind: 'engagement_round', dueAt: resolvesAt, shipId: ship.id, node: job.node });
       return events;
     }
@@ -1289,6 +1362,20 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       const events: SimEvent[] = [{ type: 'drone_yield', node: job.node, resource, amount: applied }];
       events.push(...signal(state, { kind: 'deliver', resource, amount: applied }));
       return events;
+    }
+
+    case 'refine_done': {
+      if (!job.refined || !job.count) return [];
+      post(state, job.refined, job.count, 'refined');
+      log(state, `Refinery run complete: ${job.count} ${job.refined}.`, 'good');
+      return [{ type: 'refine_complete', refined: job.refined, count: job.count }];
+    }
+
+    case 'parts_done': {
+      if (!job.count) return [];
+      post(state, 'parts', job.count, 'fabricated');
+      log(state, `Fabricator turns out ${job.count} hull component${job.count === 1 ? '' : 's'}.`, 'good');
+      return [{ type: 'parts_crafted', count: job.count }];
     }
 
     case 'wreck_restored': {
