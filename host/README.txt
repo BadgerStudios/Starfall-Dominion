@@ -23,9 +23,18 @@ Other people reaching it
   forward the port directly: the server speaks plain HTTP, so passwords would
   travel unencrypted.
 
+Capping the alpha
+  Set MAX_ACCOUNTS in the start script (for example  set MAX_ACCOUNTS=100).
+  Once that many accounts exist, new sign-ups are refused and existing players
+  carry on. 0 means no cap.
+
+HTTPS without a proxy
+  Set TLS_CERT and TLS_KEY to the paths of a certificate and its key and the
+  server speaks HTTPS itself. A tunnel or reverse proxy still works as before.
+
 Updating to a new build
   Stop the servers, replace everything except the data folder, start again.
-  A build that changes the save format starts players on fresh campaigns.
+  Campaigns saved by 0.8 or 0.9 are carried forward when a player next signs in.
 
 Back up
   Copy the data folder while the servers are stopped.

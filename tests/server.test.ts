@@ -145,6 +145,22 @@ describe('server time', () => {
   });
 });
 
+describe('alpha cap', () => {
+  it('stops taking accounts at the cap and keeps serving the ones it has', () => {
+    let now = 1_000_000;
+    const world = new World(new MemoryStore(), () => now, { maxAccounts: 2, signupsPerHour: 100 });
+    const a = world.register('first one', 'correct horse', 'a');
+    expect(a.ok).toBe(true);
+    expect(world.register('second one', 'correct horse', 'a').ok).toBe(true);
+    const full = world.register('third one', 'correct horse', 'a');
+    expect(full.ok).toBe(false);
+    expect(!full.ok && full.status).toBe(403);
+    now += 5000;
+    expect(a.ok && world.state(a.value.token).ok).toBe(true);
+    expect(world.login('first one', 'correct horse').ok).toBe(true);
+  });
+});
+
 describe('load: 200 players over 72 simulated hours', () => {
   it('keeps every ledger balanced and every campaign loadable', () => {
     const { world, clock } = setup();

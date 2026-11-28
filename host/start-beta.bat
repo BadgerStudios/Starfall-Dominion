@@ -19,6 +19,8 @@ set PORT=8788
 set DATA_FILE=data\beta.db
 set CLIENT_DIR=dist
 set ADMIN_TOKEN=
+rem Total accounts this server will take. 0 means no cap.
+if not defined MAX_ACCOUNTS set MAX_ACCOUNTS=0
 if exist data\admin-token.txt set /p ADMIN_TOKEN=<data\admin-token.txt
 echo.
 echo   Starfall BETA is starting.

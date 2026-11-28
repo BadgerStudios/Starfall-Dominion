@@ -173,6 +173,13 @@ interface Bucket {
   at: number;
 }
 
+export interface WorldOptions {
+  /** New accounts allowed per address per hour. Defaults to SIGNUPS_PER_HOUR. */
+  signupsPerHour?: number;
+  /** Total accounts the server will hold, for a capped alpha. 0 or unset means no cap. */
+  maxAccounts?: number;
+}
+
 export class World {
   private readonly buckets = new Map<number, Bucket>();
   private readonly signups = new Map<string, number[]>();
@@ -180,6 +187,7 @@ export class World {
   constructor(
     private readonly store: Store,
     private readonly clock: Clock,
+    private readonly options: WorldOptions = {},
   ) {}
 
   register(name: unknown, password: unknown, address: string): Result<{ token: string; name: string }> {
@@ -191,8 +199,14 @@ export class World {
     }
     const now = this.clock();
     const recent = (this.signups.get(address) ?? []).filter((t) => now - t < 3600_000);
-    if (recent.length >= SIGNUPS_PER_HOUR) return fail(429, 'Too many new accounts from this address. Try again later.');
+    if (recent.length >= (this.options.signupsPerHour ?? SIGNUPS_PER_HOUR)) {
+      return fail(429, 'Too many new accounts from this address. Try again later.');
+    }
     if (this.store.accountByName(name.toLowerCase())) return fail(409, 'That name is taken.');
+    const cap = this.options.maxAccounts ?? 0;
+    if (cap > 0 && this.store.allAccounts().length >= cap) {
+      return fail(403, 'The alpha is full. No new accounts are being taken right now.');
+    }
 
     const salt = randomBytes(16).toString('hex');
     const token = randomBytes(32).toString('hex');

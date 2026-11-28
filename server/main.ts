@@ -14,7 +14,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { GameState } from '../src/sim/types';
@@ -25,6 +26,13 @@ const PORT = Number(process.env['PORT'] ?? 8787);
 const DATA_FILE = process.env['DATA_FILE'] ?? './starfall.db';
 const ADMIN_TOKEN = process.env['ADMIN_TOKEN'] ?? '';
 const CLIENT_DIR = process.env['CLIENT_DIR'] ?? './dist';
+/** Cap on total accounts, for a closed alpha. 0 means no cap. */
+const MAX_ACCOUNTS = Math.max(0, Math.floor(Number(process.env['MAX_ACCOUNTS'] ?? 0)) || 0);
+/** New accounts per address per hour. Raise it only for load tests. */
+const SIGNUPS = Math.floor(Number(process.env['SIGNUPS_PER_HOUR'] ?? 0)) || undefined;
+/** Paths to a certificate and key. With both set the server speaks HTTPS itself. */
+const TLS_CERT = process.env['TLS_CERT'] ?? '';
+const TLS_KEY = process.env['TLS_KEY'] ?? '';
 const MAX_BODY = 4096;
 
 /* ------------------------------------------------------------ sqlite store */
@@ -129,7 +137,10 @@ class SqliteStore implements Store {
 
 /* ------------------------------------------------------------------ http */
 
-const world = new World(new SqliteStore(DATA_FILE), () => Date.now());
+const world = new World(new SqliteStore(DATA_FILE), () => Date.now(), {
+  maxAccounts: MAX_ACCOUNTS,
+  ...(SIGNUPS ? { signupsPerHour: SIGNUPS } : {}),
+});
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
@@ -190,7 +201,7 @@ try {
   clientHtml = '';
 }
 
-const server = createServer((req, res) => {
+const handler: RequestListener = (req, res) => {
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://local');
     const path = url.pathname;
@@ -229,8 +240,16 @@ const server = createServer((req, res) => {
     }
     return send(res, 404, { error: 'Not found.' });
   })().catch(() => send(res, 500, { error: 'Server error.' }));
-});
+};
+
+const tls = TLS_CERT !== '' && TLS_KEY !== '';
+const server = tls
+  ? createTlsServer({ cert: readFileSync(TLS_CERT), key: readFileSync(TLS_KEY) }, handler)
+  : createServer(handler);
 
 server.listen(PORT, () => {
-  console.log(`Starfall server on :${PORT}, data ${DATA_FILE}, admin ${ADMIN_TOKEN ? 'on' : 'off'}, client ${clientHtml ? 'served' : 'not found'}`);
+  console.log(
+    `Starfall server on :${PORT} (${tls ? 'HTTPS' : 'plain HTTP'}), data ${DATA_FILE}, admin ${ADMIN_TOKEN ? 'on' : 'off'}, ` +
+      `client ${clientHtml ? 'served' : 'not found'}, accounts ${MAX_ACCOUNTS > 0 ? `capped at ${MAX_ACCOUNTS}` : 'uncapped'}`,
+  );
 });

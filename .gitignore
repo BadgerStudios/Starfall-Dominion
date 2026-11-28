@@ -3,3 +3,4 @@ dist
 server/dist
 android/app/build
 *.db
+release

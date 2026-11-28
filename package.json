@@ -1,7 +1,7 @@
 {
   "name": "starfall-dominion",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Starfall: Dominion - fleet command on the Vantor Shelf",
   "type": "module",
   "scripts": {
@@ -14,7 +14,8 @@
     "android:open": "cap open android",
     "desktop": "npm run build && electron desktop/main.cjs",
     "server:build": "esbuild server/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=server/dist/server.mjs",
-    "server": "npm run build && npm run server:build && node server/dist/server.mjs"
+    "server": "npm run build && npm run server:build && node server/dist/server.mjs",
+    "loadtest": "npm run server:build && node scripts/loadtest.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

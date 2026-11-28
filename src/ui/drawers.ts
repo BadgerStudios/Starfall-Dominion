@@ -274,7 +274,7 @@ function renderStation(state: GameState): string {
   const craft = `<div class="market-row">
       <div><b>Hull components</b><span>${num(state.parts)} in store${onLine ? ` · ${onLine} on the line` : ''} · one takes ${one.plating} plating, ${one.ceramic} ceramic, ${one.reagent} reagent${fabReason ? ` · ${esc(fabReason)}` : ''}</span></div>
       <button data-act="craft" data-v="1" ${fabFree > 0 && maxCraft >= 1 ? '' : 'disabled'}>Fabricate 1 · ${duration(partsSeconds(state, 1))}</button>
-      <button data-act="craft" data-v="${Math.max(1, maxCraft)}" ${fabFree > 0 && maxCraft > 1 ? '' : 'disabled'}>Fabricate ${Math.max(1, maxCraft)} · ${duration(partsSeconds(state, Math.max(1, maxCraft)))}</button>
+      ${maxCraft > 1 ? `<button data-act="craft" data-v="${maxCraft}" ${fabFree > 0 ? '' : 'disabled'}>Fabricate ${maxCraft} · ${duration(partsSeconds(state, maxCraft))}</button>` : ''}
     </div>`;
 
   const runs = state.jobs

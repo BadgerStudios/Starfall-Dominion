@@ -2,14 +2,16 @@
 
 Free-to-play space fleet strategy game for browser, PC and Android. Design target: Infinite Lagrange's base-and-fleet structure with EVE Online's player-run economy. Owner: Lucid (Badger Studios).
 
-This file is the handoff from the chat session that built versions 0.1 to 0.9. Read it before changing anything.
+This file is the handoff between sessions. Versions 0.1 to 0.9 were built in chat; 0.10 was built in a Linux cloud session. Read it before changing anything.
 
-## Where things stand (version 0.9)
+## Where things stand (version 0.10)
 
-- Offline game: complete and playable. 14-contract campaign, 500 side activities, 9 hulls in 6 rarities, wrecks, blueprint research, hull components, gathering drones, repair dock, role-based combat.
-- Server: accounts, server-run rules, SQLite storage, audit log, rate limits, admin routes.
+- Offline game: complete and playable. 14-contract campaign, 500 side activities, 9 hulls in 6 rarities, wrecks, blueprint research, gathering drones, repair dock.
+- Crafting chain (new in 0.10): gather raw stock, refine it at the Refinery (timed runs, one line per level), fabricate hull components at the Fabricator (timed runs, one line per level), assemble at the Shipyard. Refined materials and components are on the ledger.
+- Combat (new in 0.10): three damage types, three range bands, four formations, and a doctrine for every hostile force. The player picks a formation when committing; the forecast is shown per formation.
+- Server: accounts, server-run rules, SQLite storage, audit log, rate limits, admin routes. New in 0.10: `MAX_ACCOUNTS` cap for a closed alpha, optional HTTPS (`TLS_CERT`, `TLS_KEY`), and campaigns saved under 0.9 are migrated on load.
 - Online play: the client signs in, sends orders, and adopts the server's state. Each player has a solo campaign on the server. No shared world yet.
-- 54 tests pass. Tested on Linux only. **Nothing has been built or run on Windows or Android yet.**
+- 79 tests pass, including the Phase 1 exit test (`tests/twentyhour.test.ts`). Tested on Linux only. **Nothing has been built or run on Windows or Android yet.**
 
 Full plan with phases, decisions and research: https://claude.ai/artifact/MXjxQwVMfoFrRBMEVeCCng
 Research report: `docs/Starfall success factors research.md`
@@ -17,7 +19,7 @@ Feature history: `README.md`
 
 ## First jobs on this PC
 
-1. `npm install`, then `npm test` and `npm run build`. Confirm all 54 tests pass on Windows.
+1. `npm install`, then `npm test` and `npm run build`. Confirm all 79 tests pass on Windows.
 2. Start the alpha and beta servers: `host\start-alpha.bat` (port 8787) and `host\start-beta.bat` (port 8788). These scripts were written on Linux and have never been run. Fix them if they fail.
 3. Open http://localhost:8787, choose Play online, create an account, send an order, reload. Confirm it stays signed in.
 4. Android: `npm run android:sync`, then build the APK in `android/`. Never built.
@@ -33,8 +35,9 @@ Feature history: `README.md`
 | `npm run build` | Typecheck, then single-file client at `dist/index.html` |
 | `npm run server:build` | Bundles the server to `server/dist/server.mjs` |
 | `npm run server` | Builds both and starts the server on port 8787 |
+| `npm run loadtest -- --players 200 --seconds 120` | Starts the built server on a throwaway database and drives it over HTTP on the real clock |
 
-Server environment: `PORT`, `DATA_FILE` (SQLite path), `ADMIN_TOKEN` (admin routes are off when unset), `CLIENT_DIR`. Needs Node 22.5 or newer for `node:sqlite`.
+Server environment: `PORT`, `DATA_FILE` (SQLite path), `ADMIN_TOKEN` (admin routes are off when unset), `CLIENT_DIR`, `MAX_ACCOUNTS` (total account cap, 0 for none), `SIGNUPS_PER_HOUR` (per address, default 5; raise only for load tests), `TLS_CERT` and `TLS_KEY` (file paths; with both set the server speaks HTTPS). Needs Node 22.5 or newer for `node:sqlite`.
 
 ## Layout
 
@@ -45,7 +48,8 @@ Server environment: `PORT`, `DATA_FILE` (SQLite path), `ADMIN_TOKEN` (admin rout
 - `src/main.ts` — boot, save/load, frame loop, online sync.
 - `server/world.ts` — accounts, command whitelist, time, admin. No network or disk code; `Store` and `Clock` are injected.
 - `server/main.ts` — HTTP and SQLite.
-- `tests/` — conservation, campaign, expansion, autoplay bot, wrecks, phase1, server.
+- `tests/` — conservation, campaign, expansion, autoplay bot, wrecks, phase1, combat, twentyhour, server. `tests/bot.ts` is the goal-driven bot the 20-hour test uses.
+- `scripts/loadtest.mjs` — real-clock HTTP load test.
 - `host/` — Windows start scripts and hosting notes.
 
 ## Rules that must not be broken
@@ -53,7 +57,7 @@ Server environment: `PORT`, `DATA_FILE` (SQLite path), `ADMIN_TOKEN` (admin rout
 - **Integers only** in canonical state. No floats, no wall clock, no `Math.random` inside `src/sim/`. Randomness comes from `rollInt`/`rollChance` with the state's seed and cursor.
 - **Every credit and resource change goes through the ledger** (`post`, `spend`). The sum of ledger deltas must equal the balance. Tests enforce this.
 - **The server never trusts the client.** New commands must be added to `sanitizeCommand` in `server/world.ts` field by field, or the server refuses them.
-- **Changing `GameState` shape:** bump `SCHEMA` in both `src/sim/engine.ts` and `src/main.ts`, bump `SAVE_KEY`, bump `CONTENT_VERSION`, and add new fields to `src/sim/hash.ts`.
+- **Changing `GameState` shape:** bump `SCHEMA` in `src/sim/engine.ts`, add a step to `migrate()` there (the client and the server both load through it, so old saves carry forward), bump `CONTENT_VERSION`, and add new fields to `src/sim/hash.ts`. A new ledger account also goes in `LEDGER_ACCOUNTS` in `src/sim/ledger.ts`.
 - **The story must never dead-end.** `tests/autoplay.test.ts` plays the campaign from a fresh start; keep it passing.
 
 ## Owner decisions already made
@@ -68,13 +72,20 @@ Still open: whether an ultra is stronger than a legendary or a specialist (code 
 
 ## What is not done
 
-Phase 1 gaps: full multi-step crafting chain (one component type exists); damage types, ranges and formations; a goal-driven 20-hour bot (a random-order soak exists); public browser alpha.
+Phase 1: the code is finished and its bot exit test passes. What remains is the public browser alpha, which needs Lucid's site, and the second half of the exit test: outside players finishing the first restore unaided.
 
-Phase 2 gaps: art style frame; real-clock load test (the 200-player test uses simulated time); HTTPS (the server speaks plain HTTP and needs a proxy or tunnel in front before outside players connect).
+Phase 2 gaps: art style frame; a long real-clock soak (`npm run loadtest` passed 200 players for 3 minutes on Linux; the 72-hour figure is still simulated time only).
 
 Phases 3 to 8 are not started: art pass, shared world, alliances, chat, auction house, live operations, store, real money, adaptive AI, soft launch.
 
-Known rough edges: the ultra hull renders dark grey with red trim, not properly red; all art and audio is generated by code; online, a locally predicted result can differ from the server's by one dice roll until the next sync.
+What the 20-hour bot found, for the next balance pass:
+
+- The game runs out of finite goals at about 7.6 campaign hours (story at 5.0 h, every wreck restored at 5.1 h, every facility maxed at 7.6 h). After that only side activities remain.
+- Credits have no late sink. The bot ended 20 hours holding about 1.1 million credits.
+- The chain is only pulled by epic and legendary hulls: 4 fabricator runs in 20 hours. Common to rare hulls still cost raw stock only. The plan's "thousands of units for a common hull" volumes are not in yet.
+- Only three hostile forces exist in the campaign, so formations get three outings.
+
+Known rough edges: the ultra hull renders dark grey with red trim, not properly red; all art and audio is generated by code; online, a locally predicted result can differ from the server's by one dice roll until the next sync; refined materials and hull components have no storage ceiling; `host\start-alpha.bat` and `start-beta.bat` still have never been run.
 
 ## How Lucid wants work done
 
