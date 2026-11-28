@@ -296,7 +296,8 @@ function work(state: GameState, plan: Plan, ship: ShipInstance): void {
     if (!state.nodes[def.node]?.discovered || hostileAt(state, def.node)) continue;
     if (state.ships.some((s) => s.job.kind === 'activity' && s.job.activityId === def.id)) continue;
     const trip = ship.node === def.node ? 0 : travelSeconds(ship, ship.node, def.node);
-    const short = def.resource && (plan.need[def.resource.id] ?? 0) > state.stock[def.resource.id];
+    const short =
+      def.resource && (plan.delivering === def.resource.id || (plan.need[def.resource.id] ?? 0) > state.stock[def.resource.id]);
     const value = def.credits + (def.resource ? def.resource.amount * (short ? 12 : 4) : 0);
     const score = Math.floor((value * 1000) / (def.seconds + trip + 30));
     if (!best || score > best.score) best = { id: def.id, node: def.node, score };
@@ -446,8 +447,8 @@ export function botStep(state: GameState, stats: BotStats, options: BotOptions =
       )[0];
       if (next) ensureStation(state, plan, next.key, lvl(next.key) + 1);
     }
-    runChain(state, plan, partsWanted);
   }
+  runChain(state, plan, partsWanted);
 
   // Room to store what the bigger purchases cost.
   if (RESOURCES.some((r) => (plan.need[r] ?? 0) > storageCap(state))) ensureStation(state, plan, 'warehouse', lvl('warehouse') + 1);

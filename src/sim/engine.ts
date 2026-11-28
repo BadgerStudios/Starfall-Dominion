@@ -1225,6 +1225,12 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       const lead = rollChance(state.seed, state.rngCursor, 45);
       state.rngCursor = lead.cursor;
       if (lead.hit) events.push(...discoverEvent(state, def.node, 1));
+      // Stock earned on a job arrives at Tallow like any other delivery. This
+      // also keeps delivery contracts completable once every deposit on the
+      // Shelf has been mined out.
+      if (def.resource && amount > 0) {
+        events.push(...signal(state, { kind: 'deliver', resource: def.resource.id, amount }));
+      }
       return events;
     }
 

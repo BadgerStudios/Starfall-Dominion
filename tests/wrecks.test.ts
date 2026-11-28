@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { fabricateParts } from './helpers';
 import { HULLS, HULL_BY_ID, WRECKS } from '../src/content';
 import { advance, createGame, dispatch } from '../src/sim/engine';
-import { hullBlockers, restoreCost } from '../src/sim/rules';
+import { hullBlockers, restoreCost, restoreParts } from '../src/sim/rules';
 import { HULL_RARITIES } from '../src/sim/types';
 import type { GameState } from '../src/sim/types';
 
@@ -62,6 +63,7 @@ describe('wreck recovery', () => {
     expect(state.wrecks[wreck.id]).toBe('yard');
     expect(ship.tow).toBeUndefined();
 
+    fabricateParts(state, restoreParts(wreck.id));
     const before = state.credits;
     const fleet = state.ships.length;
     expect(dispatch(state, { type: 'restore_wreck', wreckId: wreck.id })).toEqual([]);

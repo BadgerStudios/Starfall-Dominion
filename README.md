@@ -123,6 +123,7 @@ Run it: `npm install`, then `npm run server`, then open http://localhost:8787.
 
 - The Refinery turns 4 units of a raw resource into 1 of its refined material: alloy to plating, silicate to ceramic, volatile to reagent. A run takes 6, 4 or 3 seconds a batch by Refinery level, and the Refinery runs one line per level.
 - The Fabricator is a new facility. It turns 10 plating, 5 ceramic and 3 reagent into one hull component, at 20, 14 or 10 seconds each by level, one line per level.
+- Every buildable hull now needs hull components, from 1 for a Tern to 60 for an Asphodel, new or restored.
 - Hull components are no longer made straight from raw stock. Refined materials and components are ledger accounts, so every unit made and used is recorded.
 
 **Combat.** Damage types, ranges and formations.
@@ -133,7 +134,7 @@ Run it: `npm install`, then `npm run server`, then open http://localhost:8787.
 - Four formations, chosen when you commit: Line (medium range, no modifiers), Screen (medium; escorts stop more and the lead takes less, 10% less damage dealt), Standoff (long; 15% less damage dealt), Wedge (close; 15% more damage both ways). The ship panel shows the forecast for each and marks the best.
 - Armour components blunt kinetic fire and shield components blunt energy fire. Escorts screen explosive ordnance half as well again.
 
-**Tests.** 79 pass.
+**Tests.** 80 pass.
 
 - `tests/twentyhour.test.ts` is the Phase 1 exit test: a goal-driven bot plays 20 campaign hours from a fresh start. It finishes the story, clears every hostile force, restores every wreck, finds every blueprint, builds one of every hull and maxes every facility, with the ledger checked every five minutes of campaign time.
 - `tests/combat.test.ts` covers the new combat rules, including that each of the four formations is the best choice in some fight.
@@ -143,3 +144,6 @@ Run it: `npm install`, then `npm run server`, then open http://localhost:8787.
 - `MAX_ACCOUNTS` caps total accounts for a closed alpha. `TLS_CERT` and `TLS_KEY` make the server speak HTTPS itself.
 - `npm run loadtest` runs a real-clock load test over HTTP.
 - Saves and server campaigns from 0.8 and 0.9 are migrated, not discarded.
+- `TRUST_PROXY=1` makes the per-address sign-up limit work behind a tunnel or reverse proxy. `host/DEPLOY.md` has the steps for starfall.badgerstudios.net; `host/start-public-alpha.bat` is the start script for it.
+
+**Fixed.** A delivery contract could not be finished once every deposit had been mined out. Stock earned on side activities now counts as delivered.

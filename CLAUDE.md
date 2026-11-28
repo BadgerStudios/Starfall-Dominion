@@ -7,11 +7,11 @@ This file is the handoff between sessions. Versions 0.1 to 0.9 were built in cha
 ## Where things stand (version 0.10)
 
 - Offline game: complete and playable. 14-contract campaign, 500 side activities, 9 hulls in 6 rarities, wrecks, blueprint research, gathering drones, repair dock.
-- Crafting chain (new in 0.10): gather raw stock, refine it at the Refinery (timed runs, one line per level), fabricate hull components at the Fabricator (timed runs, one line per level), assemble at the Shipyard. Refined materials and components are on the ledger.
+- Crafting chain (new in 0.10): gather raw stock, refine it at the Refinery (timed runs, one line per level), fabricate hull components at the Fabricator (timed runs, one line per level), assemble at the Shipyard. Every buildable hull needs components (Tern 1 up to Asphodel 60), new or restored. Refined materials and components are on the ledger.
 - Combat (new in 0.10): three damage types, three range bands, four formations, and a doctrine for every hostile force. The player picks a formation when committing; the forecast is shown per formation.
 - Server: accounts, server-run rules, SQLite storage, audit log, rate limits, admin routes. New in 0.10: `MAX_ACCOUNTS` cap for a closed alpha, optional HTTPS (`TLS_CERT`, `TLS_KEY`), and campaigns saved under 0.9 are migrated on load.
 - Online play: the client signs in, sends orders, and adopts the server's state. Each player has a solo campaign on the server. No shared world yet.
-- 79 tests pass, including the Phase 1 exit test (`tests/twentyhour.test.ts`). Tested on Linux only. **Nothing has been built or run on Windows or Android yet.**
+- 80 tests pass, including the Phase 1 exit test (`tests/twentyhour.test.ts`). Tested on Linux only. **Nothing has been built or run on Windows or Android yet.**
 
 Full plan with phases, decisions and research: https://claude.ai/artifact/MXjxQwVMfoFrRBMEVeCCng
 Research report: `docs/Starfall success factors research.md`
@@ -19,7 +19,7 @@ Feature history: `README.md`
 
 ## First jobs on this PC
 
-1. `npm install`, then `npm test` and `npm run build`. Confirm all 79 tests pass on Windows.
+1. `npm install`, then `npm test` and `npm run build`. Confirm all 80 tests pass on Windows.
 2. Start the alpha and beta servers: `host\start-alpha.bat` (port 8787) and `host\start-beta.bat` (port 8788). These scripts were written on Linux and have never been run. Fix them if they fail.
 3. Open http://localhost:8787, choose Play online, create an account, send an order, reload. Confirm it stays signed in.
 4. Android: `npm run android:sync`, then build the APK in `android/`. Never built.
@@ -37,7 +37,7 @@ Feature history: `README.md`
 | `npm run server` | Builds both and starts the server on port 8787 |
 | `npm run loadtest -- --players 200 --seconds 120` | Starts the built server on a throwaway database and drives it over HTTP on the real clock |
 
-Server environment: `PORT`, `DATA_FILE` (SQLite path), `ADMIN_TOKEN` (admin routes are off when unset), `CLIENT_DIR`, `MAX_ACCOUNTS` (total account cap, 0 for none), `SIGNUPS_PER_HOUR` (per address, default 5; raise only for load tests), `TLS_CERT` and `TLS_KEY` (file paths; with both set the server speaks HTTPS). Needs Node 22.5 or newer for `node:sqlite`.
+Server environment: `PORT`, `DATA_FILE` (SQLite path), `ADMIN_TOKEN` (admin routes are off when unset), `CLIENT_DIR`, `MAX_ACCOUNTS` (total account cap, 0 for none), `SIGNUPS_PER_HOUR` (per address, default 5; raise only for load tests), `TLS_CERT` and `TLS_KEY` (file paths; with both set the server speaks HTTPS), `TRUST_PROXY=1` (read the visitor's address from proxy headers; only behind a tunnel or reverse proxy). Needs Node 22.5 or newer for `node:sqlite`.
 
 ## Layout
 
@@ -72,7 +72,7 @@ Still open: whether an ultra is stronger than a legendary or a specialist (code 
 
 ## What is not done
 
-Phase 1: the code is finished and its bot exit test passes. What remains is the public browser alpha, which needs Lucid's site, and the second half of the exit test: outside players finishing the first restore unaided.
+Phase 1: the code is finished and its bot exit test passes. What remains is putting the alpha on starfall.badgerstudios.net (Lucid has the domain; steps are in `host/DEPLOY.md`, not yet run) and the second half of the exit test: outside players finishing the first restore unaided.
 
 Phase 2 gaps: art style frame; a long real-clock soak (`npm run loadtest` passed 200 players for 3 minutes on Linux; the 72-hour figure is still simulated time only).
 
@@ -80,10 +80,11 @@ Phases 3 to 8 are not started: art pass, shared world, alliances, chat, auction 
 
 What the 20-hour bot found, for the next balance pass:
 
-- The game runs out of finite goals at about 7.6 campaign hours (story at 5.0 h, every wreck restored at 5.1 h, every facility maxed at 7.6 h). After that only side activities remain.
-- Credits have no late sink. The bot ended 20 hours holding about 1.1 million credits.
-- The chain is only pulled by epic and legendary hulls: 4 fabricator runs in 20 hours. Common to rare hulls still cost raw stock only. The plan's "thousands of units for a common hull" volumes are not in yet.
+- The game runs out of finite goals at about 8.9 campaign hours (every wreck restored at 5.4 h, story at 6.7 h, every facility maxed at 8.9 h). After that only side activities remain.
+- Credits have no late sink. The bot ended 20 hours holding about 1.0 million credits.
+- With components on every hull the chain now runs from the first build: 33 refinery runs and 9 fabricator runs in 20 hours. The story-only bot takes 4.5 hours, up from 3.7. The plan's "thousands of units for a common hull" volumes are still not in.
 - Only three hostile forces exist in the campaign, so formations get three outings.
+- The bot found a story dead end and it is fixed: a delivery contract could not be finished once every deposit was mined out. Stock earned on side activities now counts as delivered.
 
 Known rough edges: the ultra hull renders dark grey with red trim, not properly red; all art and audio is generated by code; online, a locally predicted result can differ from the server's by one dice roll until the next sync; refined materials and hull components have no storage ceiling; `host\start-alpha.bat` and `start-beta.bat` still have never been run.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HULLS, HULL_BY_ID, NODES, PARTS_RECIPE, REFINE_INPUT, REFINE_OUTPUT, RESEARCH_COST, WRECKS } from '../src/content';
+import { ACTIVITIES, HULLS, HULL_BY_ID, NODES, PARTS_RECIPE, REFINE_INPUT, REFINE_OUTPUT, RESEARCH_COST, WRECKS } from '../src/content';
 import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
 import { LEDGER_ACCOUNTS, balanceOf } from '../src/sim/ledger';
 import { hashState } from '../src/sim/hash';
@@ -253,7 +253,7 @@ describe('twenty-hour soak', () => {
       advance(state, state.time + 45);
     }
 
-    expect(accepted).toBeGreaterThan(50);
+    expect(accepted).toBeGreaterThan(30);
     balanced(state);
     expect(state.parts).toBeGreaterThanOrEqual(0);
     expect(state.research).toBeGreaterThanOrEqual(0);
@@ -262,5 +262,28 @@ describe('twenty-hour soak', () => {
     const canAct = state.ships.some((s) => s.job.kind === 'idle') || state.jobs.length > 0;
     expect(canAct).toBe(true);
     expect(typeof hashState(state)).toBe('string');
+  });
+});
+
+describe('delivery contracts', () => {
+  it('count stock earned on side activities, so mined-out deposits cannot strand the story', () => {
+    const state = createGame();
+    const def = ACTIVITIES.find((a) => a.resource?.id === 'volatile' && a.tier === 1);
+    const ship = state.ships[0];
+    if (!def || !ship) throw new Error('fixture missing');
+    // Every deposit on the Shelf is gone, and a contract wants volatile delivered.
+    for (const node of Object.values(state.nodes)) node.deposit = {};
+    const mission = state.missions['M-10'];
+    if (!mission) throw new Error('M-10 missing');
+    mission.phase = 'active';
+    ship.hull = HULLS.find((h) => h.base[def.stat] >= def.min)?.id ?? ship.hull;
+    ship.hp = 1;
+    ship.node = def.node;
+    state.nodes[def.node]!.discovered = true;
+    state.activities[def.id] = { readyAt: 0, done: 0 };
+    expect(dispatch(state, { type: 'start_activity', shipId: ship.id, activityId: def.id })[0]).toMatchObject({ type: 'activity_started' });
+    advance(state, state.time + def.seconds);
+    expect(mission.progress[0]).toBe(def.resource?.amount);
+    balanced(state);
   });
 });

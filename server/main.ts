@@ -31,6 +31,13 @@ const MAX_ACCOUNTS = Math.max(0, Math.floor(Number(process.env['MAX_ACCOUNTS'] ?
 /** New accounts per address per hour. Raise it only for load tests. */
 const SIGNUPS = Math.floor(Number(process.env['SIGNUPS_PER_HOUR'] ?? 0)) || undefined;
 /** Paths to a certificate and key. With both set the server speaks HTTPS itself. */
+/**
+ * Set to 1 when a tunnel or reverse proxy on this machine sits in front of the
+ * server. The per-address sign-up limit then reads the visitor's address from
+ * the proxy's headers; without it every visitor would share the proxy's address.
+ * Leave unset when players connect directly, or the header could be forged.
+ */
+const TRUST_PROXY = process.env['TRUST_PROXY'] === '1';
 const TLS_CERT = process.env['TLS_CERT'] ?? '';
 const TLS_KEY = process.env['TLS_KEY'] ?? '';
 const MAX_BODY = 4096;
@@ -194,6 +201,20 @@ function isAdmin(req: IncomingMessage): boolean {
   return given.length === want.length && timingSafeEqual(given, want);
 }
 
+function header(req: IncomingMessage, name: string): string {
+  const value = req.headers[name];
+  return (Array.isArray(value) ? value[value.length - 1] : value) ?? '';
+}
+
+/** The visitor's address: the socket's, or behind a trusted proxy the one the proxy reports. */
+function clientAddress(req: IncomingMessage): string {
+  const direct = req.socket.remoteAddress ?? 'unknown';
+  if (!TRUST_PROXY) return direct;
+  // The right-most forwarded entry is the one our own proxy added.
+  const forwarded = header(req, 'x-forwarded-for').split(',').pop()?.trim() ?? '';
+  return (header(req, 'cf-connecting-ip').trim() || forwarded || direct).slice(0, 64);
+}
+
 let clientHtml = '';
 try {
   clientHtml = readFileSync(join(CLIENT_DIR, 'index.html'), 'utf8');
@@ -205,7 +226,7 @@ const handler: RequestListener = (req, res) => {
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://local');
     const path = url.pathname;
-    const address = req.socket.remoteAddress ?? 'unknown';
+    const address = clientAddress(req);
 
     if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true });
 
@@ -250,6 +271,6 @@ const server = tls
 server.listen(PORT, () => {
   console.log(
     `Starfall server on :${PORT} (${tls ? 'HTTPS' : 'plain HTTP'}), data ${DATA_FILE}, admin ${ADMIN_TOKEN ? 'on' : 'off'}, ` +
-      `client ${clientHtml ? 'served' : 'not found'}, accounts ${MAX_ACCOUNTS > 0 ? `capped at ${MAX_ACCOUNTS}` : 'uncapped'}`,
+      `client ${clientHtml ? 'served' : 'not found'}, accounts ${MAX_ACCOUNTS > 0 ? `capped at ${MAX_ACCOUNTS}` : 'uncapped'}, proxy headers ${TRUST_PROXY ? 'trusted' : 'ignored'}`,
   );
 });

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { HULL_BY_ID } from '../src/content';
+import { fabricateParts } from './helpers';
 import {
   ACTIVITIES,
   ACTIVITY_BY_ID,
@@ -65,6 +67,7 @@ function afterChapterOne(seed: number): { state: GameState; tern: ShipInstance; 
     state.ledger.push({ seq: state.nextLedgerSeq++, at: 0, account: r, delta: 5000, reason: 'fixture' });
   }
   advance(state, 10);
+  fabricateParts(state, (HULL_BY_ID['HULL-SABLE']?.parts ?? 0) + (HULL_BY_ID['HULL-HALBERD']?.parts ?? 0));
   ok(dispatch(state, { type: 'build_ship', hullId: 'HULL-SABLE' }));
   ok(dispatch(state, { type: 'build_ship', hullId: 'HULL-HALBERD' }));
   advance(state, 2000);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MISSION_BY_ID } from '../src/content';
+import { fabricateParts } from './helpers';
+import { HULL_BY_ID, MISSION_BY_ID } from '../src/content';
 import { advance, createGame, dispatch } from '../src/sim/engine';
 import type { GameState, ShipInstance, SimEvent } from '../src/sim/types';
 
@@ -157,6 +158,7 @@ describe('chapter one is completable', () => {
 
     // Build and arm a warship. The surveyor cannot win this fight.
     mine(state, mattock, 'cinder', 'alloy', 400);
+    fabricateParts(state, HULL_BY_ID['HULL-HALBERD']?.parts ?? 0);
     expectAccepted(dispatch(state, { type: 'build_ship', hullId: 'HULL-HALBERD' }));
     settle(state, 1200);
     const halberd = state.ships.find((s) => s.hull === 'HULL-HALBERD');
