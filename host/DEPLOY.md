@@ -10,23 +10,13 @@ Use this if badgerstudios.net's DNS is on Cloudflare. No port forwarding, no cer
 
 1. Install Node.js 22.5 or newer and `cloudflared`.
 2. Double-click `host\start-public-alpha.bat`. It listens on port 8787, caps the alpha at 100 accounts and reads visitor addresses from the tunnel's headers.
-3. In a second window, sign in and create the tunnel:
+3. Lucid has created a tunnel in the Cloudflare dashboard (Zero Trust, Networks, Tunnels). Install its connector as a Windows service, once, from a terminal opened as Administrator. The token is on the tunnel's page in the dashboard; it is a secret, so it is not written in this repository:
 
 ```bash
-cloudflared tunnel login
+cloudflared.exe service install <tunnel token>
 ```
 
-```bash
-cloudflared tunnel create starfall-alpha
-```
-
-```bash
-cloudflared tunnel route dns starfall-alpha starfall.badgerstudios.net
-```
-
-```bash
-cloudflared tunnel run --url http://localhost:8787 starfall-alpha
-```
+   Then, on the same tunnel's page, add a public hostname: subdomain `starfall`, domain `badgerstudios.net`, service type HTTP, URL `localhost:8787`. The service starts with Windows, so only the game server window needs opening after a reboot.
 
 4. Open https://starfall.badgerstudios.net, choose Play online, create an account, send an order, reload.
 
