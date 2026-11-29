@@ -305,7 +305,10 @@ function boot(): void {
   const view = new SystemView(canvas, labels, {
     onTap: (target, additive) => ui.tap(target, additive),
     onHold: (target, screen) => ui.hold(target, screen),
+    onProfile: (name) => ui.openProfile(name),
   });
+  /** The presence feed last handed to the view; the client replaces the array on every change. */
+  let shownPresence: unknown = null;
 
   view.setQuality(quality);
   setArtQuality(quality);
@@ -382,6 +385,14 @@ function boot(): void {
         flush();
       }
     }
+
+    // Other players' fleets and the player's own tag, from the social client's snapshots.
+    const presence = isOnline() ? social.presence : null;
+    if (presence !== shownPresence) {
+      shownPresence = presence;
+      view.setPresence(presence ?? []);
+    }
+    view.setOwnTag(isOnline() ? (social.alliance?.tag ?? null) : null);
 
     view.setCinematic(ui.ui.title);
     view.frame(state, Math.max(displayClock, state.time), {

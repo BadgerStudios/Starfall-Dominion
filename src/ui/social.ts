@@ -4,16 +4,22 @@
  * Holds the last answer from each route so the Shelf screen can render from a
  * snapshot like every other panel, and runs the polling: chat every five
  * seconds while the Shelf screen is open (a slow trickle while it is closed,
- * only so the rail badge can count unread lines), the directory, alliance and
- * market every fifteen seconds while their tab is open, and each of them again
- * after any action that changes it.
+ * only so the rail badge can count unread lines), the directory, alliance,
+ * market and friends every fifteen seconds while their tab is open, and each
+ * of them again after any action that changes it. The presence feed (other
+ * players' fleets, for the map) is read every fifteen seconds for as long as
+ * the player is signed in, Shelf open or not.
  *
  * Nothing here touches `GameState`. Goods and credits only move on the
  * server, which pushes the campaign's new state on the next sync.
  */
+import type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, PresenceView, ProfileView } from '../../server/profiles';
 import type { AllianceView, ChatMessage, GoodKind, InviteView, ListingView, PlayerView, Role } from '../../server/social';
 
 export type { AllianceView, ChatMessage, GoodKind, InviteView, ListingView, PlayerView, Role };
+export type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, PresenceView, ProfileView };
+
+export const BIO_MAX_CHARS = 280;
 
 export const GOOD_KINDS: readonly GoodKind[] = ['alloy', 'silicate', 'volatile', 'plating', 'ceramic', 'reagent', 'parts', 'module'] as const;
 
@@ -55,6 +61,7 @@ export interface SocialFocus {
 const CHAT_POLL_MS = 5_000;
 const CHAT_IDLE_POLL_MS = 30_000;
 const DATA_POLL_MS = 15_000;
+const PRESENCE_POLL_MS = 15_000;
 const BACKOFF_MS = 5_000;
 
 export class SocialClient {
@@ -71,6 +78,15 @@ export class SocialClient {
   mine: ListingView[] = [];
   /** Last filter the market was fetched with. */
   marketKind: GoodKind | '' = '';
+  /** Friends, requests both ways and blocks; null until first read. */
+  friends: FriendsView | null = null;
+  /** Profiles read so far, by lowercase name. The player's own is also under `me`. */
+  readonly profiles = new Map<string, ProfileView>();
+  me: ProfileView | null = null;
+  /** Why the last profile edit was refused, shown in the editor. */
+  profileError = '';
+  /** Other players' fleets on the Shelf; null until first read. A new array on every change. */
+  presence: PresenceView[] | null = null;
   /** Requests in flight by route, so a slow reply is never doubled. */
   private readonly inflight = new Set<string>();
   private readonly fetchedAt = new Map<string, number>();
@@ -96,6 +112,11 @@ export class SocialClient {
     this.listings = [];
     this.mine = [];
     this.marketKind = '';
+    this.friends = null;
+    this.profiles.clear();
+    this.me = null;
+    this.profileError = '';
+    this.presence = null;
     this.inflight.clear();
     this.fetchedAt.clear();
     this.viewing = null;
@@ -296,6 +317,133 @@ export class SocialClient {
     return this.marketAction('cancel', { listingId });
   }
 
+  /* -------------------------------------------------------------- profiles */
+
+  /** The cached profile of a player, if read. */
+  profileOf(name: string): ProfileView | undefined {
+    return this.profiles.get(name.toLowerCase());
+  }
+
+  /** Read a player's profile (the caller's own with an empty name) and keep it. */
+  async profile(name = ''): Promise<SocialResult<ProfileView>> {
+    const key = `profile:${name.toLowerCase()}`;
+    if (this.inflight.has(key)) {
+      const have = name ? this.profileOf(name) : this.me;
+      return have ? { ok: true, value: have } : { ok: false, status: 0, error: 'Reading.' };
+    }
+    this.inflight.add(key);
+    const r = await this.call(name ? `./api/social/profile/${encodeURIComponent(name)}` : './api/social/profile', undefined, (d) => d as unknown as ProfileView);
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) this.keepProfile(r.value, name === '');
+    return r;
+  }
+
+  private keepProfile(view: ProfileView, mine: boolean): void {
+    this.profiles.set(view.name.toLowerCase(), view);
+    if (mine || view.friend === 'self') this.me = view;
+    this.hooks.changed();
+  }
+
+  /** Save the caller's emblem, title or bio. Unchanged fields are left out of the request. */
+  async editProfile(changes: { bio?: string; emblem?: string; title?: string }): Promise<SocialResult<ProfileView>> {
+    const body: Record<string, string> = {};
+    if (changes.bio !== undefined) body['bio'] = cleanChat(changes.bio).slice(0, BIO_MAX_CHARS);
+    if (changes.emblem !== undefined) body['emblem'] = changes.emblem;
+    if (changes.title !== undefined) body['title'] = changes.title;
+    if (Object.keys(body).length === 0) return { ok: false, status: 400, error: 'Nothing to change.' };
+    const r = await this.call('./api/social/profile', body, (d) => d as unknown as ProfileView);
+    this.profileError = r.ok ? '' : r.error;
+    if (r.ok) {
+      this.keepProfile(r.value, true);
+      // The directory and the feed carry the emblem and title too.
+      this.fetchedAt.delete('players');
+      this.fetchedAt.delete('presence');
+    } else {
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  /* --------------------------------------------------------------- friends */
+
+  async refreshFriends(): Promise<SocialResult<FriendsView>> {
+    const key = 'friends';
+    if (this.inflight.has(key)) return this.friends ? { ok: true, value: this.friends } : { ok: false, status: 0, error: 'Reading.' };
+    this.inflight.add(key);
+    const r = await this.call('./api/social/friends', undefined, (d) => ({
+      friends: Array.isArray(d['friends']) ? (d['friends'] as FriendEntry[]) : [],
+      incoming: Array.isArray(d['incoming']) ? (d['incoming'] as FriendEntry[]) : [],
+      outgoing: Array.isArray(d['outgoing']) ? (d['outgoing'] as FriendEntry[]) : [],
+      blocked: Array.isArray(d['blocked']) ? (d['blocked'] as string[]) : [],
+    }));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) {
+      this.friends = r.value;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  /**
+   * A friend action: post, then re-read the friend lists, the other player's
+   * profile if it is on screen (its friend state changed) and, on the next
+   * pass, the presence feed (friends are drawn differently on the map).
+   */
+  private async friendAction<T>(path: string, name: string): Promise<SocialResult<T>> {
+    const r = await this.call<T>(`./api/social/friends/${path}`, { name }, (d) => d as unknown as T);
+    void this.refreshFriends();
+    if (this.profiles.has(name.toLowerCase())) void this.profile(name);
+    this.fetchedAt.delete('presence');
+    return r;
+  }
+
+  friendRequest(name: string): Promise<SocialResult<{ state: FriendState; name: string }>> {
+    return this.friendAction('request', name);
+  }
+
+  friendAccept(name: string): Promise<SocialResult<{ state: FriendState; name: string }>> {
+    return this.friendAction('accept', name);
+  }
+
+  friendDecline(name: string): Promise<SocialResult<unknown>> {
+    return this.friendAction('decline', name);
+  }
+
+  friendCancel(name: string): Promise<SocialResult<unknown>> {
+    return this.friendAction('cancel', name);
+  }
+
+  friendRemove(name: string): Promise<SocialResult<unknown>> {
+    return this.friendAction('remove', name);
+  }
+
+  block(name: string): Promise<SocialResult<unknown>> {
+    return this.friendAction('block', name);
+  }
+
+  unblock(name: string): Promise<SocialResult<unknown>> {
+    return this.friendAction('unblock', name);
+  }
+
+  /* -------------------------------------------------------------- presence */
+
+  /** Other players' fleets right now. The array is replaced, never mutated, so a view can compare by identity. */
+  async refreshPresence(): Promise<SocialResult<PresenceView[]>> {
+    const key = 'presence';
+    if (this.inflight.has(key)) return { ok: true, value: this.presence ?? [] };
+    this.inflight.add(key);
+    const r = await this.call('./api/social/presence', undefined, (d) => (Array.isArray(d) ? (d as unknown as PresenceView[]) : []));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) {
+      this.presence = r.value;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
   /* -------------------------------------------------------------- polling */
 
   /**
@@ -308,6 +456,11 @@ export class SocialClient {
     if (now < this.backoffUntil) return;
     const due = (key: string, every: number): boolean => now - (this.fetchedAt.get(key) ?? 0) >= every;
 
+    // Signed in at all: other players' fleets for the map, and the alliance
+    // once, so the player's own tag can be drawn before the Shelf is opened.
+    if (due('presence', PRESENCE_POLL_MS)) void this.refreshPresence();
+    if (!this.fetchedAt.has('alliance')) void this.refreshAlliance();
+
     if (focus.open) {
       // Switching to a tab reads it afresh; the interval then takes over.
       if (focus.tab !== this.lastTab) {
@@ -319,6 +472,9 @@ export class SocialClient {
       if (due('alliance', focus.tab === 'alliance' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('alliance')) void this.refreshAlliance();
       if (due('players', focus.tab === 'players' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('players')) void this.refreshPlayers();
       if (due('market', focus.tab === 'market' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('market')) void this.refreshMarket();
+      if (due('friends', focus.tab === 'friends' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('friends')) void this.refreshFriends();
+      // The Friends tab shows the player's own profile card at the top.
+      if (focus.tab === 'friends' && !this.fetchedAt.has('profile:')) void this.profile('');
       this.markRead(focus.tab === 'chat' ? focus.channel : null);
       if (due(`chat:${focus.channel}`, CHAT_POLL_MS)) void this.chat(focus.channel);
     } else {
