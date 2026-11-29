@@ -1,6 +1,6 @@
 # Shared world: design for phases 3 to 5
 
-Status: design, not built. Written 28 November 2026 for the 0.12 line.
+Status: written 28 November 2026. Sections 1 to 4 are built and live as of 29 November (`server/social.ts`, `server/profiles.ts`, the Shelf screen in `src/ui/shelf.ts`), plus profiles, friends and a presence feed that the design did not name. Section 5 (shared incursions) and the alliance charters are not built. Differences from the text below: the market fee is destroyed into a tracked sink (`social_meta.fee_sink`), partial buys are allowed, and the schema stayed at 8 because the `transfer` contra account needs no state field.
 
 ## What exists
 
