@@ -16,6 +16,7 @@ import { Ui } from './ui/app';
 import { loadArtIndex, setArtQuality } from './ui/art';
 import { applyScale, currentZoom, setUiSize, uiSize } from './ui/scale';
 import { loadModelIndex } from './render/models';
+import { SocialClient } from './ui/social';
 import type { Host } from './ui/state';
 
 /**
@@ -136,6 +137,7 @@ function boot(): void {
     } catch {
       /* nothing stored */
     }
+    social.reset();
     state = offlineState;
     displayClock = state.time;
     ui.ui.title = true;
@@ -186,6 +188,7 @@ function boot(): void {
     net.token = token;
     net.name = name;
     net.queue.length = 0;
+    social.reset();
     speed = 1;
     try {
       window.localStorage.setItem(SESSION_KEY, JSON.stringify({ token, name }));
@@ -194,6 +197,15 @@ function boot(): void {
     }
     adopt(next);
   };
+  /* The shared world. Reads and writes go through the same `api` helper with
+     the session token; the server pushes the campaign's new state on the next
+     sync after anything moves credits or goods. */
+  const social = new SocialClient((path, body) => api(path, body), {
+    signedIn: () => isOnline(),
+    signedOut: (message) => leaveOnline(message),
+    changed: () => ui.invalidate(),
+  });
+
   let displayClock = state.time;
   let speed = 1;
   const hadSave = loaded !== null;
@@ -277,6 +289,12 @@ function boot(): void {
       }
     },
     signOut: () => leaveOnline(''),
+    sync(): void {
+      if (!isOnline()) return;
+      net.sincePoll = POLL_SECONDS;
+      flush();
+    },
+    social,
   };
 
   const ui = new Ui(host, root);

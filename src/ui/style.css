@@ -2154,11 +2154,13 @@ button.choice em {
     z-index: 42;
   }
 
+  /* Seven screens and the menu share the bar: 8 × 46px plus the gaps fits a 390px phone without scrolling. */
   #rail > button {
-    flex: 1 0 auto;
-    min-width: 62px;
+    flex: 1 1 0;
+    min-width: 46px;
     min-height: 60px;
-    font-size: 11px;
+    padding: 8px 0 6px;
+    font-size: 10.5px;
   }
 
   #rail > button.on::before {

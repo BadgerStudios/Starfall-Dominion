@@ -1,8 +1,9 @@
 import type { PickTarget } from '../render/systemView';
 import type { Command, GameState, Point, SimEvent, SlotId } from '../sim/types';
 import type { ArtGroup } from './art';
+import type { GoodKind, SocialClient } from './social';
 
-export type DrawerId = 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger';
+export type DrawerId = 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf';
 
 export interface ModalSpec {
   title: string;
@@ -50,6 +51,32 @@ export interface UiState {
   mission: string | null;
   /** Refit: slot whose components the inventory is filtered to. */
   refitSlot: SlotId | null;
+  /** Shelf screen: filters, drafts and form fields, kept across re-renders. */
+  shelf: ShelfState;
+}
+
+/** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */
+export interface ShelfState {
+  channel: 'shelf' | 'alliance';
+  draft: string;
+  playerSort: 'name' | 'tag' | 'ships' | 'seen';
+  playerDesc: boolean;
+  playerSearch: string;
+  market: 'buy' | 'sell' | 'mine';
+  marketKind: GoodKind | '';
+  buyListing: number | null;
+  buyAmount: string;
+  sellKind: GoodKind;
+  sellItem: string;
+  sellAmount: string;
+  sellPrice: string;
+  donate: string;
+  payoutTo: string;
+  payoutAmount: string;
+  invitee: string;
+  createName: string;
+  createTag: string;
+  createErrors: { name: string; tag: string };
 }
 
 export interface SceneCursor {
@@ -95,4 +122,8 @@ export interface Host {
   /** Sign in or create an account. Resolves to an error message, or null on success. */
   signIn(name: string, password: string, create: boolean): Promise<string | null>;
   signOut(): void;
+  /** Ask the server for the campaign now, after something moved goods outside the sim. */
+  sync(): void;
+  /** The shared world: chat, players, alliance and market. Only answers while signed in. */
+  social: SocialClient;
 }
