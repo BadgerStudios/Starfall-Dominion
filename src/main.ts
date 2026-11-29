@@ -382,6 +382,7 @@ function boot(): void {
     send: host.send,
     setQuality: host.setQuality,
     renderSize: host.renderSize,
+    view: () => view.debug(),
   };
 }
 

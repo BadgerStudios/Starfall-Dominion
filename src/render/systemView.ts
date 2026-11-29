@@ -186,19 +186,20 @@ export class SystemView {
     private readonly labelLayer: HTMLElement,
     private readonly callbacks: ViewCallbacks,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setClearColor(0x020305);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 2_000_000);
-    this.camera.position.set(-10 * WORLD, 215 * WORLD, 335 * WORLD);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 4, 1_500_000);
+    // Start close enough that the home cluster reads; the belts are a zoom out.
+    this.camera.position.set(190 * WORLD * 0.3, 150 * WORLD * 0.3, 250 * WORLD * 0.3);
 
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(0, 0, -6 * WORLD);
+    this.controls.target.set(0, 0, -2 * WORLD);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.minDistance = 14;
+    this.controls.minDistance = 60;
     this.controls.maxDistance = 760 * WORLD;
     // Zoom covers four orders of magnitude: step faster when far out.
     this.controls.zoomSpeed = 1.4;
@@ -502,7 +503,7 @@ export class SystemView {
 
   private buildNode(def: NodeDef): void {
     const group = new THREE.Group();
-    group.position.set(def.x, def.y, def.z);
+    group.position.copy(nodeVec(def.id));
     this.scene.add(group);
 
     const marker = new THREE.Sprite(
@@ -995,18 +996,28 @@ export class SystemView {
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
   }
 
+  /** Closest zoom for what is in focus: a station is framed from outside its ring, a hull from close by. */
+  private static readonly NEAR_SITE = 160;
+  private static readonly NEAR_SHIP = 18;
+
   focusOn(nodeId: string): void {
-    if (NODE_BY_ID[nodeId]) this.focusTarget = nodeVec(nodeId);
+    if (!NODE_BY_ID[nodeId]) return;
+    this.focusTarget = nodeVec(nodeId);
+    this.controls.minDistance = SystemView.NEAR_SITE;
   }
 
   focusPoint(point: Point): void {
     this.focusTarget = toVec(point);
+    this.controls.minDistance = SystemView.NEAR_SHIP;
   }
 
   /** Centre the camera on a ship where it is drawn now. */
   focusShip(id: number): void {
     const view = this.ships.get(id);
-    if (view) this.focusTarget = view.group.position.clone();
+    if (view) {
+      this.focusTarget = view.group.position.clone();
+      this.controls.minDistance = SystemView.NEAR_SHIP;
+    }
   }
 
   /** Slow orbit for the title screen. */
@@ -1017,6 +1028,19 @@ export class SystemView {
   setQuality(quality: Quality): void {
     this.quality = quality;
     this.resize();
+  }
+
+  /** Read-only snapshot for the console debug handle. */
+  debug(): Record<string, unknown> {
+    return {
+      camera: this.camera.position.toArray().map((v) => Math.round(v)),
+      target: this.controls.target.toArray().map((v) => Math.round(v)),
+      station: this.station.position.toArray(),
+      stationChildren: this.station.children.length,
+      stationVisible: this.station.visible,
+      ships: [...this.ships.values()].map((v) => ({ pos: v.group.position.toArray().map((n) => Math.round(n)), model: v.model.visible, label: v.label.style.visibility })),
+      labels: [...this.nodes.values()].map((n) => `${n.label.textContent?.slice(0, 12)}:${n.label.style.visibility}/${n.label.style.display}`),
+    };
   }
 
   /** Pixels actually being rendered, for the settings readout. */
