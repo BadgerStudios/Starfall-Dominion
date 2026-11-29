@@ -688,11 +688,34 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, path: string): b
   return true;
 }
 
+/**
+ * The Android and desktop shells load the page from their own origin and call
+ * this server across origins. Only those origins are allowed; the browser
+ * build is same-origin and never needs this. Sessions are bearer tokens, so
+ * no cookies are exposed by it.
+ */
+const SHELL_ORIGINS = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost', 'null']);
+
+function allowShell(req: IncomingMessage, res: ServerResponse): void {
+  const origin = String(req.headers['origin'] ?? '');
+  if (!SHELL_ORIGINS.has(origin)) return;
+  res.setHeader('access-control-allow-origin', origin);
+  res.setHeader('access-control-allow-methods', 'GET, POST, OPTIONS');
+  res.setHeader('access-control-allow-headers', 'authorization, content-type');
+  res.setHeader('access-control-max-age', '600');
+  res.setHeader('vary', 'origin');
+}
+
 const handler: RequestListener = (req, res) => {
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://local');
     const path = url.pathname;
     const address = clientAddress(req);
+    allowShell(req, res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
 
     if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true });
 
