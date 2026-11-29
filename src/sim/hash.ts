@@ -50,8 +50,10 @@ export function hashState(state: GameState): string {
     const hold = sortedEntries(ship.hold as Record<string, number>)
       .map(([k, v]) => `${k}=${v}`)
       .join('|');
+    const pt = (p: { x: number; y: number; z: number } | undefined): string => (p ? `@${p.x},${p.y},${p.z}` : '');
+    const leg = ship.job.kind === 'travelling' ? `>${ship.job.to}${pt(ship.job.fromAt)}${pt(ship.job.toAt)}` : '';
     parts.push(
-      `s${ship.id}:${ship.hull}:${ship.level}:${ship.xp}:${ship.hp}:${ship.node}:${ship.job.kind}${ship.job.kind === 'engaged' ? `/${ship.job.formation ?? 'line'}` : ''}:${equip}:${hold}`,
+      `s${ship.id}:${ship.hull}:${ship.level}:${ship.xp}:${ship.hp}:${ship.node}${pt(ship.at)}:${ship.job.kind}${ship.job.kind === 'engaged' ? `/${ship.job.formation ?? 'line'}` : ''}${leg}:${equip}:${hold}`,
     );
   }
 

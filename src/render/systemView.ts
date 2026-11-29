@@ -7,8 +7,10 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { HULL_BY_ID, NODES, NODE_BY_ID } from '../content';
 import type { NodeDef } from '../content/types';
-import type { GameState, ShipInstance } from '../sim/types';
-import { buildHull, hullScale, setThrottle } from './hulls';
+import { SPACE, SPACE_RADIUS } from '../sim/rules';
+import type { GameState, Point, ShipInstance } from '../sim/types';
+import { buildHull, exhaustMaterial, hullScale, setThrottle } from './hulls';
+import { modelCopy, modelReady, rigHull } from './models';
 import { buildScenery, buildStation } from './scenery';
 import { createGiant, createSky, glowTexture, type Giant } from './space';
 import { reticleTexture } from './textures';
@@ -27,11 +29,27 @@ import { reticleTexture } from './textures';
 
 export type Quality = 'performance' | 'high' | 'ultra';
 
+/** What a tap or hold landed on. Open space resolves to a whole-unit point on the ecliptic. */
+export type PickTarget =
+  | { kind: 'ship'; id: number }
+  | { kind: 'node'; id: string }
+  | { kind: 'space'; point: Point }
+  | { kind: 'none' };
+
 export interface ViewCallbacks {
-  onPickShip(id: number): void;
-  onPickNode(id: string): void;
-  onPickNothing(): void;
+  /** A quick press and release without dragging. */
+  onTap(target: PickTarget, additive: boolean): void;
+  /** A long press, or a right click: asks for the context menu at a screen point. */
+  onHold(target: PickTarget, screen: { x: number; y: number }): void;
 }
+
+/** Press time before a touch or click counts as a hold. */
+const HOLD_MS = 450;
+/** Pointer travel, in pixels, after which a press is a camera drag instead. */
+const DRAG_PX = 8;
+/** Screen radius, in pixels, within which a tap picks a ship or a location. */
+const SHIP_PICK_PX = 26;
+const NODE_PICK_PX = 34;
 
 export interface ViewFocus {
   selectedShip: number | null;
@@ -67,6 +85,10 @@ const GIANT_POS = new THREE.Vector3(-70, -40, -150);
 const SIGNAL = new THREE.Color(0x6fd6e6);
 const TRACERS = 10;
 
+function toVec(p: Point): THREE.Vector3 {
+  return new THREE.Vector3(p.x, p.y, p.z);
+}
+
 function nodeVec(id: string): THREE.Vector3 {
   const n = NODE_BY_ID[id];
   return n ? new THREE.Vector3(n.x, n.y, n.z) : new THREE.Vector3();
@@ -100,15 +122,18 @@ interface ShipView {
   marker: THREE.Sprite;
   label: HTMLDivElement;
   route: THREE.Line;
+  /** Ring on the ecliptic where an open-space course ends. */
+  dest: THREE.Mesh;
   last: THREE.Vector3;
   hull: string;
+  /** Drawn from the Blender model rather than the procedural builder. */
+  glb: boolean;
 }
 
 interface NodeView {
   group: THREE.Group;
   marker: THREE.Sprite;
   label: HTMLDivElement;
-  pick: THREE.Mesh;
   signature: string;
   extra: THREE.Object3D | null;
 }
@@ -123,7 +148,6 @@ export class SystemView {
   private readonly raycaster = new THREE.Raycaster();
   private readonly ships = new Map<number, ShipView>();
   private readonly nodes = new Map<string, NodeView>();
-  private readonly shipPicks: THREE.Object3D[] = [];
   private readonly reticle = reticleTexture();
   private readonly chevron = chevronTexture();
   private readonly selection: THREE.Sprite;
@@ -137,7 +161,11 @@ export class SystemView {
   private readonly flash: THREE.Sprite;
   private readonly tracers: THREE.LineSegments;
   private focusTarget: THREE.Vector3 | null = null;
-  private down: { x: number; y: number } | null = null;
+  private press: { id: number; x: number; y: number; button: number; timer: number; held: boolean; moved: boolean } | null = null;
+  private readonly touches = new Set<number>();
+  private readonly holdRing: HTMLDivElement;
+  private readonly ping: THREE.Mesh;
+  private pingAt = -1;
   private quality: Quality = 'high';
 
   constructor(
@@ -264,17 +292,172 @@ export class SystemView {
     this.tracers.visible = false;
     this.scene.add(this.tracers);
 
-    canvas.addEventListener('pointerdown', (e) => {
-      this.down = { x: e.clientX, y: e.clientY };
-    });
-    canvas.addEventListener('pointerup', (e) => {
-      const d = this.down;
-      this.down = null;
-      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) return;
-      this.pick(e.clientX, e.clientY);
-    });
+    // Where an order into open space will land: a ring that expands and fades.
+    this.ping = new THREE.Mesh(
+      new THREE.RingGeometry(0.82, 1, 48),
+      new THREE.MeshBasicMaterial({
+        color: SIGNAL.clone().multiplyScalar(2.2),
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    this.ping.rotation.x = -Math.PI / 2;
+    this.ping.visible = false;
+    this.scene.add(this.ping);
+
+    this.holdRing = document.createElement('div');
+    this.holdRing.className = 'hold-ring';
+    this.holdRing.hidden = true;
+    labelLayer.appendChild(this.holdRing);
+
+    this.bindPointer();
 
     this.resize();
+  }
+
+  /* ---------------------------------------------------------------- input */
+
+  /**
+   * One gesture model for mouse, pen and touch. A press that stays put and is
+   * released quickly is a tap; one held for HOLD_MS, or a right click, is a
+   * hold. Anything that moves further than DRAG_PX belongs to the camera.
+   */
+  private bindPointer(): void {
+    const canvas = this.canvas;
+    const cancel = (): void => {
+      if (!this.press) return;
+      window.clearTimeout(this.press.timer);
+      this.press = null;
+      this.holdRing.hidden = true;
+    };
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') this.touches.add(e.pointerId);
+      // A second finger means pinch or pan: never a tap or a hold.
+      if (this.touches.size > 1) return cancel();
+      if (e.button !== 0 && e.button !== 2) return;
+      cancel();
+      const press = { id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, timer: 0, held: false, moved: false };
+      if (e.button === 0) {
+        press.timer = window.setTimeout(() => {
+          press.held = true;
+          this.holdRing.hidden = true;
+          // Stop the press turning into a camera rotation once the menu is up.
+          this.controls.enabled = false;
+          this.callbacks.onHold(this.resolve(press.x, press.y), { x: press.x, y: press.y });
+        }, HOLD_MS);
+        this.holdRing.style.transform = `translate(${press.x}px, ${press.y}px) translate(-50%, -50%)`;
+        this.holdRing.hidden = false;
+        // Restart the fill animation.
+        this.holdRing.classList.remove('run');
+        void this.holdRing.offsetWidth;
+        this.holdRing.classList.add('run');
+      }
+      this.press = press;
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      const p = this.press;
+      if (!p || p.id !== e.pointerId || p.held || p.moved) return;
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > DRAG_PX) {
+        p.moved = true;
+        window.clearTimeout(p.timer);
+        this.holdRing.hidden = true;
+      }
+    });
+    const release = (e: PointerEvent): void => {
+      this.touches.delete(e.pointerId);
+      const p = this.press;
+      if (!p || p.id !== e.pointerId) return;
+      window.clearTimeout(p.timer);
+      this.press = null;
+      this.holdRing.hidden = true;
+      this.controls.enabled = true;
+      if (p.held || p.moved || e.type === 'pointercancel') return;
+      const target = this.resolve(e.clientX, e.clientY);
+      if (p.button === 2) this.callbacks.onHold(target, { x: e.clientX, y: e.clientY });
+      else this.callbacks.onTap(target, e.shiftKey || e.ctrlKey || e.metaKey);
+    };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+    canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'touch') cancel();
+    });
+  }
+
+  /** Map labels answer taps and holds like the thing they name. */
+  private bindLabel(label: HTMLElement, target: PickTarget): void {
+    let timer = 0;
+    let held = false;
+    label.addEventListener('pointerdown', (e) => {
+      held = false;
+      if (e.button !== 0) return;
+      const x = e.clientX;
+      const y = e.clientY;
+      timer = window.setTimeout(() => {
+        held = true;
+        this.callbacks.onHold(target, { x, y });
+      }, HOLD_MS);
+    });
+    const stop = (): void => window.clearTimeout(timer);
+    label.addEventListener('pointerup', stop);
+    label.addEventListener('pointerleave', stop);
+    label.addEventListener('pointercancel', stop);
+    label.addEventListener('click', (e) => {
+      if (!held) this.callbacks.onTap(target, e.shiftKey || e.ctrlKey || e.metaKey);
+    });
+    label.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      window.clearTimeout(timer);
+      if (!held) this.callbacks.onHold(target, { x: e.clientX, y: e.clientY });
+    });
+  }
+
+  /** What lies under a screen point: the nearest ship, else location, else the ecliptic. */
+  private resolve(clientX: number, clientY: number): PickTarget {
+    const rect = this.canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const screenDistance = (world: THREE.Vector3): number | null => {
+      const v = world.clone().project(this.camera);
+      if (v.z > 1 || v.z < -1) return null;
+      const x = (v.x * 0.5 + 0.5) * rect.width;
+      const y = (-v.y * 0.5 + 0.5) * rect.height;
+      return Math.hypot(x - sx, y - sy);
+    };
+
+    let ship: { id: number; d: number } | null = null;
+    for (const [id, view] of this.ships) {
+      if (!view.group.visible) continue;
+      const d = screenDistance(view.group.position);
+      if (d !== null && d <= SHIP_PICK_PX && (!ship || d < ship.d)) ship = { id, d };
+    }
+    if (ship) return { kind: 'ship', id: ship.id };
+
+    let node: { id: string; d: number } | null = null;
+    for (const [id, view] of this.nodes) {
+      if (!view.group.visible) continue;
+      const d = screenDistance(view.group.position);
+      if (d !== null && d <= NODE_PICK_PX && (!node || d < node.d)) node = { id, d };
+    }
+    if (node) return { kind: 'node', id: node.id };
+
+    const ndc = new THREE.Vector2((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    if (!hit) return { kind: 'none' };
+    // Keep the point inside the charted Shelf.
+    const r = Math.hypot(hit.x, hit.z);
+    if (r > SPACE_RADIUS - 1) hit.multiplyScalar((SPACE_RADIUS - 2) / r);
+    return { kind: 'space', point: { x: Math.round(hit.x), y: 0, z: Math.round(hit.z) } };
+  }
+
+  /** Flash a marker where an order was given. */
+  mark(point: Point): void {
+    this.ping.position.set(point.x, point.y + 0.3, point.z);
+    this.pingAt = performance.now();
   }
 
   /* ---------------------------------------------------------------- scene */
@@ -329,39 +512,60 @@ export class SystemView {
       );
     }
 
-    const pick = new THREE.Mesh(new THREE.SphereGeometry(13, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
-    pick.userData = { node: def.id };
-    group.add(pick);
-
     const extra = def.id === 'tallow' ? null : buildScenery(def.id);
     if (extra) group.add(extra);
 
     const label = document.createElement('div');
     label.className = 'map-label node';
-    label.addEventListener('click', () => this.callbacks.onPickNode(def.id));
+    this.bindLabel(label, { kind: 'node', id: def.id });
     this.labelLayer.appendChild(label);
 
-    this.nodes.set(def.id, { group, marker, label, pick, signature: '', extra });
+    this.nodes.set(def.id, { group, marker, label, signature: '', extra });
   }
 
   private rebuildStation(state: GameState): void {
     const levels: Record<string, number> = {};
     for (const [key, mod] of Object.entries(state.station.modules)) levels[key] = mod.level;
-    const signature = Object.keys(levels).sort().map((k) => `${k}${levels[k]}`).join('.');
+    // Built modules, drawn from Blender pieces once the core and each piece are loaded.
+    const built = Object.keys(levels).filter((k) => (levels[k] ?? 0) > 0).sort();
+    const core = modelReady('station-core');
+    const pieces = core ? built.filter((k) => modelReady(`station-${k}`)) : [];
+    const signature = `${built.map((k) => `${k}${levels[k]}`).join('.')}|${core ? pieces.join(',') : 'procedural'}`;
     if (signature === this.stationSignature) return;
     this.stationSignature = signature;
     this.scene.remove(this.station);
-    this.station.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.geometry.dispose();
-    });
-    this.station = buildStation(levels);
+    if (!this.station.userData['shared']) {
+      this.station.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.geometry.dispose();
+      });
+    }
+    this.station = core ? this.modelStation(pieces) : buildStation(levels);
     this.station.position.copy(nodeVec(state.station.node));
     this.scene.add(this.station);
+  }
+
+  /** Tallow from the Blender pieces: the hub and ring, plus one piece per built module. */
+  private modelStation(pieces: readonly string[]): THREE.Group {
+    const g = new THREE.Group();
+    // Geometry is shared with the loaded originals: never dispose it.
+    g.userData['shared'] = true;
+    for (const id of ['station-core', ...pieces.map((k) => `station-${k}`)]) {
+      const part = modelCopy(id);
+      if (part) g.add(part);
+    }
+    return g;
   }
 
   /** One orbiting group of hostile craft per held location. */
   private ensurePickets(state: GameState): void {
     for (const [node, force] of Object.entries(state.hostiles)) {
+      const modelId = force.doctrine ? `hostile-${force.doctrine}` : '';
+      const glb = modelId ? modelReady(modelId) : false;
+      const have = this.pickets.get(node);
+      if (have && have.userData['glb'] !== glb) {
+        this.scene.remove(have);
+        this.pickets.delete(node);
+      }
       if (this.pickets.has(node) || !state.nodes[node]?.discovered) continue;
       const covenant = force.name.toLowerCase().includes('covenant');
       const g = new THREE.Group();
@@ -375,6 +579,12 @@ export class SystemView {
       });
       const count = Math.min(9, 3 + Math.floor(force.strength / 150));
       for (let i = 0; i < count; i += 1) {
+        const model = glb ? modelCopy(modelId) : null;
+        if (model) {
+          model.userData = { phase: (i * Math.PI * 2) / count, lift: (i % 3) - 1 };
+          g.add(model);
+          continue;
+        }
         const craft = new THREE.Group();
         const dart = new THREE.Mesh(new THREE.ConeGeometry(0.9, 4.6, 5), body);
         dart.rotation.x = Math.PI / 2;
@@ -387,6 +597,7 @@ export class SystemView {
         g.add(craft);
       }
       g.position.copy(nodeVec(node));
+      g.userData['glb'] = glb;
       this.scene.add(g);
       this.pickets.set(node, g);
     }
@@ -401,18 +612,21 @@ export class SystemView {
 
   private ensureShip(ship: ShipInstance): ShipView {
     const existing = this.ships.get(ship.id);
-    if (existing && existing.hull === ship.hull) return existing;
-
     const def = HULL_BY_ID[ship.hull];
+    const glb = def ? modelReady(def.id) : false;
+    if (existing && existing.hull === ship.hull && existing.glb === glb) return existing;
+    if (existing) {
+      // Hull changed, or its model just arrived: rebuild in place.
+      this.scene.remove(existing.group, existing.route, existing.dest);
+      existing.label.remove();
+      this.ships.delete(ship.id);
+    }
+
     const group = new THREE.Group();
-    const model = def ? buildHull(def) : new THREE.Group();
+    const loaded = def && glb ? modelCopy(def.id) : null;
+    const model = def ? (loaded ? rigHull(loaded, exhaustMaterial(def.manufacturer)) : buildHull(def)) : new THREE.Group();
     if (def) model.scale.setScalar(hullScale(def));
     group.add(model);
-
-    const pick = new THREE.Mesh(new THREE.SphereGeometry(7, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
-    pick.userData = { ship: ship.id };
-    group.add(pick);
-    this.shipPicks.push(pick);
 
     // Hulls are small against a system hundreds of units across, so each ship
     // also carries a marker that holds a constant size on screen.
@@ -433,19 +647,58 @@ export class SystemView {
     route.visible = false;
     this.scene.add(route);
 
+    const dest = new THREE.Mesh(
+      new THREE.RingGeometry(2.2, 2.7, 32),
+      new THREE.MeshBasicMaterial({ color: SIGNAL.clone().multiplyScalar(1.4), transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    dest.rotation.x = -Math.PI / 2;
+    dest.visible = false;
+    this.scene.add(dest);
+
     const label = document.createElement('div');
     label.className = 'map-label ship';
     label.textContent = ship.name;
-    label.addEventListener('click', () => this.callbacks.onPickShip(ship.id));
+    this.bindLabel(label, { kind: 'ship', id: ship.id });
     this.labelLayer.appendChild(label);
 
-    const view: ShipView = { group, model, marker, label, route, last: new THREE.Vector3(Number.NaN, 0, 0), hull: ship.hull };
+    const view: ShipView = {
+      group,
+      model,
+      marker,
+      label,
+      route,
+      dest,
+      last: existing ? existing.last.clone() : new THREE.Vector3(Number.NaN, 0, 0),
+      hull: ship.hull,
+      glb: loaded !== null,
+    };
     this.ships.set(ship.id, view);
     return view;
   }
 
   /** Where a ship should be drawn at fractional display time `clock`. */
   shipPosition(state: GameState, ship: ShipInstance, clock: number): THREE.Vector3 {
+    const lift = new THREE.Vector3(0, 3, 0);
+    const job = ship.job;
+    if (job.kind === 'travelling') {
+      // Linear, exactly as the rules move it, so a redirect never jumps.
+      const from = (job.fromAt ? toVec(job.fromAt) : nodeVec(job.from)).add(lift);
+      const to = (job.toAt ? toVec(job.toAt) : nodeVec(job.to)).add(lift);
+      const span = Math.max(1, job.arrivesAt - job.departedAt);
+      const t = Math.min(1, Math.max(0, (clock - job.departedAt) / span));
+      return from.lerp(to, t);
+    }
+    if (ship.node === SPACE && ship.at) {
+      // Ships holding at the same point spread out a little.
+      const at = ship.at;
+      const here = state.ships
+        .filter((s) => s.node === SPACE && s.at && s.at.x === at.x && s.at.y === at.y && s.at.z === at.z)
+        .sort((a, b) => a.id - b.id);
+      const slot = Math.max(0, here.findIndex((s) => s.id === ship.id));
+      const offset = slot === 0 ? new THREE.Vector3() : new THREE.Vector3(Math.cos(slot * 2.1) * 5, 0, Math.sin(slot * 2.1) * 5);
+      return toVec(at).add(lift).add(offset);
+    }
+
     const stationed = state.ships
       .filter((s) => s.node === ship.node && s.job.kind !== 'travelling')
       .sort((a, b) => a.id - b.id);
@@ -454,16 +707,7 @@ export class SystemView {
     const ringOffset = (angle: number, radius: number, lift: number): THREE.Vector3 =>
       centre.clone().add(new THREE.Vector3(Math.cos(angle) * radius, lift, Math.sin(angle) * radius));
 
-    const job = ship.job;
     switch (job.kind) {
-      case 'travelling': {
-        const from = nodeVec(job.from).add(new THREE.Vector3(0, 3, 0));
-        const to = nodeVec(job.to).add(new THREE.Vector3(0, 3, 0));
-        const span = Math.max(1, job.arrivesAt - job.departedAt);
-        const t = Math.min(1, Math.max(0, (clock - job.departedAt) / span));
-        const eased = t * t * (3 - 2 * t);
-        return from.lerp(to, eased);
-      }
       case 'mining':
         return ringOffset(clock * 0.05 + slot * 2.2, 9, 1.5);
       case 'surveying':
@@ -492,7 +736,6 @@ export class SystemView {
       const live = state.nodes[def.id];
       if (!view || !live) continue;
       view.group.visible = live.discovered;
-      view.pick.visible = live.discovered;
       view.label.style.display = live.discovered ? '' : 'none';
       if (!live.discovered) continue;
 
@@ -587,10 +830,17 @@ export class SystemView {
       setThrottle(view.model, throttle, Math.sin(clock * 31 + ship.id) * 0.5 + 0.5);
 
       if (ship.job.kind === 'travelling') {
-        view.route.geometry.setFromPoints([pos, nodeVec(ship.job.to).add(new THREE.Vector3(0, 3, 0))]);
+        const end = ship.job.toAt ? toVec(ship.job.toAt) : nodeVec(ship.job.to);
+        view.route.geometry.setFromPoints([pos, end.clone().add(new THREE.Vector3(0, 3, 0))]);
         view.route.visible = true;
+        view.dest.visible = ship.job.to === SPACE;
+        if (view.dest.visible) {
+          view.dest.position.copy(end).add(new THREE.Vector3(0, 0.2, 0));
+          view.dest.scale.setScalar(1 + Math.sin(clock * 3 + ship.id) * 0.08);
+        }
       } else {
         view.route.visible = false;
+        view.dest.visible = false;
       }
       if (ship.job.kind === 'engaged') {
         flashNode = ship.job.node;
@@ -609,7 +859,7 @@ export class SystemView {
     }
     for (const [id, view] of this.ships) {
       if (seen.has(id)) continue;
-      this.scene.remove(view.group, view.route);
+      this.scene.remove(view.group, view.route, view.dest);
       view.label.remove();
       this.ships.delete(id);
     }
@@ -680,6 +930,18 @@ export class SystemView {
       this.flash.visible = false;
     }
 
+    if (this.pingAt >= 0) {
+      const age = (performance.now() - this.pingAt) / 700;
+      if (age >= 1) {
+        this.pingAt = -1;
+        this.ping.visible = false;
+      } else {
+        this.ping.visible = true;
+        this.ping.scale.setScalar(2 + age * 9);
+        (this.ping.material as THREE.MeshBasicMaterial).opacity = 1 - age;
+      }
+    }
+
     if (this.focusTarget) {
       this.controls.target.lerp(this.focusTarget, 0.08);
       if (this.controls.target.distanceTo(this.focusTarget) < 0.5) this.focusTarget = null;
@@ -710,31 +972,18 @@ export class SystemView {
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
   }
 
-  private pick(clientX: number, clientY: number): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const ndc = new THREE.Vector2(
-      ((clientX - rect.left) / rect.width) * 2 - 1,
-      -((clientY - rect.top) / rect.height) * 2 + 1,
-    );
-    this.raycaster.setFromCamera(ndc, this.camera);
-
-    const live = this.shipPicks.filter((p) => p.parent?.parent === this.scene);
-    const shipHit = this.raycaster.intersectObjects(live, false)[0];
-    if (shipHit) {
-      this.callbacks.onPickShip((shipHit.object.userData as { ship: number }).ship);
-      return;
-    }
-    const nodePicks = [...this.nodes.values()].filter((n) => n.group.visible).map((n) => n.pick);
-    const nodeHit = this.raycaster.intersectObjects(nodePicks, false)[0];
-    if (nodeHit) {
-      this.callbacks.onPickNode((nodeHit.object.userData as { node: string }).node);
-      return;
-    }
-    this.callbacks.onPickNothing();
-  }
-
   focusOn(nodeId: string): void {
     if (NODE_BY_ID[nodeId]) this.focusTarget = nodeVec(nodeId);
+  }
+
+  focusPoint(point: Point): void {
+    this.focusTarget = new THREE.Vector3(point.x, point.y, point.z);
+  }
+
+  /** Centre the camera on a ship where it is drawn now. */
+  focusShip(id: number): void {
+    const view = this.ships.get(id);
+    if (view) this.focusTarget = view.group.position.clone();
   }
 
   /** Slow orbit for the title screen. */

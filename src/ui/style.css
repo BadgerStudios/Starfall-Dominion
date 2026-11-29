@@ -1205,6 +1205,155 @@ p.bad {
   }
 }
 
+/* --------------------------------------------------------------- map input */
+
+/* Fills while a press on the map is held; at full it opens the hold menu. */
+@property --hold {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+.hold-ring {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(var(--signal) var(--hold), rgba(111, 214, 230, 0.12) 0);
+  -webkit-mask: radial-gradient(circle, transparent 23px, #000 24px);
+  mask: radial-gradient(circle, transparent 23px, #000 24px);
+  filter: drop-shadow(0 0 6px rgba(111, 214, 230, 0.55));
+  opacity: 0;
+}
+
+.hold-ring.run {
+  /* A short delay so ordinary taps never flash the ring. */
+  animation: hold-fill 450ms linear forwards;
+}
+
+@keyframes hold-fill {
+  0%,
+  22% {
+    opacity: 0;
+    --hold: 0%;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    --hold: 100%;
+  }
+}
+
+#ctxmenu {
+  position: absolute;
+  z-index: 46;
+  min-width: 230px;
+  max-width: min(320px, calc(100vw - 20px));
+}
+
+#ctxmenu[hidden] {
+  display: none;
+}
+
+.ctx-card {
+  background: var(--panel);
+  border: 1px solid var(--rule-strong);
+  border-top: 2px solid var(--signal);
+  border-radius: 4px;
+  box-shadow: var(--shadow);
+  padding: 6px;
+  animation: ctx-in 140ms ease-out;
+  backdrop-filter: blur(6px);
+}
+
+.ctx-card header {
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 4px;
+}
+
+.ctx-card header b {
+  display: block;
+  font: 400 17px/1.2 var(--display);
+  letter-spacing: 0.03em;
+}
+
+.ctx-card header span {
+  display: block;
+  font: 500 12.5px/1.35 var(--ui);
+  color: var(--dim);
+}
+
+.ctx-item {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  min-height: 40px;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  color: var(--vellum);
+  text-align: left;
+  cursor: pointer;
+  font: 600 14.5px var(--ui);
+}
+
+.ctx-item span {
+  font: 500 12.5px var(--ui);
+  color: var(--dim);
+  text-align: right;
+}
+
+.ctx-item:hover,
+.ctx-item:focus-visible {
+  background: rgba(111, 214, 230, 0.1);
+  outline: none;
+}
+
+.ctx-item.go b {
+  color: var(--signal);
+}
+
+.ctx-item.risk b {
+  color: var(--rust);
+}
+
+.ctx-item.aside b {
+  color: var(--dim);
+  font-weight: 500;
+}
+
+@keyframes ctx-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+}
+
+/* On a phone the hold menu is a sheet under the thumb, not a popover. */
+@media (max-width: 900px) {
+  #ctxmenu {
+    left: 8px !important;
+    right: 8px;
+    top: auto !important;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+  .ctx-item {
+    min-height: 48px;
+    font-size: 16px;
+  }
+}
+
 /* --------------------------------------------------------------------- drawer */
 
 #drawer {

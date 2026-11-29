@@ -14,11 +14,14 @@ import {
   shipBattery,
   holdUsed,
   miningYield,
-  nodeDistance,
+  SPACE,
+  nodePoint,
   nodeYieldResource,
   objectiveTarget,
+  pointDistance,
   repairCost,
   shipPowerBudget,
+  shipPoint,
   shipStats,
   surveySeconds,
   travelSeconds,
@@ -27,11 +30,17 @@ import {
 import type { GameState, ShipInstance } from '../sim/types';
 import { FORMATIONS, RESOURCES } from '../sim/types';
 import { DAMAGE_NAME, RANGE_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num } from './format';
+import { artLayer, shipLayer } from './art';
 import { icon } from './icons';
 import type { Host, UiState } from './state';
 
 export function nodeName(id: string): string {
-  return NODE_BY_ID[id]?.name ?? id;
+  return id === SPACE ? 'open space' : (NODE_BY_ID[id]?.name ?? id);
+}
+
+/** Transit time from wherever the ship is now. */
+export function etaFrom(state: GameState, ship: ShipInstance, to: string): number {
+  return travelSeconds(ship, shipPoint(ship, state.time), to);
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -69,7 +78,12 @@ export function shipStatus(state: GameState, ship: ShipInstance): Status {
   switch (job.kind) {
     case 'idle':
       return {
-        text: ship.node === state.station.node ? 'Docked at Tallow Station' : `On station · ${nodeName(ship.node)}`,
+        text:
+          ship.node === state.station.node
+            ? 'Docked at Tallow Station'
+            : ship.node === SPACE
+              ? 'Holding in open space'
+              : `On station · ${nodeName(ship.node)}`,
         tone: 'idle',
         progress: null,
       };
@@ -186,15 +200,15 @@ export function renderRail(host: Host, ui: UiState): string {
     : fresh
       ? `<i class="badge" title="${fresh} available">${fresh}</i>`
       : '';
-  const tab = (id: string, label: string, extra = ''): string =>
-    `<button data-act="drawer" data-v="${id}" class="${ui.drawer === id ? 'on' : ''}" aria-pressed="${ui.drawer === id}">${icon(id, 24)}<span>${label}</span>${extra}</button>`;
+  const tab = (id: string, label: string, key: string, extra = ''): string =>
+    `<button data-act="drawer" data-v="${id}" class="${ui.drawer === id ? 'on' : ''}" aria-pressed="${ui.drawer === id}" title="${label} (${key})">${icon(id, 24)}<span>${label}</span><kbd>${key}</kbd>${extra}</button>`;
   return `
-    ${tab('contracts', 'Contracts', badge)}
-    ${tab('activities', 'Activities')}
-    ${tab('station', 'Station')}
-    ${tab('shipyard', 'Shipyard')}
-    ${tab('refit', 'Refit')}
-    ${tab('ledger', 'Ledger')}
+    ${tab('contracts', 'Contracts', 'C', badge)}
+    ${tab('activities', 'Activities', 'A')}
+    ${tab('station', 'Station', 'T')}
+    ${tab('shipyard', 'Shipyard', 'Y')}
+    ${tab('refit', 'Refit', 'R')}
+    ${tab('ledger', 'Ledger', 'L')}
     <span class="spacer"></span>
     <button data-act="menu" class="${ui.menuOpen ? 'on' : ''}" aria-expanded="${ui.menuOpen}">${icon('menu', 24)}<span>Menu</span></button>
     ${
@@ -224,9 +238,8 @@ export function renderRoster(host: Host, ui: UiState): string {
       const status = shipStatus(state, ship);
       const stats = shipStats(ship);
       const hpFrac = stats.maxHp > 0 ? ship.hp / stats.maxHp : 0;
-      const thumb = host.thumb(ship.hull);
       return `<button class="ship-row${ui.selectedShip === ship.id ? ' on' : ui.group.includes(ship.id) ? ' grouped' : ''}" data-act="select-ship" data-v="${ship.id}">
-        ${thumb ? `<img class="thumb" src="${thumb}" alt="" />` : '<span class="thumb"></span>'}
+        ${shipLayer(ship.hull, host.thumb(ship.hull), 'thumb')}
         <span class="row-main">
           <b>${esc(ship.name)}</b>
           <span class="row-sub"><i class="rar-dot rar-${hull?.rarity ?? 'common'}"></i>${esc(hull?.className ?? ship.hull)}${ship.tow ? ' · towing' : ''}</span>
@@ -241,8 +254,7 @@ export function renderRoster(host: Host, ui: UiState): string {
   const building = state.jobs.filter((j) => j.kind === 'ship_built' || j.kind === 'wreck_restored');
   const queue = building
     .map((j) => {
-      const thumb = host.thumb(j.hullId ?? '');
-      return `<div class="ship-row ghost">${thumb ? `<img class="thumb" src="${thumb}" alt="" />` : ''}
+      return `<div class="ship-row ghost">${shipLayer(j.hullId ?? '', host.thumb(j.hullId ?? ''), 'thumb')}
         <span class="row-main"><b>${esc(HULL_BY_ID[j.hullId ?? '']?.className ?? 'Hull')}</b>
         <span class="row-status work">In the slip, ${duration(j.dueAt - state.time)} left</span></span></div>`;
     })
@@ -250,7 +262,7 @@ export function renderRoster(host: Host, ui: UiState): string {
 
   return `<header class="sheet-head"><h2>Fleet</h2><span>${state.ships.length} ${state.ships.length === 1 ? 'hull' : 'hulls'} registered</span></header>
     <div class="rows">${rows}${queue}</div>
-    <p class="fine">Select a ship, then a location on the map, to plot a course. Shift-click ships to order several at once.</p>`;
+    <div class="howto"><p><kbd>Tap</kbd> select · tap the map to send</p><p><kbd>Hold</kbd> or right-click for orders</p><p><kbd>Shift</kbd> add to group · <kbd>S</kbd> all stop</p></div>`;
 }
 
 /* ---------------------------------------------------------------- inspector */
@@ -317,29 +329,24 @@ function arrivalNotes(state: GameState, ship: ShipInstance, to: string): string 
 export function groupFor(state: GameState, ui: UiState, to: string): ShipInstance[] {
   const ids = new Set<number>([...(ui.selectedShip !== null ? [ui.selectedShip] : []), ...ui.group]);
   return state.ships.filter(
-    (s) => ids.has(s.id) && s.job.kind !== 'travelling' && s.job.kind !== 'engaged' && s.node !== to,
+    (s) => ids.has(s.id) && s.job.kind !== 'engaged' && (s.node !== to || s.job.kind === 'travelling'),
   );
 }
 
 function orderPreview(state: GameState, ship: ShipInstance, to: string, movers: ShipInstance[]): string {
-  const busy =
-    ship.job.kind === 'travelling'
-      ? 'Already under way. Orders can be changed on arrival.'
-      : ship.job.kind === 'engaged'
-        ? 'Cannot break off a committed engagement.'
-        : null;
-  const origin = ship.node;
+  const busy = ship.job.kind === 'engaged' ? 'Cannot break off a committed engagement.' : null;
+  const origin = ship.job.kind === 'travelling' ? SPACE : ship.node;
   const grouped = movers.length > 1;
   // A group arrives when its slowest member does.
-  const seconds = grouped ? Math.max(...movers.map((s) => travelSeconds(s, s.node, to))) : travelSeconds(ship, origin, to);
+  const seconds = grouped ? Math.max(...movers.map((s) => etaFrom(state, s, to))) : etaFrom(state, ship, to);
   const abandons = (grouped ? movers : [ship]).some((s) => s.job.kind === 'mining' || s.job.kind === 'surveying' || s.job.kind === 'activity');
 
   return `<section class="card preview">
     <h3>${grouped ? `Group course, ${movers.length} ships` : 'Course preview'}</h3>
     <div class="route"><b>${esc(grouped ? 'Group' : nodeName(origin))}</b><span>to</span><b>${esc(nodeName(to))}</b></div>
-    ${grouped ? `<div class="chips">${movers.map((s) => `<span class="chip quiet">${esc(s.name)}, ${duration(travelSeconds(s, s.node, to))}</span>`).join('')}</div>` : ''}
+    ${grouped ? `<div class="chips">${movers.map((s) => `<span class="chip quiet">${esc(s.name)}, ${duration(etaFrom(state, s, to))}</span>`).join('')}</div>` : ''}
     <div class="stat-grid three">
-      <div><span>Distance</span><b>${nodeDistance(origin, to)}</b></div>
+      <div><span>Distance</span><b>${pointDistance(shipPoint(ship, state.time), nodePoint(to))}</b></div>
       <div><span>${grouped ? 'Slowest transit' : 'Transit'}</span><b>${duration(seconds)}</b></div>
       <div><span>Arrives</span><b>${clock(state.time + seconds).split(' · ')[1] ?? ''}</b></div>
     </div>
@@ -354,9 +361,25 @@ function orderPreview(state: GameState, ship: ShipInstance, to: string, movers: 
   </section>`;
 }
 
+/** Destinations by name, for when a location is off screen or behind a panel. */
+function courseList(state: GameState, ship: ShipInstance): string {
+  const underWay = ship.job.kind === 'travelling';
+  const places = NODES.filter((n) => state.nodes[n.id]?.discovered && (n.id !== ship.node || underWay))
+    .map((n) => ({ n, seconds: etaFrom(state, ship, n.id) }))
+    .sort((a, b) => a.seconds - b.seconds)
+    .map(
+      ({ n, seconds }) =>
+        `<button class="place" data-act="course" data-v="${n.id}"><b>${esc(n.name)}</b><span>${duration(seconds)}${hostileAt(state, n.id) ? ', hostile' : ''}</span></button>`,
+    )
+    .join('');
+  return `<h4>${underWay ? 'Change course' : 'Plot a course'}</h4><div class="places">${places}</div>
+    <p class="fine">Or select a spot on the map: tap to fly there, hold for more orders.</p>`;
+}
+
 function shipActions(state: GameState, ship: ShipInstance): string {
   if (ship.job.kind === 'travelling') {
-    return '<p class="fine">Under way. New orders can be given on arrival.</p>';
+    // Under way: the ship is between places, so only course orders apply.
+    return `<div class="actions col"><button class="primary" data-act="stop" data-v="${ship.id}">All stop</button>${courseList(state, ship)}</div>`;
   }
   const def = NODE_BY_ID[ship.node];
   const live = state.nodes[ship.node];
@@ -487,16 +510,7 @@ function shipActions(state: GameState, ship: ShipInstance): string {
     out.push(button('open-refit', 'Refit…', true));
   }
 
-  // Destinations by name, for when a location is off screen or behind a panel.
-  const places = NODES.filter((n) => state.nodes[n.id]?.discovered && n.id !== ship.node)
-    .map((n) => ({ n, seconds: travelSeconds(ship, ship.node, n.id) }))
-    .sort((a, b) => a.seconds - b.seconds)
-    .map(
-      ({ n, seconds }) =>
-        `<button class="place" data-act="course" data-v="${n.id}"><b>${esc(n.name)}</b><span>${duration(seconds)}${hostileAt(state, n.id) ? ', hostile' : ''}</span></button>`,
-    )
-    .join('');
-  if (ship.job.kind !== 'engaged') out.push(`<h4>Plot a course</h4><div class="places">${places}</div>`);
+  if (ship.job.kind !== 'engaged') out.push(courseList(state, ship));
 
   return out.length ? `<div class="actions col">${out.join('')}</div>` : '<p class="fine">No actions available here.</p>';
 }
@@ -511,9 +525,8 @@ function shipCard(host: Host, ship: ShipInstance, ui: UiState): string {
     .map((r) => `${ship.hold[r]} ${RESOURCE_NAME[r].toLowerCase()}`)
     .join(', ');
   const fitted = Object.values(ship.equip).filter(Boolean).length;
-  const thumb = host.thumb(ship.hull);
   return `<section class="card ship-card">
-    <div class="plate">${thumb ? `<img src="${thumb}" alt="" />` : ''}
+    <div class="plate rar-${hull?.rarity ?? 'common'}">${shipLayer(ship.hull, host.thumb(ship.hull), 'plate-ship')}
       <span class="reg">Reg. ${registration(ship)}</span><span class="tag">${esc(roleLabel(hull?.role ?? ''))}</span></div>
     <header><div><h3>${esc(ship.name)}</h3><p>${esc(hull?.className ?? '')}, ${esc(hull?.manufacturer ?? '')}</p></div></header>
     <p class="status ${status.tone}">${esc(status.text)}</p>
@@ -544,7 +557,9 @@ function nodeCard(state: GameState, id: string): string {
   const here = state.ships.filter((s) => s.node === id && s.job.kind !== 'travelling');
   const force = hostileAt(state, id);
   const jobs = (ACTIVITIES_BY_NODE[id] ?? []).filter((a) => state.activities[a.id]).length;
-  return `<section class="card">
+  return `<section class="card node-card">
+    <div class="plate place">${artLayer('locations', id, 'plate-art')}<div class="plate-shade"></div>
+      ${force ? `<span class="tag danger">Hostile · ${force.strength}</span>` : ''}</div>
     <header><div><h3>${esc(def.name)}</h3><p>${esc(def.kind.charAt(0).toUpperCase() + def.kind.slice(1))}${live.surveyed ? ' · surveyed' : def.surveyable ? ' · unsurveyed' : ''}</p></div>
       <button class="link" data-act="focus-node" data-v="${id}">Centre</button></header>
     <p class="blurb">${esc(def.blurb)}</p>
@@ -621,7 +636,8 @@ export function renderHint(host: Host): string {
     if (obj?.kind === 'engage' && hostileAt(state, obj.node)) {
       text = `${obj.text} (strength ${hostileAt(state, obj.node)?.strength ?? 0})`;
     }
-    return `<b>${esc(active.name)}</b><span>${esc(text)}</span>`;
+    const where = obj && 'node' in obj && typeof obj.node === 'string' && state.nodes[obj.node]?.discovered ? obj.node : '';
+    return `<b>${esc(active.name)}</b><span>${esc(text)}</span>${where ? `<button data-act="focus-node" data-v="${where}">Show</button>` : ''}`;
   }
 
   const open = MISSIONS.find((m) => state.missions[m.id]?.phase === 'available');

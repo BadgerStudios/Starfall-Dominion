@@ -1,4 +1,6 @@
-import type { Command, GameState, SimEvent } from '../sim/types';
+import type { PickTarget } from '../render/systemView';
+import type { Command, GameState, Point, SimEvent, SlotId } from '../sim/types';
+import type { ArtGroup } from './art';
 
 export type DrawerId = 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger';
 
@@ -13,6 +15,10 @@ export interface ModalSpec {
   dismiss: string;
   /** This modal is the pause menu; the pause keys close it. */
   pause?: boolean;
+  /** Picture across the top of the dialog. */
+  art?: { group: ArtGroup; id: string };
+  /** Wider layout for reports with tables. */
+  wide?: boolean;
 }
 
 /** View-only state. Nothing here is canonical or saved with the campaign. */
@@ -36,6 +42,14 @@ export interface UiState {
   activityReadyOnly: boolean;
   /** Title screen is showing. */
   title: boolean;
+  /** Hold menu on screen: what was held, and where. */
+  ctx: { target: PickTarget; x: number; y: number } | null;
+  /** Sub-tab chosen on each screen. */
+  tabs: Partial<Record<DrawerId, string>>;
+  /** Contract shown in the Contracts detail pane. */
+  mission: string | null;
+  /** Refit: slot whose components the inventory is filtered to. */
+  refitSlot: SlotId | null;
 }
 
 export interface SceneCursor {
@@ -59,6 +73,10 @@ export interface Host {
   newGame(): void;
   save(): boolean;
   focusNode(id: string): void;
+  focusPoint(point: Point): void;
+  focusShip(id: number): void;
+  /** Flash a marker on the map where an order lands. */
+  mark(point: Point): void;
   muted(): boolean;
   setMuted(value: boolean): void;
   /** Rendered image of a hull, as a data URL, or '' if unavailable. */

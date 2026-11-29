@@ -13,6 +13,18 @@ This file is the handoff between sessions. Versions 0.1 to 0.9 were built in cha
 - Online play: the client signs in, sends orders, and adopts the server's state. Each player has a solo campaign on the server. No shared world yet.
 - 80 tests pass, including the Phase 1 exit test (`tests/twentyhour.test.ts`). Tested on Linux only. **Nothing has been built or run on Windows or Android yet.**
 
+## Version 0.11 in progress (Windows session, Main-PC)
+
+Done and verified on Windows (88 tests pass; controls driven in headless Chrome):
+
+- The public alpha runs on Main-PC: `host\start-public-alpha.bat` worked unchanged; the Cloudflare tunnel's public hostname must point at `http://localhost:8787` (it was set to HTTPS, which gave 502). Players' camera lag was Chrome running with hardware acceleration off, not the game.
+- Free flight (schema 8): `order_move` sends a ship to any whole-unit point inside `SPACE_RADIUS`. A ship holding in open space has `node === SPACE` and `at` set, so every on-station rule refuses there without special cases. `order_travel` and `order_move` now redirect a ship under way from the point it has reached (`shipPoint`, linear and integer); an `order_move` to that same point is "all stop". The renderer interpolates linearly to match, so redirects never jump.
+- Map controls: one gesture model in `SystemView.bindPointer`. Tap selects; with a ship selected, tap a location or open space to send it and its group there. Hold (450 ms) or right-click anything for the hold menu (`src/ui/context.ts`); on phones it is a bottom sheet. S stops the selection. Picking is in screen space (`resolve`), so small ships are easy to hit on touch.
+
+Not yet seen by eye: the hold ring's fill animation (headless Chrome here renders at 2 fps, too slow for CSS animation).
+
+Next: Phase 2 graphics (Blender-modelled hulls and station as glTF, lighting, effects, interface restyle), then Lucid's list of missing features.
+
 Full plan with phases, decisions and research: https://claude.ai/artifact/MXjxQwVMfoFrRBMEVeCCng
 Research report: `docs/Starfall success factors research.md`
 Feature history: `README.md`

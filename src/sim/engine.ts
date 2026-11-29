@@ -71,11 +71,17 @@ import {
   surveySeconds,
   travelSeconds,
   trustCount,
+  SPACE,
+  inBounds,
+  nodePoint,
+  pointDistance,
+  shipPoint,
 } from './rules';
 import type {
   Command,
   GameState,
   Job,
+  Point,
   ResourceId,
   ShipInstance,
   SimEvent,
@@ -94,7 +100,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 7;
+const SCHEMA = 8;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -133,6 +139,32 @@ function dropJobsForShip(state: GameState, shipId: number): void {
   state.jobs = state.jobs.filter((j) => j.shipId !== shipId);
 }
 
+/**
+ * Send a ship to a node, or to `toAt` in open space when `to` is SPACE. A ship
+ * already under way, or holding in open space, leaves from where it is now.
+ */
+function depart(state: GameState, ship: ShipInstance, to: string, toAt?: Point): SimEvent[] {
+  const fromAt = shipPoint(ship, state.time);
+  const from = ship.job.kind === 'travelling' || ship.node === SPACE ? SPACE : ship.node;
+  dropJobsForShip(state, ship.id);
+  const arrivesAt = state.time + travelSeconds(ship, fromAt, toAt ?? nodePoint(to));
+  ship.node = from;
+  if (from === SPACE) ship.at = fromAt;
+  else delete ship.at;
+  ship.job = {
+    kind: 'travelling',
+    from,
+    to,
+    departedAt: state.time,
+    arrivesAt,
+    ...(from === SPACE ? { fromAt } : {}),
+    ...(toAt ? { toAt } : {}),
+  };
+  schedule(state, { kind: 'arrive', dueAt: arrivesAt, shipId: ship.id, node: to });
+  log(state, to === SPACE ? `${ship.name} sets course into open space.` : `${ship.name} departs for ${NODE_BY_ID[to]?.name ?? to}.`);
+  return [{ type: 'ship_departed', shipId: ship.id, from, to, arrivesAt }];
+}
+
 function findShip(state: GameState, id: number): ShipInstance | undefined {
   return state.ships.find((s) => s.id === id);
 }
@@ -150,6 +182,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 7 -> 8: ships may hold in open space.
  * 6 -> 7: refined materials, the Fabricator, hull components on the ledger,
  * and a doctrine for each hostile force.
  */
@@ -158,8 +191,15 @@ export function migrate(state: GameState): boolean {
     state.contentVersion = CONTENT_VERSION;
     return true;
   }
-  if (state.schema !== 6) return false;
+  if (state.schema === 6) migrate6to7(state);
+  // 7 -> 8: ships may hold in open space (`at`, SPACE). Nothing to convert.
+  if (state.schema !== 7) return false;
+  state.schema = SCHEMA;
+  state.contentVersion = CONTENT_VERSION;
+  return true;
+}
 
+function migrate6to7(state: GameState): void {
   state.refined = { plating: 0, ceramic: 0, reagent: 0 };
   state.station.modules['fabricator'] ??= { level: STARTING_STATION_LEVELS['fabricator'] ?? 1, upgradingJob: null };
   // Components crafted under the old rules never touched the ledger. Book them
@@ -174,9 +214,7 @@ export function migrate(state: GameState): boolean {
         : MISSIONS.flatMap((m) => m.spawns ?? []).find((s) => s.node === node && s.name === force.name);
     if (known?.doctrine) force.doctrine = known.doctrine;
   }
-  state.schema = SCHEMA;
-  state.contentVersion = CONTENT_VERSION;
-  return true;
+  state.schema = 7;
 }
 
 /* ------------------------------------------------------------ new campaign */
@@ -519,24 +557,37 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
     case 'order_travel': {
       const ship = findShip(state, cmd.shipId);
       if (!ship) return reject('no_ship', 'No such ship.');
-      if (ship.job.kind === 'travelling') return reject('ship_busy', 'Ship is already under way.');
       if (ship.job.kind === 'engaged') {
         return reject('ship_busy', 'Cannot break off a committed engagement.');
       }
       if (!NODE_BY_ID[cmd.to]) return reject('no_node', 'No such location.');
       if (!state.nodes[cmd.to]?.discovered) return reject('undiscovered', 'Location not on your charts.');
-      if (ship.node === cmd.to && ship.job.kind === 'idle') {
+      if (ship.node === cmd.to && ship.job.kind !== 'travelling') {
         return reject('already_there', 'Ship is already on station there.');
       }
+      return depart(state, ship, cmd.to);
+    }
 
-      dropJobsForShip(state, ship.id);
-      const from = ship.node;
-      const duration = travelSeconds(ship, from, cmd.to);
-      const arrivesAt = state.time + duration;
-      ship.job = { kind: 'travelling', from, to: cmd.to, departedAt: state.time, arrivesAt };
-      schedule(state, { kind: 'arrive', dueAt: arrivesAt, shipId: ship.id, node: cmd.to });
-      log(state, `${ship.name} departs for ${NODE_BY_ID[cmd.to]?.name ?? cmd.to}.`);
-      return [{ type: 'ship_departed', shipId: ship.id, from, to: cmd.to, arrivesAt }];
+    case 'order_move': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'engaged') {
+        return reject('ship_busy', 'Cannot break off a committed engagement.');
+      }
+      const target = { x: cmd.x, y: cmd.y, z: cmd.z };
+      if (!inBounds(target)) return reject('out_of_bounds', 'That point is beyond the charted Shelf.');
+      const here = shipPoint(ship, state.time);
+      if (pointDistance(here, target) === 0) {
+        if (ship.job.kind !== 'travelling') return reject('already_there', 'Ship is already holding there.');
+        // An order to where the ship already is: all stop.
+        dropJobsForShip(state, ship.id);
+        ship.node = SPACE;
+        ship.at = here;
+        ship.job = { kind: 'idle' };
+        log(state, `${ship.name} comes to a stop.`);
+        return [{ type: 'ship_arrived', shipId: ship.id, node: SPACE }];
+      }
+      return depart(state, ship, SPACE, target);
     }
 
     case 'assign_mining': {
@@ -1053,7 +1104,17 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
     case 'arrive': {
       const ship = job.shipId === undefined ? undefined : findShip(state, job.shipId);
       if (!ship || !job.node) return [];
+      if (job.node === SPACE) {
+        const at = ship.job.kind === 'travelling' ? ship.job.toAt : undefined;
+        if (!at) return [];
+        ship.node = SPACE;
+        ship.at = { ...at };
+        ship.job = { kind: 'idle' };
+        log(state, `${ship.name} holds position in open space.`);
+        return [{ type: 'ship_arrived', shipId: ship.id, node: SPACE }];
+      }
       ship.node = job.node;
+      delete ship.at;
       ship.job = { kind: 'idle' };
       log(state, `${ship.name} arrives at ${NODE_BY_ID[job.node]?.name ?? job.node}.`);
       const events: SimEvent[] = [{ type: 'ship_arrived', shipId: ship.id, node: job.node }];

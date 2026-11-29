@@ -97,10 +97,26 @@ export type ShipRole =
 
 export type FactionId = 'covenant' | 'syndics' | 'verdance';
 
+/** Integer position in system coordinates. */
+export interface Point {
+  x: number;
+  y: number;
+  z: number;
+}
+
 /** What a ship is currently doing. Exactly one assignment per ship. */
 export type ShipJob =
   | { kind: 'idle' }
-  | { kind: 'travelling'; from: string; to: string; departedAt: number; arrivesAt: number }
+  | {
+      kind: 'travelling';
+      /** Node ids, or SPACE for a point in open space given by fromAt / toAt. */
+      from: string;
+      to: string;
+      departedAt: number;
+      arrivesAt: number;
+      fromAt?: Point;
+      toAt?: Point;
+    }
   | { kind: 'mining'; node: string; nextYieldAt: number }
   | { kind: 'surveying'; node: string; completesAt: number }
   | { kind: 'engaged'; node: string; resolvesAt: number; round: number; formation?: Formation }
@@ -116,8 +132,10 @@ export interface ShipInstance {
   hp: number;
   /** Slot -> module content id. Absent key means empty slot. */
   equip: Partial<Record<SlotId, string>>;
-  /** Node id the ship is stationed at, or the origin while travelling. */
+  /** Node id the ship is stationed at, or the origin while travelling. SPACE when holding in open space. */
   node: string;
+  /** Position while holding in open space. Present exactly when node is SPACE. */
+  at?: Point;
   job: ShipJob;
   /** Integer units of each resource currently in the hold. */
   hold: Partial<Record<ResourceId, number>>;
@@ -250,6 +268,8 @@ export interface GameState {
 
 export type Command =
   | { type: 'order_travel'; shipId: number; to: string }
+  /** Fly to a point in open space. Also redirects or halts a ship under way. */
+  | { type: 'order_move'; shipId: number; x: number; y: number; z: number }
   | { type: 'assign_mining'; shipId: number; node: string }
   | { type: 'order_survey'; shipId: number }
   | { type: 'order_engage'; shipId: number; formation?: Formation }

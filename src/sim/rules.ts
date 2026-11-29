@@ -21,7 +21,7 @@ import {
 } from '../content';
 import type { ActivityDef, Battery, Cost, DoctrineDef, MissionDef, StatId } from '../content/types';
 import { canAfford, stationPowerIf } from './ledger';
-import type { DamageType, Formation, GameState, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
+import type { DamageType, Formation, GameState, Point, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
 import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
@@ -116,10 +116,54 @@ export function nodeDistance(a: string, b: string): number {
   return Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
 }
 
+/** Pseudo node id for a ship holding in open space; its position is `ship.at`. */
+export const SPACE = 'space';
+
+/** How far out a ship may be sent: inside the outer range ring, near the plane. */
+export const SPACE_RADIUS = 260;
+export const SPACE_HEIGHT = 80;
+
+export function inBounds(p: Point): boolean {
+  return p.x * p.x + p.z * p.z <= SPACE_RADIUS * SPACE_RADIUS && Math.abs(p.y) <= SPACE_HEIGHT;
+}
+
+export function nodePoint(id: string): Point {
+  const n = NODE_BY_ID[id];
+  if (!n) throw new Error(`unknown node ${id}`);
+  return { x: n.x, y: n.y, z: n.z };
+}
+
+export function pointDistance(a: Point, b: Point): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const dz = a.z - b.z;
+  return Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+}
+
+/**
+ * Where a ship is at `time`, in whole units. Travel is linear between the two
+ * ends of the leg, so a ship redirected mid-course leaves from exactly here.
+ */
+export function shipPoint(ship: ShipInstance, time: number): Point {
+  const job = ship.job;
+  if (job.kind === 'travelling') {
+    const a = job.fromAt ?? nodePoint(job.from);
+    const b = job.toAt ?? nodePoint(job.to);
+    const span = Math.max(1, job.arrivesAt - job.departedAt);
+    const t = Math.min(span, Math.max(0, time - job.departedAt));
+    const lerp = (p: number, q: number): number => p + Math.trunc(((q - p) * t) / span);
+    return { x: lerp(a.x, b.x), y: lerp(a.y, b.y), z: lerp(a.z, b.z) };
+  }
+  if (ship.node === SPACE && ship.at) return { ...ship.at };
+  return nodePoint(ship.node);
+}
+
 /** Integer seconds of transit. Minimum 10s so adjacent hops stay readable. */
-export function travelSeconds(ship: ShipInstance, from: string, to: string): number {
+export function travelSeconds(ship: ShipInstance, from: string | Point, to: string | Point): number {
   const speed = Math.max(1, shipStats(ship).speed);
-  return Math.max(10, Math.ceil((nodeDistance(from, to) * 120) / speed));
+  const a = typeof from === 'string' ? nodePoint(from) : from;
+  const b = typeof to === 'string' ? nodePoint(to) : to;
+  return Math.max(10, Math.ceil((pointDistance(a, b) * 120) / speed));
 }
 
 /* ------------------------------------------------------------------ survey */

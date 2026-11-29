@@ -1,4 +1,5 @@
 import './ui/style.css';
+import './ui/screens.css';
 import { isMuted, setMuted, unlockAudio } from './audio/sound';
 import '@fontsource/marcellus/latin-400.css';
 import '@fontsource/barlow/latin-400.css';
@@ -12,6 +13,8 @@ import { SystemView, type Quality } from './render/systemView';
 import { advance, createGame, dispatch, migrate } from './sim/engine';
 import type { Command, GameState, SimEvent } from './sim/types';
 import { Ui } from './ui/app';
+import { loadArtIndex, setArtQuality } from './ui/art';
+import { loadModelIndex } from './render/models';
 import type { Host } from './ui/state';
 
 /**
@@ -227,6 +230,9 @@ function boot(): void {
     },
     save: () => persist(),
     focusNode: (id) => view.focusOn(id),
+    focusPoint: (point) => view.focusPoint(point),
+    focusShip: (id) => view.focusShip(id),
+    mark: (point) => view.mark(point),
     muted: () => isMuted(),
     setMuted: (value) => setMuted(value),
     thumb: (hullId) => thumbs[hullId] ?? '',
@@ -239,6 +245,8 @@ function boot(): void {
         /* preference will not persist */
       }
       view.setQuality(next);
+      setArtQuality(next);
+      ui.invalidate();
     },
     renderSize: () => view.renderSize(),
     hasSave: () => hadSave || state.time > 0,
@@ -261,12 +269,19 @@ function boot(): void {
 
   const ui = new Ui(host, root);
   const view = new SystemView(canvas, labels, {
-    onPickShip: (id) => ui.pickShip(id),
-    onPickNode: (id) => ui.pickNode(id),
-    onPickNothing: () => ui.pickNothing(),
+    onTap: (target, additive) => ui.tap(target, additive),
+    onHold: (target, screen) => ui.hold(target, screen),
   });
 
   view.setQuality(quality);
+  setArtQuality(quality);
+  // Pictures arrive after first paint; panels redraw with them once the list is in.
+  // Blender models: the view swaps each one in on the frame after it loads.
+  void loadModelIndex(() => undefined);
+  void loadArtIndex().then(() => {
+    ui.invalidate();
+    ui.render(true);
+  });
   window.addEventListener('resize', () => view.resize());
 
   // Browsers only allow audio after a gesture, so the first press starts it.

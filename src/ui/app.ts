@@ -14,10 +14,13 @@ import {
   WRECK_BY_ID,
 } from '../content';
 import type { SceneLine } from '../content/types';
-import { trustCount } from '../sim/rules';
-import type { Command, ResourceId, SimEvent, SlotId } from '../sim/types';
+import type { PickTarget } from '../render/systemView';
+import { inBounds, nodePoint, shipPoint, trustCount } from '../sim/rules';
+import type { Command, Point, ResourceId, SimEvent, SlotId } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
-import { renderDrawer, rewardList } from './drawers';
+import { renderContext, selectedMovers } from './context';
+import { artLayer, missionPlace, portraitLayer } from './art';
+import { SCREENS, renderDrawer, rewardList } from './drawers';
 import { esc, num } from './format';
 import { morph } from './morph';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderRoster, renderTicker, renderTopbar } from './panels';
@@ -33,9 +36,13 @@ type RegionId =
   | 'drawer'
   | 'modal'
   | 'mobilenav'
+  | 'ctxmenu'
   | 'title';
 
-const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'title'];
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'title'];
+
+/** Spacing between ships of a group sent to one point in open space. */
+const GROUP_SPREAD = 7;
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -64,6 +71,10 @@ export class Ui {
     activityNode: '',
     activityReadyOnly: false,
     title: true,
+    ctx: null,
+    tabs: {},
+    mission: null,
+    refitSlot: null,
   };
 
   private readonly regions = new Map<RegionId, HTMLElement>();
@@ -72,6 +83,8 @@ export class Ui {
   private readonly queue: Queued[] = [];
   /** Rounds of the engagement in progress, per ship, for the report. */
   private readonly battles = new Map<number, Extract<SimEvent, { type: 'engagement_round' }>[]>();
+  /** Doctrine of the force last fought at each location, for the report's picture once it is gone. */
+  private readonly lastDoctrine = new Map<string, string>();
   private pointerHeld = false;
   private dirty = true;
   private lastRender = 0;
@@ -91,7 +104,15 @@ export class Ui {
 
     root.addEventListener('click', (e) => this.onClick(e));
     root.addEventListener('pointerdown', (e) => {
-      if (!(e.target instanceof HTMLCanvasElement)) this.pointerHeld = true;
+      const el = e.target instanceof Element ? e.target : null;
+      // Any press outside the hold menu dismisses it.
+      if (this.ui.ctx && !el?.closest('#ctxmenu')) {
+        this.ui.ctx = null;
+        this.invalidate();
+        this.render(true);
+      }
+      // Map labels open their own hold menu, so they must not freeze rendering.
+      if (el && !(el instanceof HTMLCanvasElement) && !el.closest('#labels')) this.pointerHeld = true;
     });
     const release = (): void => {
       if (!this.pointerHeld) return;
@@ -134,6 +155,8 @@ export class Ui {
     this.paint('ticker', renderTicker(host));
     this.paint('drawer', renderDrawer(host, ui));
     this.paint('modal', ui.scene ? this.sceneHtml() : ui.modal ? this.modalHtml(ui.modal) : '');
+    this.paint('ctxmenu', renderContext(host, ui));
+    this.placeContext();
     this.paint(
       'mobilenav',
       `<button data-act="sheet" data-v="roster" class="${ui.sheet === 'roster' ? 'on' : ''}">Fleet</button>
@@ -151,6 +174,22 @@ export class Ui {
     this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
   }
 
+  /** Keep the hold menu beside the press point and fully on screen. */
+  private placeContext(): void {
+    const el = this.regions.get('ctxmenu');
+    if (!el) return;
+    const ctx = this.ui.ctx;
+    el.toggleAttribute('hidden', !ctx || el.childElementCount === 0);
+    if (!ctx) return;
+    const pad = 10;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const x = Math.min(window.innerWidth - w - pad, Math.max(pad, ctx.x + 14));
+    const y = Math.min(window.innerHeight - h - pad, Math.max(pad, ctx.y - 18));
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+  }
+
   private paint(id: RegionId, html: string): void {
     if (this.cache.get(id) === html) return;
     this.cache.set(id, html);
@@ -162,7 +201,9 @@ export class Ui {
   }
 
   private modalHtml(m: ModalSpec): string {
-    return `<div class="modal-card" role="dialog" aria-modal="true" aria-label="${esc(m.title)}">
+    const art = m.art ? artLayer(m.art.group, m.art.id, 'modal-art-img') : '';
+    return `<div class="modal-card${m.wide ? ' wide' : ''}${art ? ' has-art' : ''}" role="dialog" aria-modal="true" aria-label="${esc(m.title)}" data-key="modal-${esc(m.title)}">
+      ${art ? `<div class="modal-art">${art}<div class="modal-art-shade"></div></div>` : ''}
       ${m.kicker ? `<p class="kicker">${esc(m.kicker)}</p>` : ''}
       <h1>${esc(m.title)}</h1>
       <div class="modal-body">${m.dynamic === 'settings' ? this.settingsHtml() : m.body}</div>
@@ -194,8 +235,10 @@ export class Ui {
   private titleHtml(): string {
     const has = this.host.hasSave();
     const on = this.host.online();
-    return `<div class="title-block">
-      <h1>Starfall: Dominion</h1>
+    return `${artLayer('title', 'main', 'title-art')}<div class="title-shade"></div>
+      <div class="title-block">
+      <p class="title-kicker">Badger Studios presents</p>
+      <h1>Starfall<span>Dominion</span></h1>
       <p class="title-sub">A hundred years ago the Vantor Shelf went quiet in a single hour. Somebody is still keeping the books.</p>
       <div class="title-actions">
         ${
@@ -207,7 +250,7 @@ export class Ui {
         }
         <button data-act="settings">Settings</button>
       </div>
-      <p class="title-foot">Build 0.9. ${on.available ? 'Online play is available on this server.' : 'Three chapters, three endings, 500 activities.'}</p>
+      <p class="title-foot">Build 0.11 · ${on.available ? 'Online play is available on this server.' : 'Three chapters, three endings, 500 activities.'}</p>
     </div>`;
   }
 
@@ -285,6 +328,13 @@ export class Ui {
     this.ui.scene = null;
   }
 
+  /** The place a scene happens, painted behind it; endings get their own art. */
+  private sceneBackdrop(sceneId: string): string {
+    const [head, tail] = sceneId.split(':');
+    const layer = head === 'ending' && tail ? artLayer('endings', tail, 'scene-bg') : MISSION_BY_ID[head ?? ''] ? artLayer('locations', missionPlace(head ?? ''), 'scene-bg') : '';
+    return layer ? `<div class="scene-backdrop" data-key="bg-${esc(sceneId)}">${layer}</div>` : '';
+  }
+
   private sceneHtml(): string {
     const cursor = this.ui.scene;
     if (!cursor) return '';
@@ -302,7 +352,7 @@ export class Ui {
             <span>${esc(o.label)}</span>${locked ? `<em>${esc(o.lockedText ?? 'Not available.')}</em>` : ''}</button>`;
         })
         .join('');
-      return `<div class="scene-card choice-card" role="dialog" aria-modal="true" aria-label="Decision">
+      return `${this.sceneBackdrop(cursor.sceneId)}<div class="scene-card choice-card" role="dialog" aria-modal="true" aria-label="Decision">
         <p class="kicker">Your decision, ${esc(MISSION_BY_ID[def.mission]?.name ?? '')}</p>
         <p class="prompt">${esc(def.prompt)}</p>
         <div class="choices">${options}</div>
@@ -326,8 +376,8 @@ export class Ui {
       .map((w, i) => `<span style="animation-delay:${Math.min(i * 26, 2600)}ms">${esc(w)}</span>`)
       .join(' ');
 
-    return `<div class="scene-card${line.who === 'tally' ? ' custodian' : ''}" role="dialog" aria-modal="true" aria-label="${esc(who?.name ?? 'Dialogue')}">
-      <div class="portrait" data-key="${esc(line.who)}">${portrait(who)}</div>
+    return `${this.sceneBackdrop(cursor.sceneId)}<div class="scene-card${line.who === 'tally' ? ' custodian' : ''}" role="dialog" aria-modal="true" aria-label="${esc(who?.name ?? 'Dialogue')}">
+      <div class="portrait" data-key="${esc(line.who)}">${portraitLayer(line.who, portrait(who), 'scene-portrait')}</div>
       <div class="scene-text">
         <header><div><h2>${esc(who?.name ?? '')}</h2><p>${emblem(who?.faction ?? 'tallow', 16)}${esc(who?.title ?? '')}</p></div>
           <span class="scene-count">${cursor.index + 1} of ${total}</span></header>
@@ -387,6 +437,8 @@ export class Ui {
           play('arrive');
           break;
         case 'engagement_round': {
+          const force = state.hostiles[e.node];
+          if (force?.doctrine) this.lastDoctrine.set(e.node, force.doctrine);
           const list = this.battles.get(e.shipId) ?? [];
           list.push(e);
           this.battles.set(e.shipId, list);
@@ -405,9 +457,12 @@ export class Ui {
                 `<tr><td>${r.round}</td><td class="pos">${num(r.dealt)}</td><td>${num(r.hostileLeft)}</td><td class="neg">${num(r.taken)}</td><td>${num(r.hullLeft)}</td></tr>`,
             )
             .join('');
+          const doctrine = state.hostiles[e.node]?.doctrine ?? this.lastDoctrine.get(e.node);
           this.queue.push({
             kind: 'modal',
             spec: {
+              wide: true,
+              ...(doctrine ? { art: { group: 'hostiles' as const, id: doctrine } } : { art: { group: 'locations' as const, id: e.node } }),
               kicker: `Engagement report, ${nodeName(e.node)}`,
               title: e.won ? 'Line broken' : 'Forced to break off',
               body: `<p>${
@@ -492,6 +547,7 @@ export class Ui {
           this.queue.push({
             kind: 'modal',
             spec: {
+              art: { group: 'locations', id: missionPlace(def.id) },
               kicker: `${def.type === 'main' ? 'Main contract' : 'Side contract'} settled`,
               title: def.name,
               body: `<p>${esc(def.debrief)}</p><h4>Received</h4>${rewardList(def)}${
@@ -515,6 +571,7 @@ export class Ui {
     this.queue.push({
       kind: 'modal',
       spec: {
+        art: { group: 'title', id: 'alt' },
         kicker: 'Reclamation licence issued',
         title: 'The Vantor Shelf',
         body: `<p>A hundred years ago the industrial belt around the gas giant Vantor went dark inside a single hour. No wreckage, no bodies. Every station intact, pressurised, and empty. The Authority called it the Quietus and sealed the system.</p>
@@ -522,7 +579,8 @@ export class Ui {
         <h4>First steps</h4>
         <ul class="rewards">
           <li>Open <b>Contracts</b> and accept work. Ministry Verdance is waiting.</li>
-          <li>Select a ship, then a location on the map. You see distance, transit time and what awaits before you commit.</li>
+          <li>Tap a ship to select it, then tap a location or any point in open space to send it there. Shift-tap adds ships to a group.</li>
+          <li>Press and hold (or right-click) a ship, a location or open space for every order that applies there.</li>
           <li><b>Activities</b> lists side jobs you have found. There are 500 out there; most are still undiscovered.</li>
           <li>Time runs at 1×. Use 5× and 20× for long transits, or pause to think.</li>
         </ul>`,
@@ -530,6 +588,100 @@ export class Ui {
       },
     });
     this.invalidate();
+  }
+
+  /* --------------------------------------------------------------- map input */
+
+  /**
+   * A tap on the map. With a ship selected, a tap on a location or on open
+   * space sends it (and its group) there at once; otherwise a tap selects.
+   */
+  tap(target: PickTarget, additive: boolean): void {
+    if (this.ui.ctx) {
+      this.ui.ctx = null;
+      this.invalidate();
+      return;
+    }
+    if (this.blocking()) return;
+    const movers = selectedMovers(this.host.state(), this.ui);
+    switch (target.kind) {
+      case 'ship':
+        this.pickShip(target.id, additive);
+        break;
+      case 'node':
+        if (movers.length && !additive && this.orderToNode(target.id)) break;
+        this.pickNode(target.id);
+        break;
+      case 'space':
+        if (movers.length) this.orderToPoint(target.point);
+        else this.pickNothing();
+        break;
+      case 'none':
+        this.pickNothing();
+        break;
+    }
+  }
+
+  /** A long press or right click: open the hold menu for what is under it. */
+  hold(target: PickTarget, screen: { x: number; y: number }): void {
+    if (this.blocking() || target.kind === 'none') return;
+    this.ui.ctx = { target, ...screen };
+    play('click');
+    this.invalidate();
+    this.render(true);
+  }
+
+  /**
+   * Send the selection to a location. Returns false when no ship would move,
+   * for instance because the only selected ship is already on station there.
+   */
+  private orderToNode(to: string, only?: number): boolean {
+    const state = this.host.state();
+    const movers = only !== undefined ? state.ships.filter((s) => s.id === only) : groupFor(state, this.ui, to);
+    if (!movers.length) return false;
+    let sent = 0;
+    for (const ship of movers) {
+      const events = this.send({ type: 'order_travel', shipId: ship.id, to });
+      if (!events.some((e) => e.type === 'rejected')) sent += 1;
+    }
+    if (sent) {
+      this.ui.pending = null;
+      this.host.mark(nodePoint(to));
+      play('confirm');
+    }
+    return true;
+  }
+
+  /** Send the selection into open space, spreading a group around the point. */
+  private orderToPoint(point: Point): void {
+    const movers = selectedMovers(this.host.state(), this.ui);
+    let sent = 0;
+    movers.forEach((ship, i) => {
+      const ring = i === 0 ? 0 : GROUP_SPREAD * Math.ceil(i / 6);
+      const angle = (i * Math.PI) / 3;
+      const spot = {
+        x: point.x + Math.round(Math.cos(angle) * ring),
+        y: point.y,
+        z: point.z + Math.round(Math.sin(angle) * ring),
+      };
+      const events = this.send({ type: 'order_move', shipId: ship.id, ...(inBounds(spot) ? spot : point) });
+      if (!events.some((e) => e.type === 'rejected')) sent += 1;
+    });
+    if (sent) {
+      this.ui.pending = null;
+      this.host.mark(point);
+      play('confirm');
+    }
+  }
+
+  /** Halt the selection, or one ship, where it is now. */
+  private allStop(only?: number): void {
+    const state = this.host.state();
+    const ships = only !== undefined ? state.ships.filter((s) => s.id === only) : selectedMovers(state, this.ui);
+    for (const ship of ships) {
+      // An order to the point the ship has reached brings it to a halt there.
+      if (ship.job.kind === 'travelling') this.send({ type: 'order_move', shipId: ship.id, ...shipPoint(ship, state.time) });
+    }
   }
 
   /* --------------------------------------------------------------- picking */
@@ -638,7 +790,8 @@ export class Ui {
     }
     if (this.ui.title) return;
     if (e.key === 'Escape') {
-      if (this.ui.modal) this.ui.modal = null;
+      if (this.ui.ctx) this.ui.ctx = null;
+      else if (this.ui.modal) this.ui.modal = null;
       else if (this.ui.drawer) this.ui.drawer = null;
       else if (this.ui.selectedShip !== null || this.ui.selectedNode !== null || this.ui.pending) this.pickNothing();
       else this.openPause();
@@ -647,6 +800,17 @@ export class Ui {
       e.preventDefault();
       if (this.ui.modal) this.ui.modal = null;
       else this.openPause();
+      this.invalidate();
+    } else if (!this.ui.modal && !e.ctrlKey && !e.metaKey && !e.altKey && SCREENS.some((sc) => sc.key === e.key.toUpperCase())) {
+      const screen = SCREENS.find((sc) => sc.key === e.key.toUpperCase());
+      if (screen) {
+        this.ui.drawer = this.ui.drawer === screen.id ? null : screen.id;
+        this.ui.ctx = null;
+        play('click');
+      }
+      this.invalidate();
+    } else if (!this.ui.modal && (e.key === 's' || e.key === 'S')) {
+      this.allStop();
       this.invalidate();
     } else if (!this.ui.modal && ['1', '2', '3'].includes(e.key)) {
       this.host.setSpeed(e.key === '1' ? 1 : e.key === '2' ? 5 : 20);
@@ -671,6 +835,7 @@ export class Ui {
     const shipId = Number(v);
     const ui = this.ui;
     if (act !== 'menu') ui.menuOpen = false;
+    ui.ctx = null;
     if (!act.startsWith('scene-')) play('click');
 
     switch (act) {
@@ -713,6 +878,15 @@ export class Ui {
       case 'close-drawer':
         ui.drawer = null;
         break;
+      case 'tab':
+        if (ui.drawer) ui.tabs = { ...ui.tabs, [ui.drawer]: v };
+        break;
+      case 'mission-pick':
+        ui.mission = v;
+        break;
+      case 'refit-slot':
+        ui.refitSlot = ui.refitSlot === v || !v ? null : (v as SlotId);
+        break;
       case 'menu':
         ui.menuOpen = !ui.menuOpen;
         break;
@@ -746,7 +920,7 @@ export class Ui {
           title: 'About this build',
           body: `<p>Starfall: Dominion. One system, twelve locations, nine hulls in six rarities, seven wrecks to recover, a three-chapter story with three endings, and 500 repeatable side activities.</p>
             <p>The simulation is deterministic and integer-only: the same orders always produce the same outcome, and every credit and unit of stock is accounted for in the ledger.</p>
-            <p class="fine">Keys: Space, P or Escape opens the pause menu, 1 / 2 / 3 set speed, Enter advances dialogue, Escape closes panels. Progress saves automatically on this device.</p>`,
+            <p class="fine">Map: tap to select and to send, hold or right-click for orders, drag to turn the camera, pinch or scroll to zoom. Keys: S brings the selection to a stop, Space, P or Escape opens the pause menu, 1 / 2 / 3 set speed, Enter advances dialogue, Escape closes panels. Progress saves automatically on this device.</p>`,
           dismiss: 'Close',
         };
         break;
@@ -818,6 +992,36 @@ export class Ui {
         this.pickNode(v);
         this.host.focusNode(v);
         break;
+      case 'go': {
+        const only = target.dataset['s'];
+        if (!this.orderToNode(v, only === undefined ? undefined : Number(only))) this.toast('Already on station there.', 'info');
+        break;
+      }
+      case 'move-point':
+        this.orderToPoint({ x: Number(target.dataset['x']), y: Number(target.dataset['y']), z: Number(target.dataset['z']) });
+        break;
+      case 'focus-point':
+        this.host.focusPoint({ x: Number(target.dataset['x']), y: Number(target.dataset['y']), z: Number(target.dataset['z']) });
+        break;
+      case 'focus-ship':
+        this.host.focusShip(shipId);
+        break;
+      case 'plan':
+        this.pickNode(v);
+        break;
+      case 'node-info':
+        ui.pending = null;
+        ui.selectedNode = v;
+        ui.sheet = 'inspector';
+        break;
+      case 'stop':
+        this.allStop(shipId);
+        break;
+      case 'group-toggle':
+        if (ui.selectedShip !== null && ui.selectedShip !== shipId) {
+          ui.group = ui.group.includes(shipId) ? ui.group.filter((g) => g !== shipId) : [...ui.group, shipId];
+        }
+        break;
       case 'cancel-order':
         ui.pending = null;
         break;
@@ -863,6 +1067,7 @@ export class Ui {
         break;
       case 'refit-ship':
         ui.refitShip = shipId;
+        ui.refitSlot = null;
         break;
       case 'accept':
         ui.drawer = null;

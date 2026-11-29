@@ -377,6 +377,11 @@ export function setThrottle(model: THREE.Object3D, throttle: number, flicker: nu
     plume.scale.set(1, s, 1);
     plume.position.z = data.baseZ - (data.length * s) / 2;
   }
+  // Models from file also carry glowing nozzle throats.
+  for (const m of (model.userData['glow'] as THREE.MeshStandardMaterial[] | undefined) ?? []) {
+    const base = Number(m.userData['baseEmissive'] ?? 1);
+    m.emissiveIntensity = base * (0.3 + 0.7 * throttle * (0.9 + 0.1 * flicker));
+  }
 }
 
 /** World-unit length for each class, so a frigate reads larger than a survey boat. */
@@ -445,4 +450,9 @@ export function renderHullThumbnails(defs: readonly HullDef[], width = 480, heig
   renderer.dispose();
   renderer.forceContextLoss();
   return out;
+}
+
+/** The additive exhaust material a manufacturer's engines use, for models loaded from file. */
+export function exhaustMaterial(manufacturer: string): THREE.Material {
+  return materials(manufacturer).exhaust;
 }

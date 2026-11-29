@@ -84,6 +84,8 @@ function hashPassword(password: string, salt: string): string {
 /* ------------------------------------------------------------ validation */
 
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 2 ** 31;
+/** A signed whole-number coordinate; the rules check it against the charted bounds. */
+const isCoord = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 1000;
 const isId = (v: unknown, table: Readonly<Record<string, unknown>>): v is string =>
   typeof v === 'string' && v.length <= 40 && Object.prototype.hasOwnProperty.call(table, v);
 
@@ -98,6 +100,10 @@ export function sanitizeCommand(raw: unknown): Command | null {
   switch (c['type']) {
     case 'order_travel':
       return isInt(c['shipId']) && isId(c['to'], NODE_BY_ID) ? { type: 'order_travel', shipId: c['shipId'], to: c['to'] } : null;
+    case 'order_move':
+      return isInt(c['shipId']) && isCoord(c['x']) && isCoord(c['y']) && isCoord(c['z'])
+        ? { type: 'order_move', shipId: c['shipId'], x: c['x'], y: c['y'], z: c['z'] }
+        : null;
     case 'assign_mining':
       return isInt(c['shipId']) && isId(c['node'], NODE_BY_ID) ? { type: 'assign_mining', shipId: c['shipId'], node: c['node'] } : null;
     case 'order_engage': {

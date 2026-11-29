@@ -11,12 +11,13 @@
  *
  * Put a reverse proxy with TLS in front of this in production; it speaks plain HTTP.
  */
-import { timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { createReadStream, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
-import { join } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
+import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import type { GameState } from '../src/sim/types';
 import { World } from './world';
@@ -222,6 +223,101 @@ try {
   clientHtml = '';
 }
 
+/* ------------------------------------------------------------- static files */
+
+const CLIENT_ROOT = resolve(CLIENT_DIR);
+
+/** The only file types the client folder serves. Anything else is a 404. */
+const TYPES: Record<string, { type: string; text: boolean }> = {
+  '.html': { type: 'text/html; charset=utf-8', text: true },
+  '.js': { type: 'text/javascript; charset=utf-8', text: true },
+  '.css': { type: 'text/css; charset=utf-8', text: true },
+  '.json': { type: 'application/json; charset=utf-8', text: true },
+  '.webmanifest': { type: 'application/manifest+json; charset=utf-8', text: true },
+  '.svg': { type: 'image/svg+xml', text: true },
+  '.png': { type: 'image/png', text: false },
+  '.jpg': { type: 'image/jpeg', text: false },
+  '.webp': { type: 'image/webp', text: false },
+  '.avif': { type: 'image/avif', text: false },
+  '.glb': { type: 'model/gltf-binary', text: false },
+  '.woff2': { type: 'font/woff2', text: false },
+};
+
+/** Compressed copies of text files, keyed by path, encoding and modification time. */
+const packed = new Map<string, Buffer>();
+
+function encodingFor(req: IncomingMessage): 'br' | 'gzip' | '' {
+  const accept = String(req.headers['accept-encoding'] ?? '');
+  return /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : '';
+}
+
+/**
+ * Serve a file from the built client. Paths are resolved inside CLIENT_ROOT
+ * and refused if they climb out of it or name a hidden file. Text is sent
+ * compressed; everything carries an ETag so repeat visits cost a 304.
+ */
+function serveStatic(req: IncomingMessage, res: ServerResponse, path: string): boolean {
+  let rel: string;
+  try {
+    rel = decodeURIComponent(path === '/' ? '/index.html' : path);
+  } catch {
+    return false;
+  }
+  if (rel.includes('\0') || rel.includes('\\') || rel.split('/').some((part) => part.startsWith('.'))) return false;
+  const file = resolve(CLIENT_ROOT, '.' + rel);
+  if (!file.startsWith(CLIENT_ROOT + sep)) return false;
+  const kind = TYPES[extname(file).toLowerCase()];
+  if (!kind) return false;
+  let info;
+  try {
+    info = statSync(file);
+  } catch {
+    return false;
+  }
+  if (!info.isFile()) return false;
+
+  const tag = `"${createHash('sha1').update(`${file}:${info.size}:${info.mtimeMs}`).digest('base64url').slice(0, 16)}"`;
+  const page = kind.type.startsWith('text/html') || rel === '/sw.js';
+  const headers: Record<string, string> = {
+    'content-type': kind.type,
+    etag: tag,
+    // The page and worker must pick up a new release at once; art can be cached a day.
+    'cache-control': page ? 'no-cache' : 'public, max-age=86400',
+    'x-content-type-options': 'nosniff',
+    vary: 'accept-encoding',
+  };
+  if (req.headers['if-none-match'] === tag) {
+    res.writeHead(304, headers);
+    res.end();
+    return true;
+  }
+
+  const encoding = kind.text ? encodingFor(req) : '';
+  if (encoding) {
+    const key = `${file}:${encoding}:${info.mtimeMs}`;
+    let body = packed.get(key);
+    if (!body) {
+      const raw = readFileSync(file);
+      body =
+        encoding === 'br'
+          ? brotliCompressSync(raw, { params: { [zlib.BROTLI_PARAM_QUALITY]: 9, [zlib.BROTLI_PARAM_SIZE_HINT]: raw.length } })
+          : gzipSync(raw, { level: 9 });
+      packed.set(key, body);
+    }
+    headers['content-encoding'] = encoding;
+    headers['content-length'] = String(body.length);
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return true;
+  }
+
+  headers['content-length'] = String(info.size);
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') res.end();
+  else createReadStream(file).pipe(res);
+  return true;
+}
+
 const handler: RequestListener = (req, res) => {
   void (async () => {
     const url = new URL(req.url ?? '/', 'http://local');
@@ -255,10 +351,7 @@ const handler: RequestListener = (req, res) => {
       return send(res, 404, { error: 'Not found.' });
     }
 
-    if (req.method === 'GET' && (path === '/' || path === '/index.html') && clientHtml) {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(clientHtml);
-    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/api/') && serveStatic(req, res, path)) return;
     return send(res, 404, { error: 'Not found.' });
   })().catch(() => send(res, 500, { error: 'Server error.' }));
 };

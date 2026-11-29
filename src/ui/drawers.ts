@@ -1,12 +1,14 @@
-import { emblem } from '../assets/portraits';
+import { emblem, portrait } from '../assets/portraits';
 import {
   ACTIVITIES,
   ACTIVITIES_BY_NODE,
   ACTIVITY_TYPE_COUNT,
+  CHARACTER_BY_ID,
   FACTIONS,
   HULLS,
   HULL_BY_ID,
   MISSIONS,
+  MISSION_BY_ID,
   MODULES,
   MODULE_BY_ID,
   NODES,
@@ -60,8 +62,10 @@ import {
 } from '../sim/rules';
 import type { GameState, ShipInstance, SlotId } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
+import { artLayer, missionGiver, missionPlace, portraitLayer, shipLayer, type ArtGroup } from './art';
 import { DAMAGE_NAME, RANGE_NAME, REFINED_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag } from './format';
-import { currentObjective, roleLabel } from './panels';
+import { icon } from './icons';
+import { currentObjective, roleLabel, shipStatus } from './panels';
 import type { DrawerId, Host, UiState } from './state';
 
 const STAT_LABEL: Record<StatId, string> = {
@@ -86,14 +90,53 @@ const SLOT_LABEL: Record<SlotId, string> = {
   utility: 'Utility',
 };
 
-const DRAWER_TITLE: Record<DrawerId, string> = {
-  contracts: 'Contracts',
-  activities: 'Activities',
-  station: 'Tallow Station',
-  shipyard: 'Shipyard',
-  refit: 'Refit and fabrication',
-  ledger: 'Ledger',
+/** The six screens, in rail order, with their keyboard shortcut. */
+export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = [
+  { id: 'contracts', title: 'Contracts', key: 'C' },
+  { id: 'activities', title: 'Activities', key: 'A' },
+  { id: 'station', title: 'Tallow Station', key: 'T' },
+  { id: 'shipyard', title: 'Shipyard', key: 'Y' },
+  { id: 'refit', title: 'Refit', key: 'R' },
+  { id: 'ledger', title: 'Ledger', key: 'L' },
+];
+
+/** Sub-sections of each screen. The first is the default. */
+export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string }[]>> = {
+  station: [
+    { id: 'facilities', label: 'Facilities' },
+    { id: 'production', label: 'Production' },
+    { id: 'drones', label: 'Drones' },
+    { id: 'market', label: 'Market' },
+  ],
+  shipyard: [
+    { id: 'blueprints', label: 'Blueprints' },
+    { id: 'wrecks', label: 'Wrecks' },
+    { id: 'research', label: 'Research' },
+  ],
+  refit: [
+    { id: 'fit', label: 'Fittings' },
+    { id: 'fabricate', label: 'Fabricate' },
+  ],
+  ledger: [
+    { id: 'standing', label: 'Standing' },
+    { id: 'accounts', label: 'Accounts' },
+    { id: 'log', label: 'Station log' },
+  ],
 };
+
+function tabOf(ui: UiState, id: DrawerId): string {
+  const tabs = TABS[id];
+  const want = ui.tabs[id];
+  return tabs?.some((t) => t.id === want) ? (want ?? '') : (tabs?.[0]?.id ?? '');
+}
+
+/** A headline number in a screen's header. */
+const stat = (label: string, value: string, tone = ''): string =>
+  `<div class="head-stat ${tone}"><span>${esc(label)}</span><b>${value}</b></div>`;
+
+/** An empty state with a reason and, where it helps, the next step. */
+const empty = (title: string, text: string): string =>
+  `<div class="empty-state"><h3>${esc(title)}</h3><p>${esc(text)}</p></div>`;
 
 /* ---------------------------------------------------------------- contracts */
 
@@ -111,145 +154,205 @@ export function rewardList(def: MissionDef): string {
   return `<ul class="rewards">${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`;
 }
 
-function missionCard(state: GameState, def: MissionDef): string {
+/** Rewards as tiles with icons, for the contract detail. */
+function rewardTiles(def: MissionDef): string {
+  const r = def.rewards;
+  const tiles: string[] = [];
+  const tile = (ico: string, value: string, label: string, cls = ''): string =>
+    `<div class="reward ${cls}">${ico}<b>${value}</b><span>${esc(label)}</span></div>`;
+  if (r.credits) tiles.push(tile(icon('credits', 22), num(r.credits), 'Credits', 'credits'));
+  for (const res of RESOURCES) if (r[res]) tiles.push(tile(icon(res, 22), num(r[res] ?? 0), RESOURCE_NAME[res]));
+  for (const id of r.modules ?? []) {
+    const m = MODULE_BY_ID[id];
+    if (m) tiles.push(tile(icon('refit', 22), esc(m.name), `${RARITY_NAMES[m.rarity]} component`, `r${m.rarity}`));
+  }
+  for (const id of r.hulls ?? []) tiles.push(tile(icon('shipyard', 22), esc(HULL_BY_ID[id]?.className ?? id), 'Blueprint', 'blueprint'));
+  for (const id of r.discovers ?? []) tiles.push(tile(icon('activities', 22), esc(NODE_BY_ID[id]?.name ?? id), 'New chart'));
+  for (const [faction, delta] of Object.entries(r.reputation ?? {})) {
+    if (typeof delta !== 'number' || delta === 0) continue;
+    const f = FACTIONS.find((x) => x.id === faction);
+    tiles.push(tile(emblem(faction, 22), `${delta > 0 ? '+' : ''}${delta}`, `Standing, ${f?.name ?? faction}`, delta < 0 ? 'neg' : ''));
+  }
+  return tiles.length ? `<div class="rewards-grid">${tiles.join('')}</div>` : '<p class="fine">No material reward.</p>';
+}
+
+const PHASE_LABEL: Record<string, string> = {
+  objectives_complete: 'Ready to settle',
+  active: 'In progress',
+  available: 'Available',
+  locked: 'Locked',
+  completed: 'Settled',
+};
+
+const PHASE_ORDER = ['objectives_complete', 'active', 'available', 'locked', 'completed'];
+
+const CHAPTER_TITLE: Record<number, string> = {
+  1: 'Chapter one · Cold Inventory',
+  2: 'Chapter two · Standing Count',
+  3: 'Chapter three · Receipt in Full',
+};
+
+/** Contracts the board shows: later chapters stay hidden until something in them opens. */
+function visibleMissions(state: GameState): MissionDef[] {
+  return MISSIONS.filter((m) => m.chapter === 1 || MISSIONS.some((o) => o.chapter === m.chapter && state.missions[o.id]?.phase !== 'locked'));
+}
+
+/** The contract the detail pane shows: the one picked, else the most pressing. */
+function pickedMission(state: GameState, ui: UiState): MissionDef | undefined {
+  const list = visibleMissions(state);
+  const chosen = list.find((m) => m.id === ui.mission);
+  if (chosen) return chosen;
+  return [...list].sort(
+    (a, b) => PHASE_ORDER.indexOf(state.missions[a.id]?.phase ?? '') - PHASE_ORDER.indexOf(state.missions[b.id]?.phase ?? ''),
+  )[0];
+}
+
+function missionRequirements(state: GameState, def: MissionDef): string[] {
+  const needs: string[] = [];
+  for (const id of def.prereq) {
+    if (state.missions[id]?.phase !== 'completed') needs.push(`Settle ${MISSION_BY_ID[id]?.name ?? id}`);
+  }
+  for (const req of def.stationPrereq ?? []) {
+    const have = state.station.modules[req.key]?.level ?? 0;
+    if (have < req.level) needs.push(`${STATION_MODULE_BY_KEY[req.key]?.name ?? req.key} level ${req.level} (now ${have})`);
+  }
+  return needs;
+}
+
+function missionDetail(state: GameState, def: MissionDef): string {
   const live = state.missions[def.id];
   if (!live) return '';
   const faction = FACTIONS.find((f) => f.id === def.faction);
+  const place = missionPlace(def.id);
+  const giverId = missionGiver(def.id);
+  const giver = giverId ? CHARACTER_BY_ID[giverId] : undefined;
   const current = currentObjective(state, def);
+  const locked = live.phase === 'locked';
 
-  if (live.phase === 'locked') {
-    const needs: string[] = [];
-    for (const id of def.prereq) {
-      if (state.missions[id]?.phase !== 'completed') {
-        needs.push(`Complete ${MISSIONS.find((m) => m.id === id)?.name ?? id}`);
-      }
-    }
-    for (const req of def.stationPrereq ?? []) {
-      const have = state.station.modules[req.key]?.level ?? 0;
-      if (have < req.level) {
-        needs.push(`${STATION_MODULE_BY_KEY[req.key]?.name ?? req.key} level ${req.level} (now ${have})`);
-      }
-    }
-    return `<article class="mission locked">
-      <header><h3>${esc(def.name)}</h3><span class="tag">${def.type === 'main' ? 'Main' : 'Side'} · Locked</span></header>
-      <p class="fine">Requires: ${esc(needs.join('; ') || 'earlier contracts')}.</p>
-    </article>`;
-  }
-
-  const objectives = def.objectives
+  const steps = def.objectives
     .map((obj, i) => {
       const target = objectiveTarget(def, i);
       const done = Math.min(target, live.progress[i] ?? 0);
       const complete = done >= target || live.phase === 'completed' || live.phase === 'objectives_complete';
-      const isCurrent = live.phase === 'active' && i === current;
-      const count = obj.kind === 'deliver' && !complete ? ` <em>${num(done)}/${num(target)}</em>` : '';
-      const decide =
-        obj.kind === 'decide' && isCurrent
-          ? ` <button class="primary small" data-act="decide" data-v="${obj.choiceId}">Decide</button>`
-          : '';
-      return `<li class="${complete ? 'done' : isCurrent ? 'current' : ''}">
-        <span class="mark">${complete ? 'Done' : isCurrent ? 'Now' : 'Next'}</span>${esc(obj.text)}${count}${decide}</li>`;
+      const now = live.phase === 'active' && i === current;
+      const count = obj.kind === 'deliver' && !complete ? `<em>${num(done)} / ${num(target)}</em>${bar(done / Math.max(1, target), 'move')}` : '';
+      const decide = obj.kind === 'decide' && now ? `<button class="primary small" data-act="decide" data-v="${obj.choiceId}">Decide now</button>` : '';
+      return `<li class="${complete ? 'done' : now ? 'current' : ''}"><i class="step">${complete ? '✓' : i + 1}</i>
+        <div><p>${esc(obj.text)}</p>${count}${decide}</div></li>`;
     })
     .join('');
 
-  const action =
+  const cta =
     live.phase === 'available'
-      ? `<button class="primary" data-act="accept" data-v="${def.id}">Accept contract</button>`
+      ? `<button class="primary big" data-act="accept" data-v="${def.id}">Accept contract</button>`
       : live.phase === 'objectives_complete'
-        ? `<button class="primary" data-act="claim" data-v="${def.id}">Settle and collect</button>`
+        ? `<button class="primary big" data-act="claim" data-v="${def.id}">Settle and collect</button>`
         : live.phase === 'active'
-          ? '<span class="tag on">In progress</span>'
-          : '<span class="tag">Settled</span>';
+          ? `<span class="pill on">In progress</span><button data-act="focus-node" data-v="${esc(place)}">Show on map</button>`
+          : live.phase === 'completed'
+            ? '<span class="pill">Settled</span>'
+            : '<span class="pill">Locked</span>';
 
-  return `<article class="mission ${live.phase}">
-    <header><div><h3>${faction ? emblem(faction.id, 18) : ''}${esc(def.name)}</h3>
-      <p>${def.type === 'main' ? 'Main contract' : 'Side contract'}${faction ? ` · ${esc(faction.name)}` : ''} · about ${def.estimateMinutes} min</p></div>
-      ${action}</header>
-    <p class="blurb">${esc(live.phase === 'completed' ? def.debrief : def.briefing)}</p>
-    <ol class="objectives">${objectives}</ol>
-    ${live.phase !== 'completed' ? `<h4>On settlement</h4>${rewardList(def)}` : ''}
+  return `<article class="contract-detail phase-${live.phase}" data-key="md-${def.id}">
+    <div class="hero">
+      ${artLayer('locations', place, 'hero-art')}
+      <div class="hero-shade"></div>
+      ${giver ? portraitLayer(giver.id, portrait(giver), 'hero-portrait') : ''}
+      <div class="hero-text">
+        <p class="kicker">${def.type === 'main' ? 'Main contract' : 'Side contract'}${faction ? ` · ${emblem(faction.id, 16)}${esc(faction.name)}` : ''}</p>
+        <h2>${esc(def.name)}</h2>
+        <p class="hero-meta">${esc(NODE_BY_ID[place]?.name ?? '')} · about ${def.estimateMinutes} min${giver ? ` · from ${esc(giver.name)}` : ''}</p>
+      </div>
+    </div>
+    <div class="detail-body">
+      <p class="briefing">${esc(live.phase === 'completed' ? def.debrief : def.briefing)}</p>
+      ${locked ? `<div class="callout"><b>Not yet open</b><ul>${missionRequirements(state, def).map((n) => `<li>${esc(n)}</li>`).join('') || '<li>Earlier contracts</li>'}</ul></div>` : ''}
+      ${locked ? '' : `<h4>Objectives</h4><ol class="steps">${steps}</ol>`}
+      ${live.phase !== 'completed' ? `<h4>On settlement</h4>${rewardTiles(def)}` : ''}
+      <div class="detail-cta">${cta}</div>
+    </div>
   </article>`;
 }
 
-function renderContracts(state: GameState): string {
-  const order = ['objectives_complete', 'active', 'available', 'locked', 'completed'];
-  const sorted = [...MISSIONS].sort(
-    (a, b) => order.indexOf(state.missions[a.id]?.phase ?? '') - order.indexOf(state.missions[b.id]?.phase ?? ''),
+function renderContracts(state: GameState, ui: UiState): string {
+  const list = visibleMissions(state);
+  const picked = pickedMission(state, ui);
+  const rows = [1, 2, 3]
+    .map((chapter) => {
+      const items = list
+        .filter((m) => m.chapter === chapter)
+        .sort((a, b) => PHASE_ORDER.indexOf(state.missions[a.id]?.phase ?? '') - PHASE_ORDER.indexOf(state.missions[b.id]?.phase ?? ''));
+      if (!items.length) return '';
+      return `<h3 class="list-head">${CHAPTER_TITLE[chapter] ?? ''}</h3>${items
+        .map((m) => {
+          const phase = state.missions[m.id]?.phase ?? 'locked';
+          return `<button class="list-item phase-${phase}${m.id === picked?.id ? ' on' : ''}" data-act="mission-pick" data-v="${m.id}">
+            ${artLayer('locations', missionPlace(m.id), 'item-art')}
+            <span class="item-text"><b>${m.faction ? emblem(m.faction, 15) : ''}${esc(m.name)}</b>
+              <span>${m.type === 'main' ? 'Main' : 'Side'} · ${PHASE_LABEL[phase] ?? phase}</span></span>
+            <i class="dot phase-${phase}"></i>
+          </button>`;
+        })
+        .join('')}`;
+    })
+    .join('');
+  return `<div class="split">
+    <nav class="split-list" aria-label="Contracts">${rows}</nav>
+    <div class="split-detail">${picked ? missionDetail(state, picked) : empty('No contracts yet', 'New work appears here as the story moves.')}</div>
+  </div>`;
+}
+
+function contractsHead(state: GameState): string {
+  const count = (phase: string): number => MISSIONS.filter((m) => state.missions[m.id]?.phase === phase).length;
+  return (
+    stat('Ready to settle', String(count('objectives_complete')), count('objectives_complete') ? 'good' : '') +
+    stat('In progress', String(count('active'))) +
+    stat('Available', String(count('available'))) +
+    stat('Settled', `${count('completed')} / ${MISSIONS.length}`)
   );
-  const titles: Record<number, string> = {
-    1: 'Chapter one · Cold Inventory',
-    2: 'Chapter two · Standing Count',
-    3: 'Chapter three · Receipt in Full',
-  };
-  let html = '<p class="lede">Contracts run concurrently; objectives within a contract resolve in order. Main contracts carry the story. Side contracts are optional.</p>';
-  for (const chapter of [1, 2, 3]) {
-    const list = sorted.filter((m) => m.chapter === chapter);
-    // Later chapters stay off the board until something in them is reachable.
-    if (chapter > 1 && list.every((m) => state.missions[m.id]?.phase === 'locked')) continue;
-    html += `<h2 class="section">${titles[chapter] ?? ''}</h2>${list.map((m) => missionCard(state, m)).join('')}`;
-  }
-  return html;
 }
 
 /* ------------------------------------------------------------------ station */
 
-function renderStation(state: GameState): string {
-  const power = stationPower(state);
-  const cap = storageCap(state);
+function facilityCard(state: GameState, key: string): string {
+  const def = STATION_MODULE_BY_KEY[key];
+  const live = state.station.modules[key];
+  if (!def || !live) return '';
+  const next = live.level + 1;
+  const spec = def.levels[next - 1];
+  const blockers = stationUpgradeBlockers(state, def.key);
 
-  const modules = STATION_MODULES.map((def) => {
-    const live = state.station.modules[def.key];
-    if (!live) return '';
-    const next = live.level + 1;
-    const spec = def.levels[next - 1];
-    const blockers = stationUpgradeBlockers(state, def.key);
-
-    let body: string;
-    if (live.upgradingJob !== null) {
-      const job = state.jobs.find((j) => j.id === live.upgradingJob);
-      const total = Math.max(1, stationUpgradeSeconds(def.key, next));
-      const left = job ? job.dueAt - state.time : 0;
-      body = `<p class="status work">Work under way · ${duration(left)} remaining</p>${bar(1 - left / total, 'work')}`;
-    } else if (!spec || next > def.maxLevel) {
-      body = '<p class="fine">At maximum level.</p>';
-    } else {
-      const now = stationPower(state);
-      const then = stationPowerIf(state, def.key, next);
-      const powerLine =
-        spec.power < 0
-          ? `Supply ${now.supply} → ${then.supply}`
-          : `Station draw ${now.draw} → ${then.draw} of ${then.supply}`;
-      const reasons = blockers
-        .filter((b) => b.code !== 'cost')
-        .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
-        .join('');
-      body = `<div class="upgrade">
-        <div><h4>${live.level === 0 ? 'Construct' : `Level ${next}`}</h4>
-          <div class="chips">${costChips(state, spec.cost)}<span class="chip quiet">${duration(spec.seconds)}</span><span class="chip quiet">${powerLine}</span></div>
-          ${reasons}</div>
-        <button class="primary" data-act="upgrade" data-v="${def.key}" ${blockers.length ? 'disabled' : ''}>${live.level === 0 ? 'Build' : 'Upgrade'}</button>
-      </div>`;
-    }
-
-    return `<article class="facility">
-      <header><div><h3>${esc(def.name)}</h3><p>${live.level === 0 ? 'Not built' : `Level ${live.level} of ${def.maxLevel}`}</p></div>${pips(live.level, def.maxLevel)}</header>
-      <p class="blurb">${esc(def.effect)}</p>
-      ${body}
-    </article>`;
-  }).join('');
-
-  const market = RESOURCES.map((r) => {
-    const stock = state.stock[r];
-    const price = RESOURCE_PRICES[r] ?? 0;
-    const lot = Math.min(100, stock);
-    return `<div class="market-row">
-      <div><b>${RESOURCE_NAME[r]}</b><span>${num(stock)} / ${num(cap)} in store · ${price} cr per unit</span>${bar(cap > 0 ? stock / cap : 0, stock >= cap ? 'bad' : 'hp')}</div>
-      <button data-act="sell" data-v="${r}" data-n="${lot}" ${lot > 0 ? '' : 'disabled'}>Sell ${lot || 100}</button>
-      <button data-act="sell" data-v="${r}" data-n="${stock}" ${stock > 0 ? '' : 'disabled'}>Sell all · ${num(stock * price)} cr</button>
+  let body: string;
+  if (live.upgradingJob !== null) {
+    const job = state.jobs.find((j) => j.id === live.upgradingJob);
+    const total = Math.max(1, stationUpgradeSeconds(def.key, next));
+    const left = job ? job.dueAt - state.time : 0;
+    body = `<div class="works"><span class="status work">Crews at work · ${duration(left)}</span>${bar(1 - left / total, 'work')}</div>`;
+  } else if (!spec || next > def.maxLevel) {
+    body = '<div class="works"><span class="pill good">Fully built</span></div>';
+  } else {
+    const now = stationPower(state);
+    const then = stationPowerIf(state, def.key, next);
+    const powerLine = spec.power < 0 ? `Supply ${now.supply} → ${then.supply}` : `Draw ${now.draw} → ${then.draw} of ${then.supply}`;
+    const reasons = blockers
+      .filter((b) => b.code !== 'cost')
+      .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
+      .join('');
+    body = `<div class="upgrade">
+      <div><div class="chips">${costChips(state, spec.cost)}<span class="chip quiet">${duration(spec.seconds)}</span><span class="chip quiet">${powerLine}</span></div>${reasons}</div>
+      <button class="primary" data-act="upgrade" data-v="${def.key}" ${blockers.length ? 'disabled' : ''}>${live.level === 0 ? 'Build' : `Upgrade to ${next}`}</button>
     </div>`;
-  }).join('');
+  }
 
-  // Step two of the chain: raw stock into refined materials.
+  return `<article class="facility${live.level === 0 ? ' unbuilt' : ''}">
+    <div class="card-art">${artLayer('facilities', def.key, 'card-img')}<div class="card-shade"></div>
+      <div class="card-title"><h3>${esc(def.name)}</h3><p>${live.level === 0 ? 'Not built' : `Level ${live.level} of ${def.maxLevel}`}</p></div>
+      ${pips(live.level, def.maxLevel)}</div>
+    <div class="card-body"><p class="blurb">${esc(def.effect)}</p><p class="flavour">${esc(def.blurb)}</p>${body}</div>
+  </article>`;
+}
+
+function stationProduction(state: GameState): string {
   const refLevel = refineryLevel(state);
   const refFree = refLevel - refineRuns(state);
   const refine = RESOURCES.map((r) => {
@@ -258,42 +361,68 @@ function renderStation(state: GameState): string {
     const lot = Math.min(25, most);
     const reason = refineBlockers(state, r, Math.max(1, lot))[0]?.message ?? '';
     const ok = refFree > 0 && most > 0;
-    return `<div class="market-row">
-      <div><b>${REFINED_NAME[out]}</b><span>${num(state.refined[out])} in store · ${REFINE_INPUT} ${RESOURCE_NAME[r].toLowerCase()} makes 1${ok || !reason ? '' : ` · ${esc(reason)}`}</span></div>
-      <button data-act="refine" data-v="${r}" data-n="${Math.max(1, lot)}" ${ok ? '' : 'disabled'}>Refine ${Math.max(1, lot)} · ${duration(refineSeconds(state, Math.max(1, lot)))}</button>
-      <button data-act="refine" data-v="${r}" data-n="${Math.max(1, most)}" ${ok && most > lot ? '' : 'disabled'}>Refine ${Math.max(1, most)} · ${duration(refineSeconds(state, Math.max(1, most)))}</button>
+    return `<div class="line-row">
+      <div class="line-io">${icon(r, 20)}<span>${REFINE_INPUT} ${esc(RESOURCE_NAME[r].toLowerCase())}</span><i>→</i><b>1 ${esc(REFINED_NAME[out].toLowerCase())}</b></div>
+      <div class="line-stock"><b>${num(state.refined[out])}</b><span>in store</span></div>
+      <div class="line-act">
+        <button data-act="refine" data-v="${r}" data-n="${Math.max(1, lot)}" ${ok ? '' : 'disabled'}>Refine ${Math.max(1, lot)} · ${duration(refineSeconds(state, Math.max(1, lot)))}</button>
+        <button data-act="refine" data-v="${r}" data-n="${Math.max(1, most)}" ${ok && most > lot ? '' : 'disabled'}>All ${Math.max(1, most)}</button>
+      </div>
+      ${!ok && reason ? `<p class="fine reason">${esc(reason)}</p>` : ''}
     </div>`;
   }).join('');
 
-  // Step three: refined materials into hull components.
   const one = partsCost(1);
   const fabFree = fabricatorLevel(state) - partsRuns(state);
   const maxCraft = Math.min(PARTS_MAX_RUN, ...REFINED.map((r) => Math.floor(state.refined[r] / PARTS_RECIPE[r])));
   const fabReason = partsBlockers(state, 1)[0]?.message ?? '';
   const onLine = partsIncoming(state);
-  const craft = `<div class="market-row">
-      <div><b>Hull components</b><span>${num(state.parts)} in store${onLine ? ` · ${onLine} on the line` : ''} · one takes ${one.plating} plating, ${one.ceramic} ceramic, ${one.reagent} reagent${fabReason ? ` · ${esc(fabReason)}` : ''}</span></div>
-      <button data-act="craft" data-v="1" ${fabFree > 0 && maxCraft >= 1 ? '' : 'disabled'}>Fabricate 1 · ${duration(partsSeconds(state, 1))}</button>
-      ${maxCraft > 1 ? `<button data-act="craft" data-v="${maxCraft}" ${fabFree > 0 ? '' : 'disabled'}>Fabricate ${maxCraft} · ${duration(partsSeconds(state, maxCraft))}</button>` : ''}
-    </div>`;
 
   const runs = state.jobs
     .filter((j) => j.kind === 'refine_done' || j.kind === 'parts_done')
     .map((j) => {
       const what =
         j.kind === 'refine_done'
-          ? `Refinery: ${j.count ?? 0} ${REFINED_NAME[j.refined ?? 'plating'].toLowerCase()}`
-          : `Fabricator: ${j.count ?? 0} hull component${j.count === 1 ? '' : 's'}`;
-      return `<div class="market-row"><div><b>${what}</b><span>Done in ${duration(Math.max(0, j.dueAt - state.time))}</span></div></div>`;
+          ? `${j.count ?? 0} ${REFINED_NAME[j.refined ?? 'plating'].toLowerCase()}`
+          : `${j.count ?? 0} hull component${j.count === 1 ? '' : 's'}`;
+      return `<div class="queue-row"><b>${j.kind === 'refine_done' ? 'Refinery' : 'Fabricator'}: ${what}</b><span>${duration(Math.max(0, j.dueAt - state.time))}</span></div>`;
     })
     .join('');
 
+  return `<div class="chain">
+      <div class="chain-step"><b>1</b><span>Gather raw stock</span></div><i>→</i>
+      <div class="chain-step"><b>2</b><span>Refine it here</span></div><i>→</i>
+      <div class="chain-step"><b>3</b><span>Fabricate components</span></div><i>→</i>
+      <div class="chain-step"><b>4</b><span>Build hulls at the yard</span></div>
+    </div>
+    <div class="two-col">
+      <section class="panel">
+        <header class="panel-head"><h3>Refinery</h3><span>${refLevel > 0 ? `${Math.max(0, refFree)} of ${refLevel} ${refLevel === 1 ? 'line' : 'lines'} free` : 'Not built'}</span></header>
+        ${refLevel > 0 ? refine : empty('No refinery', 'Build a Refinery under Facilities to turn raw stock into refined material.')}
+      </section>
+      <section class="panel">
+        <header class="panel-head"><h3>Fabricator</h3><span>${Math.max(0, fabFree)} free · ${num(state.parts)} components in store${onLine ? ` · ${onLine} on the line` : ''}</span></header>
+        <div class="recipe">${REFINED.map((r) => `<div><b>${PARTS_RECIPE[r]}</b><span>${esc(REFINED_NAME[r])}</span><small>${num(state.refined[r])} held</small></div>`).join('<i>+</i>')}<i>=</i><div class="out"><b>1</b><span>Hull component</span></div></div>
+        <div class="line-act wide">
+          <button class="primary" data-act="craft" data-v="1" ${fabFree > 0 && maxCraft >= 1 ? '' : 'disabled'}>Fabricate 1 · ${duration(partsSeconds(state, 1))}</button>
+          ${maxCraft > 1 ? `<button data-act="craft" data-v="${maxCraft}" ${fabFree > 0 ? '' : 'disabled'}>Fabricate ${maxCraft} · ${duration(partsSeconds(state, maxCraft))}</button>` : ''}
+        </div>
+        ${fabReason && !(fabFree > 0 && maxCraft >= 1) ? `<p class="fine reason">${esc(fabReason)}</p>` : ''}
+        <p class="fine">One component takes ${one.plating} plating, ${one.ceramic} ceramic and ${one.reagent} reagent.</p>
+      </section>
+    </div>
+    ${runs ? `<h4>On the lines</h4><div class="queue">${runs}</div>` : ''}`;
+}
+
+function stationDrones(state: GameState): string {
   const slots = droneSlots(state);
+  const bays = Array.from({ length: Math.max(slots, 1) }, (_, i) => `<i class="${i < state.drones.length ? 'on' : ''}${i >= slots ? ' none' : ''}"></i>`).join('');
   const working = state.drones
     .map((d) => {
       const res = nodeYieldResource(state, d.node);
       const left = res ? (state.nodes[d.node]?.deposit[res] ?? 0) : 0;
-      return `<div class="market-row"><div><b>${esc(NODE_BY_ID[d.node]?.name ?? d.node)}</b><span>${res ? `${droneYield(state)} ${RESOURCE_NAME[res].toLowerCase()} a minute · ${num(left)} left on site` : 'Site exhausted'}</span></div>
+      return `<div class="site on">${artLayer('locations', d.node, 'site-art')}<div class="site-text"><b>${esc(NODE_BY_ID[d.node]?.name ?? d.node)}</b>
+        <span>${res ? `${droneYield(state)} ${RESOURCE_NAME[res].toLowerCase()} a minute · ${num(left)} left` : 'Site exhausted'}</span></div>
         <button data-act="drone-recall" data-v="${d.node}">Recall</button></div>`;
     })
     .join('');
@@ -301,33 +430,66 @@ function renderStation(state: GameState): string {
     .map((n) => {
       const blockers = droneBlockers(state, n.id);
       const res = nodeYieldResource(state, n.id);
-      return `<div class="market-row"><div><b>${esc(n.name)}</b><span>${blockers[0] ? esc(blockers[0].message) : `${res ? RESOURCE_NAME[res] : ''} · ${num(res ? (state.nodes[n.id]?.deposit[res] ?? 0) : 0)} on site`}</span></div>
-        <button data-act="drone" data-v="${n.id}" ${blockers.length ? 'disabled' : ''}>Assign drone</button></div>`;
+      return `<div class="site">${artLayer('locations', n.id, 'site-art')}<div class="site-text"><b>${esc(n.name)}</b>
+        <span>${blockers[0] ? esc(blockers[0].message) : `${res ? RESOURCE_NAME[res] : ''} · ${num(res ? (state.nodes[n.id]?.deposit[res] ?? 0) : 0)} on site`}</span></div>
+        <button class="primary" data-act="drone" data-v="${n.id}" ${blockers.length ? 'disabled' : ''}>Assign drone</button></div>`;
     })
     .join('');
-  const drones = `<p class="lede">${slots > 0 ? `${state.drones.length} of ${slots} drones assigned. Drones gather on their own and deliver straight to the warehouse.` : 'Build a Drone Bay to field gathering drones. They work a surveyed site on their own and deliver straight to the warehouse.'}</p>
-    <div class="market">${working}${sites}</div>`;
-
-  return `<div class="summary">
-      <div><span>Power</span><b>${power.draw} / ${power.supply}</b>${bar(power.supply > 0 ? power.draw / power.supply : 0, power.net < 20 ? 'bad' : 'work')}<small>${power.net} spare. Every facility draws against the Fusion Plant.</small></div>
-      <div><span>Storage ceiling</span><b>${num(cap)} per resource</b><small>Deliveries above the ceiling are lost. Raise it with the Warehouse.</small></div>
-    </div>
-    <h2 class="section">Facilities</h2>
-    <div class="grid two">${modules}</div>
-    <h2 class="section">Gathering drones</h2>
-    ${drones}
-    <h2 class="section">Refinery</h2>
-    <p class="lede">Raw stock becomes refined material here. ${refLevel > 0 ? `${Math.max(0, refFree)} of ${refLevel} ${refLevel === 1 ? 'line' : 'lines'} free. Raise the Refinery for more lines and faster batches.` : 'Build a Refinery first.'}</p>
-    <div class="market">${refine}</div>
-    <h2 class="section">Fabricator</h2>
-    <p class="lede">Refined material becomes hull components. Epic and legendary hulls need them, new or restored.</p>
-    <div class="market">${craft}${runs}</div>
-    <h2 class="section">Standing order</h2>
-    <p class="lede">Tallow buys industrial stock at a fixed rate. It is the only way to turn extraction into credits.</p>
-    <div class="market">${market}</div>`;
+  return `<div class="bays-line"><div class="bays">${bays}</div><p>${
+    slots > 0
+      ? `${state.drones.length} of ${slots} drones working. Drones gather on their own and deliver straight to the warehouse.`
+      : 'Build a Drone Bay to field gathering drones. They work a surveyed site on their own.'
+  }</p></div>
+    <div class="sites">${working}${sites || (working ? '' : empty('No sites yet', 'Survey deposits across the Shelf to open them to drones.'))}</div>`;
 }
 
-/* ------------------------------------------------------------------- wrecks */
+function stationMarket(state: GameState): string {
+  const cap = storageCap(state);
+  const tiles = RESOURCES.map((r) => {
+    const stock = state.stock[r];
+    const price = RESOURCE_PRICES[r] ?? 0;
+    const lot = Math.min(100, stock);
+    return `<article class="market-tile">
+      <header>${icon(r, 26)}<div><h3>${RESOURCE_NAME[r]}</h3><p>${price} cr per unit</p></div></header>
+      <div class="big-num"><b>${num(stock)}</b><span>/ ${num(cap)}</span></div>
+      ${bar(cap > 0 ? stock / cap : 0, stock >= cap ? 'bad' : 'hp')}
+      ${stock >= cap ? '<p class="fine reason">Store full: new deliveries are lost.</p>' : ''}
+      <div class="line-act wide">
+        <button data-act="sell" data-v="${r}" data-n="${lot}" ${lot > 0 ? '' : 'disabled'}>Sell ${lot || 100}</button>
+        <button class="primary" data-act="sell" data-v="${r}" data-n="${stock}" ${stock > 0 ? '' : 'disabled'}>Sell all · ${num(stock * price)} cr</button>
+      </div>
+    </article>`;
+  }).join('');
+  return `<p class="lede">Tallow buys industrial stock at a fixed rate. It is the only way to turn extraction into credits.</p>
+    <div class="grid three">${tiles}</div>`;
+}
+
+function renderStation(state: GameState, tab: string): string {
+  switch (tab) {
+    case 'production':
+      return stationProduction(state);
+    case 'drones':
+      return stationDrones(state);
+    case 'market':
+      return stationMarket(state);
+    default:
+      return `<div class="grid cards">${STATION_MODULES.map((m) => facilityCard(state, m.key)).join('')}</div>`;
+  }
+}
+
+function stationHead(state: GameState): string {
+  const power = stationPower(state);
+  const cap = storageCap(state);
+  const busy = STATION_MODULES.filter((m) => state.station.modules[m.key]?.upgradingJob !== null).length;
+  return (
+    stat('Power', `${power.draw} / ${power.supply}`, power.net < 20 ? 'warn' : '') +
+    stat('Storage', `${num(cap)} each`) +
+    stat('Credits', num(state.credits), 'credits') +
+    stat('Works under way', String(busy))
+  );
+}
+
+/* ----------------------------------------------------------------- shipyard */
 
 const CONDITION_LABEL: Record<string, string> = {
   abandoned: 'Abandoned, intact',
@@ -335,125 +497,124 @@ const CONDITION_LABEL: Record<string, string> = {
   dead: 'Dead hull',
 };
 
-function renderWrecks(host: Host): string {
+function slipBanner(state: GameState): string {
+  const queue = state.jobs.filter((j) => j.kind === 'ship_built' || j.kind === 'wreck_restored');
+  if (!queue.length) return '';
+  return `<div class="slip">${queue
+    .map((j) => {
+      const total = Math.max(1, j.wreckId ? restoreSeconds(state, j.wreckId) : buildSeconds(state, j.hullId ?? ''));
+      const left = j.dueAt - state.time;
+      return `<div class="slip-row"><span class="kicker">In the slip</span><b>${esc(HULL_BY_ID[j.hullId ?? '']?.className ?? '')}</b><span>${duration(left)}</span>${bar(1 - left / total, 'work')}</div>`;
+    })
+    .join('')}</div>`;
+}
+
+function shipyardWrecks(host: Host): string {
   const state = host.state();
-  const known = WRECKS.filter((w) => {
-    const st = state.wrecks[w.id];
-    return st === 'found' || st === 'towed' || st === 'yard';
-  });
+  const known = WRECKS.filter((w) => ['found', 'towed', 'yard'].includes(state.wrecks[w.id] ?? ''));
   const restored = WRECKS.filter((w) => state.wrecks[w.id] === 'restored').length;
-  const head = `<h2 class="section">Recovered wrecks</h2>`;
   if (known.length === 0) {
-    return `${head}<p class="fine">No wrecks located${restored ? `, ${restored} restored so far` : ''}. Survey sites across the Shelf to find derelict hulls, then tow them home with any idle ship.</p>`;
+    return empty(
+      'No wrecks located',
+      `${restored ? `${restored} restored so far. ` : ''}Survey sites across the Shelf to find derelict hulls, then tow them home with any idle ship.`,
+    );
   }
-  const rows = known
+  return `<div class="grid cards">${known
     .map((w) => {
       const hull = HULL_BY_ID[w.hull];
       const st = state.wrecks[w.id];
-      const thumb = host.thumb(w.hull);
       const blockers = st === 'yard' ? restoreBlockers(state, w.id) : [];
       const where =
-        st === 'found'
-          ? `Drifting at ${esc(NODE_BY_ID[w.node]?.name ?? w.node)}. Send a ship to tow it home.`
-          : st === 'towed'
-            ? 'Under tow to Tallow.'
-            : 'In the fleet yard.';
+        st === 'found' ? `Drifting at ${esc(NODE_BY_ID[w.node]?.name ?? w.node)}. Send a ship to tow it home.` : st === 'towed' ? 'Under tow to Tallow.' : 'In the fleet yard.';
       const reasons = blockers
         .filter((b) => b.code !== 'cost')
         .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
         .join('');
-      return `<article class="hull wreck rar-edge-${hull?.rarity ?? 'common'}">
-        <div class="plate">${thumb ? `<img src="${thumb}" alt="" />` : ''}<span class="reg">${esc(CONDITION_LABEL[w.condition] ?? w.condition)}</span>
-          ${rarityTag(hull?.rarity ?? 'common')}</div>
-        <header><div><h3>${esc(w.name)}</h3><p>${esc(hull?.className ?? w.hull)} · ${where}</p></div></header>
-        <p class="blurb">${esc(w.blurb)}</p>
-        <div class="upgrade">
-          <div><div class="chips">${costChips(state, restoreCost(w.id))}${restoreParts(w.id) ? `<span class="chip${restoreParts(w.id) > state.parts ? ' short' : ''}">${restoreParts(w.id)} components</span>` : ''}<span class="chip quiet">${duration(restoreSeconds(state, w.id))}</span><span class="chip quiet">${RESTORE_PCT[w.condition]}% of a new build</span></div>${reasons}</div>
-          <button class="primary" data-act="restore" data-v="${w.id}" ${st === 'yard' && blockers.length === 0 ? '' : 'disabled'}>Restore</button>
+      return `<article class="hull wreck tier-${hull?.rarity ?? 'common'}">
+        <div class="hull-stage">${shipLayer(w.hull, host.thumb(w.hull), 'stage-ship wrecked')}${rarityTag(hull?.rarity ?? 'common')}<span class="cond">${esc(CONDITION_LABEL[w.condition] ?? w.condition)}</span></div>
+        <div class="card-body"><h3>${esc(w.name)}</h3><p class="sub">${esc(hull?.className ?? w.hull)} · ${where}</p>
+          <p class="blurb">${esc(w.blurb)}</p>
+          <div class="upgrade"><div><div class="chips">${costChips(state, restoreCost(w.id))}${restoreParts(w.id) ? `<span class="chip${restoreParts(w.id) > state.parts ? ' short' : ''}">${restoreParts(w.id)} components</span>` : ''}<span class="chip quiet">${duration(restoreSeconds(state, w.id))}</span><span class="chip quiet">${RESTORE_PCT[w.condition]}% of a new build</span></div>${reasons}</div>
+            <button class="primary" data-act="restore" data-v="${w.id}" ${st === 'yard' && blockers.length === 0 ? '' : 'disabled'}>Restore</button></div>
         </div>
       </article>`;
     })
-    .join('');
-  return `${head}<div class="grid two">${rows}</div>`;
+    .join('')}</div>`;
 }
 
-/* ----------------------------------------------------------------- research */
-
-function renderResearch(state: GameState): string {
+function shipyardResearch(state: GameState): string {
   const makers = [...new Set(HULLS.map((h) => h.manufacturer))];
-  const rows = makers
-    .map((maker) => {
-      const pool = researchPool(state, maker);
-      const blockers = researchBlockers(state, maker);
-      const tiers = [...new Set(pool.map((id) => HULL_BY_ID[id]?.rarity ?? 'common'))]
-        .map((r) => rarityTag(r))
-        .join(' ');
-      return `<div class="market-row"><div><b>${esc(maker)}</b><span>${pool.length ? `${pool.length} blueprint${pool.length === 1 ? '' : 's'} left to find ${tiers}` : 'Every blueprint from this yard is held.'}${blockers[0] && pool.length ? ` · ${esc(blockers[0].message)}` : ''}</span></div>
-        <button data-act="research" data-v="${esc(maker)}" ${blockers.length ? 'disabled' : ''}>Research · ${RESEARCH_COST} pts</button></div>`;
-    })
-    .join('');
-  return `<h2 class="section">Blueprint research</h2>
-    <p class="lede">${num(state.research)} research points. Surveys, won engagements and restored wrecks earn them. Pick a yard: each run yields a blueprint you do not hold yet. Legendary hulls have no drawings and can only be recovered.</p>
-    <div class="market">${rows}</div>`;
+  return `<div class="points"><b>${num(state.research)}</b><span>research points · ${RESEARCH_COST} per run. Surveys, won engagements and restored wrecks earn them. Legendary hulls have no drawings and can only be recovered.</span></div>
+    <div class="grid three">${makers
+      .map((maker) => {
+        const pool = researchPool(state, maker);
+        const blockers = researchBlockers(state, maker);
+        const hulls = HULLS.filter((h) => h.manufacturer === maker);
+        return `<article class="maker">
+          <h3>${esc(maker)}</h3>
+          <div class="maker-hulls">${hulls
+            .map((h) => `<span class="${state.flags.includes(`hull:${h.id}`) ? 'held' : pool.includes(h.id) ? 'open' : 'none'} rar-${h.rarity}" title="${esc(h.className)}">${esc(h.className)}</span>`)
+            .join('')}</div>
+          <p class="fine">${pool.length ? `${pool.length} blueprint${pool.length === 1 ? '' : 's'} left to find` : 'Every blueprint from this yard is held.'}</p>
+          <button class="primary" data-act="research" data-v="${esc(maker)}" ${blockers.length ? 'disabled' : ''}>Research · ${RESEARCH_COST} pts</button>
+          ${blockers[0] && pool.length ? `<p class="fine reason">${esc(blockers[0].message)}</p>` : ''}
+        </article>`;
+      })
+      .join('')}</div>`;
 }
 
-/* ----------------------------------------------------------------- shipyard */
-
-function renderShipyard(host: Host): string {
+function shipyardBlueprints(host: Host): string {
   const state = host.state();
-  const queue = state.jobs.filter((j) => j.kind === 'ship_built' || j.kind === 'wreck_restored');
-  const queueHtml = queue.length
-    ? `<h2 class="section">In the slip</h2>${queue
-        .map((j) => {
-          const total = Math.max(1, j.wreckId ? restoreSeconds(state, j.wreckId) : buildSeconds(state, j.hullId ?? ''));
-          const left = j.dueAt - state.time;
-          return `<div class="queue-row"><b>${esc(HULL_BY_ID[j.hullId ?? '']?.className ?? '')}</b><span>${duration(left)} remaining</span>${bar(1 - left / total, 'work')}</div>`;
-        })
-        .join('')}`
-    : '';
+  const order = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'ultra'];
+  const sorted = [...HULLS].sort((a, b) => {
+    const ha = state.flags.includes(`hull:${a.id}`) ? 0 : 1;
+    const hb = state.flags.includes(`hull:${b.id}`) ? 0 : 1;
+    return ha - hb || order.indexOf(a.rarity) - order.indexOf(b.rarity);
+  });
+  return `<div class="grid cards">${sorted
+    .map((hull) => {
+      const blockers = hullBlockers(state, hull.id);
+      const locked = blockers.some((b) => b.code === 'not_unlocked');
+      const reasons = blockers
+        .filter((b) => b.code !== 'cost')
+        .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
+        .join('');
+      const owned = state.flags.includes(`hull:${hull.id}`);
+      const how = hull.storeOnly ? 'Store only' : owned ? 'Blueprint held' : WRECKS.some((w) => w.hull === hull.id) ? 'Recover a wreck to build' : 'No blueprint yet';
+      const s = (label: string, value: number): string => `<div><span>${label}</span><b>${value > 0 ? value : '—'}</b></div>`;
+      return `<article class="hull tier-${hull.rarity}${locked || hull.storeOnly ? ' locked' : ''}">
+        <div class="hull-stage">${shipLayer(hull.id, host.thumb(hull.id), 'stage-ship')}${rarityTag(hull.rarity)}<span class="cond">${esc(roleLabel(hull.role))}</span></div>
+        <div class="card-body">
+          <h3>${esc(hull.className)}</h3><p class="sub">${esc(hull.manufacturer)} · ${hull.slots.length} slots · crew ${hull.crew} · ${how}</p>
+          <p class="blurb">${esc(hull.blurb)}</p>
+          <div class="stat-grid">${s('Hull', hull.base.maxHp)}${s('Shield', hull.base.shield)}${s('Speed', hull.base.speed)}${s('Firepower', hull.base.firepower)}${s('Cargo', hull.base.cargo)}${s('Extraction', hull.base.mining)}${s('Scan', hull.base.scan)}${s('Power', hull.base.power)}</div>
+          <p class="fine">${esc(DAMAGE_NAME[hull.battery.damage])} battery, ${esc(RANGE_NAME[hull.battery.range])}</p>
+          <div class="upgrade">
+            <div>${hull.storeOnly ? '' : `<div class="chips">${costChips(state, hull.cost)}${hull.parts ? `<span class="chip${hull.parts > state.parts ? ' short' : ''}">${hull.parts} components</span>` : ''}<span class="chip quiet">${duration(buildSeconds(state, hull.id))}</span></div>`}${reasons}</div>
+            <button class="primary" data-act="build" data-v="${hull.id}" ${blockers.length ? 'disabled' : ''}>${hull.storeOnly ? 'Store only' : 'Lay down'}</button>
+          </div>
+        </div>
+      </article>`;
+    })
+    .join('')}</div>`;
+}
 
-  const cards = HULLS.map((hull) => {
-    const blockers = hullBlockers(state, hull.id);
-    const locked = blockers.some((b) => b.code === 'not_unlocked');
-    const reasons = blockers
-      .filter((b) => b.code !== 'cost')
-      .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
-      .join('');
-    const stat = (label: string, value: number | string): string =>
-      typeof value === 'string' || value > 0 ? `<div><span>${label}</span><b>${value}</b></div>` : `<div><span>${label}</span><b>—</b></div>`;
-    const thumb = host.thumb(hull.id);
-    const owned = state.flags.includes(`hull:${hull.id}`);
-    const how = hull.storeOnly
-      ? 'Store only'
-      : owned
-        ? 'Blueprint held'
-        : WRECKS.some((w) => w.hull === hull.id)
-          ? 'No blueprint. Recover a wreck.'
-          : 'No blueprint';
-    return `<article class="hull rar-edge-${hull.rarity}${locked || hull.storeOnly ? ' locked' : ''}">
-      <div class="plate">${thumb ? `<img src="${thumb}" alt="" />` : ''}<span class="reg">${esc(hull.manufacturer)}</span>
-        ${rarityTag(hull.rarity)}
-        <span class="tag">${esc(roleLabel(hull.role))}</span></div>
-      <header><div><h3>${esc(hull.className)}</h3><p>${hull.slots.length} component slots, crew of ${hull.crew} · ${how}</p></div></header>
-      <p class="blurb">${esc(hull.blurb)}</p>
-      <div class="stat-grid">
-        ${stat('Hull', hull.base.maxHp)}${stat('Shield', hull.base.shield)}${stat('Speed', hull.base.speed)}${stat('Firepower', hull.base.firepower)}${stat('Battery', `${DAMAGE_NAME[hull.battery.damage]}, ${RANGE_NAME[hull.battery.range].replace(' range', '')}`)}
-        ${stat('Cargo', hull.base.cargo)}${stat('Extraction', hull.base.mining)}${stat('Scan', hull.base.scan)}${stat('Power', hull.base.power)}
-      </div>
-      <div class="upgrade">
-        <div>${hull.storeOnly ? '' : `<div class="chips">${costChips(state, hull.cost)}${hull.parts ? `<span class="chip${hull.parts > state.parts ? ' short' : ''}">${hull.parts} components</span>` : ''}<span class="chip quiet">${duration(buildSeconds(state, hull.id))}</span></div>`}${reasons}</div>
-        <button class="primary" data-act="build" data-v="${hull.id}" ${blockers.length ? 'disabled' : ''}>${hull.storeOnly ? 'Store only' : 'Lay down'}</button>
-      </div>
-    </article>`;
-  }).join('');
+function renderShipyard(host: Host, tab: string): string {
+  const state = host.state();
+  const body = tab === 'wrecks' ? shipyardWrecks(host) : tab === 'research' ? shipyardResearch(state) : shipyardBlueprints(host);
+  return slipBanner(state) + body;
+}
 
-  const level = state.station.modules['shipyard']?.level ?? 0;
-  return `<p class="lede">Shipyard level ${level}. Higher levels open heavier hulls and cut build time. New ships commission at Tallow.</p>
-    ${queueHtml}
-    ${renderWrecks(host)}
-    ${renderResearch(state)}
-    <h2 class="section">Blueprints</h2>
-    <div class="grid two">${cards}</div>`;
+function shipyardHead(state: GameState): string {
+  const held = HULLS.filter((h) => state.flags.includes(`hull:${h.id}`)).length;
+  const wrecks = WRECKS.filter((w) => ['found', 'towed', 'yard'].includes(state.wrecks[w.id] ?? '')).length;
+  return (
+    stat('Yard level', String(state.station.modules['shipyard']?.level ?? 0)) +
+    stat('Blueprints', `${held} / ${HULLS.length}`) +
+    stat('Components', num(state.parts)) +
+    stat('Research', num(state.research)) +
+    stat('Wrecks to restore', String(wrecks), wrecks ? 'good' : '')
+  );
 }
 
 /* -------------------------------------------------------------------- refit */
@@ -463,30 +624,54 @@ function moduleLine(m: ModuleDef): string {
     <span>${RARITY_NAMES[m.rarity]} · +${m.bonusPct}% ${STAT_LABEL[m.stat].toLowerCase()}${m.powerDraw ? ` · ${m.powerDraw} power` : ''}${m.battery ? ` · ${DAMAGE_NAME[m.battery.damage].toLowerCase()}, ${RANGE_NAME[m.battery.range]}` : ''}</span>`;
 }
 
-function renderRefit(state: GameState, ui: UiState): string {
-  const ship: ShipInstance | undefined =
-    state.ships.find((s) => s.id === ui.refitShip) ?? state.ships.find((s) => s.id === ui.selectedShip) ?? state.ships[0];
-  if (!ship) return '<p class="lede">No ships in the fleet.</p>';
+function refitShip(state: GameState, ui: UiState): ShipInstance | undefined {
+  return state.ships.find((s) => s.id === ui.refitShip) ?? state.ships.find((s) => s.id === ui.selectedShip) ?? state.ships[0];
+}
+
+/** Full-scale values for the stat bars, so ships compare at a glance. */
+const STAT_SCALE: Record<StatId, number> = { maxHp: 1300, shield: 520, speed: 140, firepower: 460, cargo: 1100, mining: 40, scan: 150, power: 300 };
+
+function renderRefit(host: Host, ui: UiState, tab: string): string {
+  const state = host.state();
+  const ship = refitShip(state, ui);
+  if (!ship) return empty('No ships in the fleet', 'Lay down a hull at the Shipyard.');
   const hull = HULL_BY_ID[ship.hull];
   const docked = ship.node === state.station.node && ship.job.kind === 'idle';
   const budget = shipPowerBudget(ship);
   const stats = shipStats(ship);
 
-  const tabs = state.ships
-    .map(
-      (s) =>
-        `<button data-act="refit-ship" data-v="${s.id}" class="${s.id === ship.id ? 'on' : ''}">${esc(s.name)}</button>`,
-    )
+  const picker = state.ships
+    .map((s) => {
+      const h = HULL_BY_ID[s.hull];
+      return `<button class="pick-ship${s.id === ship.id ? ' on' : ''}" data-act="refit-ship" data-v="${s.id}">
+        ${shipLayer(s.hull, host.thumb(s.hull), 'pick-art')}<span><b>${esc(s.name)}</b><small><i class="rar-dot rar-${h?.rarity ?? 'common'}"></i>${esc(h?.className ?? '')}</small></span></button>`;
+    })
     .join('');
 
+  if (tab === 'fabricate') {
+    const refinery = state.station.modules['refinery']?.level ?? 0;
+    const catalogue = MODULES.filter((m) => m.source === 'fabricate')
+      .map((m) => {
+        const blockers = fabricationBlockers(state, m.id);
+        const gate = blockers.find((b) => b.code === 'refinery_level');
+        return `<div class="inv-row${gate ? ' locked' : ''}"><div>${moduleLine(m)}<span class="fine">${SLOT_LABEL[m.slot]} slot · ${num(state.inventory[m.id] ?? 0)} in store</span>
+          <div class="chips">${costChips(state, m.cost)}</div>${gate ? `<p class="fine reason">${esc(gate.message)}</p>` : ''}</div>
+          <button class="primary" data-act="fabricate" data-v="${m.id}" ${blockers.length ? 'disabled' : ''}>Fabricate</button></div>`;
+      })
+      .join('');
+    return `<p class="lede">Refinery level ${refinery}. Standard, Refined and Marked components are fabricated here. Sovereign and Relic hardware is pre-Quietus and can only be recovered.</p>
+      <div class="inv">${catalogue}</div>`;
+  }
+
+  const slotFilter = ui.refitSlot && hull?.slots.includes(ui.refitSlot) ? ui.refitSlot : null;
   const slots = (hull?.slots ?? [])
     .map((slot) => {
       const fitted = ship.equip[slot];
       const def = fitted ? MODULE_BY_ID[fitted] : undefined;
-      return `<div class="slot${def ? ' filled' : ''}">
-        <span class="slot-name">${SLOT_LABEL[slot]}</span>
-        <div class="slot-body">${def ? moduleLine(def) : '<span class="fine">Empty</span>'}</div>
-        ${def ? `<button data-act="unfit" data-v="${ship.id}" data-slot="${slot}" ${docked ? '' : 'disabled'}>Remove</button>` : ''}
+      return `<div class="slot-card${def ? ' filled' : ''}${slotFilter === slot ? ' on' : ''}">
+        <button class="slot-pick" data-act="refit-slot" data-v="${slot}"><span class="slot-name">${SLOT_LABEL[slot]}</span>
+          <span class="slot-body">${def ? moduleLine(def) : '<span class="fine">Empty: select to see what fits</span>'}</span></button>
+        ${def ? `<button class="small" data-act="unfit" data-v="${ship.id}" data-slot="${slot}" ${docked ? '' : 'disabled'}>Remove</button>` : ''}
       </div>`;
     })
     .join('');
@@ -495,97 +680,106 @@ function renderRefit(state: GameState, ui: UiState): string {
     .filter(([, count]) => count > 0)
     .map(([id, count]) => ({ def: MODULE_BY_ID[id], count }))
     .filter((e): e is { def: ModuleDef; count: number } => e.def !== undefined)
+    .filter((e) => !slotFilter || e.def.slot === slotFilter)
     .sort((a, b) => a.def.slot.localeCompare(b.def.slot) || b.def.rarity - a.def.rarity);
-
   const inventory = stock.length
     ? stock
         .map(({ def, count }) => {
           const blockers = fitBlockers(state, ship, def.slot, def.id);
           const fits = hull?.slots.includes(def.slot) ?? false;
-          return `<div class="inv-row">
-            <div>${moduleLine(def)}<span class="fine">${SLOT_LABEL[def.slot]} slot · ${count} in store</span>
-              ${blockers[0] && fits ? `<p class="fine reason">${esc(blockers[0].message)}</p>` : ''}
-              ${fits ? '' : `<p class="fine reason">${esc(hull?.name ?? 'This hull')} has no ${SLOT_LABEL[def.slot].toLowerCase()} slot.</p>`}</div>
-            <button class="primary" data-act="fit" data-v="${ship.id}" data-slot="${def.slot}" data-m="${def.id}" ${blockers.length ? 'disabled' : ''}>Fit</button>
-          </div>`;
+          return `<div class="inv-row${fits ? '' : ' locked'}"><div>${moduleLine(def)}<span class="fine">${SLOT_LABEL[def.slot]} slot · ${count} in store</span>
+            ${blockers[0] && fits ? `<p class="fine reason">${esc(blockers[0].message)}</p>` : ''}
+            ${fits ? '' : `<p class="fine reason">${esc(hull?.name ?? 'This hull')} has no ${SLOT_LABEL[def.slot].toLowerCase()} slot.</p>`}</div>
+            <button class="primary" data-act="fit" data-v="${ship.id}" data-slot="${def.slot}" data-m="${def.id}" ${blockers.length ? 'disabled' : ''}>Fit</button></div>`;
         })
         .join('')
-    : '<p class="fine">Station inventory is empty. Fabricate components below, or earn recovered hardware from contracts.</p>';
+    : empty(
+        slotFilter ? `Nothing for the ${SLOT_LABEL[slotFilter].toLowerCase()} slot` : 'Station inventory is empty',
+        'Fabricate components on the Fabricate tab, or earn recovered hardware from contracts and activities.',
+      );
 
-  const refinery = state.station.modules['refinery']?.level ?? 0;
-  const catalogue = MODULES.filter((m) => m.source === 'fabricate')
-    .map((m) => {
-      const blockers = fabricationBlockers(state, m.id);
-      const gate = blockers.find((b) => b.code === 'refinery_level');
-      return `<div class="inv-row${gate ? ' locked' : ''}">
-        <div>${moduleLine(m)}<span class="fine">${SLOT_LABEL[m.slot]} slot</span>
-          <div class="chips">${costChips(state, m.cost)}</div>
-          ${gate ? `<p class="fine reason">${esc(gate.message)}</p>` : ''}</div>
-        <button data-act="fabricate" data-v="${m.id}" ${blockers.length ? 'disabled' : ''}>Fabricate</button>
-      </div>`;
-    })
+  const statBars = (Object.keys(STAT_LABEL) as StatId[])
+    .map(
+      (k) =>
+        `<div class="stat"><span class="ico">${icon(k === 'maxHp' ? 'hull' : k, 15)}</span><span>${STAT_LABEL[k]}</span><b>${stats[k] || '—'}</b>${bar(Math.min(1, stats[k] / STAT_SCALE[k]), 'stat')}</div>`,
+    )
     .join('');
 
-  return `<div class="seg wrap">${tabs}</div>
-    <div class="refit-head">
-      <div><h3>${esc(ship.name)}</h3><p>${esc(hull?.className ?? '')}</p>
-        ${docked ? '' : '<p class="warn">Must be idle and docked at Tallow Station to change fittings.</p>'}</div>
-      <div class="power"><span>Power budget</span><b>${budget.draw} / ${budget.capacity}</b>${bar(budget.capacity > 0 ? budget.draw / budget.capacity : 0, budget.draw > budget.capacity * 0.9 ? 'bad' : 'work')}</div>
-    </div>
-    <div class="stat-grid">
-      ${(Object.keys(STAT_LABEL) as StatId[]).map((k) => `<div><span>${STAT_LABEL[k]}</span><b>${stats[k] || '—'}</b></div>`).join('')}
-    </div>
-    <h2 class="section">Slots</h2>
-    <div class="slots">${slots}</div>
-    <h2 class="section">Station inventory</h2>
-    <div class="inv">${inventory}</div>
-    <h2 class="section">Fabricator <small>Refinery level ${refinery}</small></h2>
-    <p class="lede">Standard, Refined and Marked components are fabricated here. Sovereign and Relic hardware is pre-Quietus and can only be recovered.</p>
-    <div class="inv">${catalogue}</div>`;
+  return `<div class="refit">
+    <nav class="refit-pick" aria-label="Ships">${picker}</nav>
+    <section class="refit-stage">
+      <div class="stage-hero">${shipLayer(ship.hull, host.thumb(ship.hull), 'stage-ship big')}
+        <div class="stage-title"><h2>${esc(ship.name)}</h2><p>${esc(hull?.className ?? '')} · ${esc(shipStatus(state, ship).text)}</p></div>
+        <div class="stage-power"><span>Power</span><b>${budget.draw} / ${budget.capacity}</b>${bar(budget.capacity > 0 ? budget.draw / budget.capacity : 0, budget.draw > budget.capacity * 0.9 ? 'bad' : 'work')}</div>
+      </div>
+      ${docked ? '' : '<div class="callout warn"><b>Not docked</b><p>Fittings can only change while the ship is idle at Tallow Station. Hold the ship on the map and choose Return to Tallow.</p></div>'}
+      <div class="stats">${statBars}</div>
+      <h4>Slots</h4><div class="slot-grid">${slots}</div>
+    </section>
+    <section class="refit-inv">
+      <header class="panel-head"><h3>${slotFilter ? `${SLOT_LABEL[slotFilter]} components` : 'Station inventory'}</h3>${slotFilter ? '<button class="link" data-act="refit-slot" data-v="">Show all</button>' : ''}</header>
+      <div class="inv">${inventory}</div>
+    </section>
+  </div>`;
+}
+
+function refitHead(host: Host, ui: UiState): string {
+  const state = host.state();
+  const ship = refitShip(state, ui);
+  const hull = ship ? HULL_BY_ID[ship.hull] : undefined;
+  const fitted = ship ? Object.values(ship.equip).filter(Boolean).length : 0;
+  const stored = Object.values(state.inventory).reduce((a, b) => a + (b > 0 ? b : 0), 0);
+  return (
+    stat('Ship', ship ? esc(ship.name) : '—') +
+    stat('Slots fitted', `${fitted} / ${hull?.slots.length ?? 0}`) +
+    stat('Components in store', String(stored))
+  );
 }
 
 /* ------------------------------------------------------------------- ledger */
 
-function renderLedger(state: GameState): string {
-  const factions = FACTIONS.map((f) => {
+function renderLedger(state: GameState, tab: string): string {
+  if (tab === 'accounts') {
+    const entries = state.ledger
+      .slice(-60)
+      .reverse()
+      .map(
+        (e) =>
+          `<tr><td>${e.seq}</td><td>${clock(e.at).split(' · ')[1] ?? ''}</td><td>${e.account}</td>
+           <td class="${e.delta < 0 ? 'neg' : 'pos'}">${e.delta > 0 ? '+' : ''}${num(e.delta)}</td><td>${esc(e.reason)}</td></tr>`,
+      )
+      .join('');
+    return `<p class="lede">Every credit and every unit of stock enters or leaves through this ledger. Your balances are its exact sum. Latest 60 of ${num(state.ledger.length)} entries.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>#</th><th>Time</th><th>Account</th><th>Change</th><th>Reason</th></tr></thead>
+        <tbody>${entries}</tbody></table></div>`;
+  }
+  if (tab === 'log') {
+    return `<div class="log">${state.log
+      .slice(0, 80)
+      .map((e) => `<p class="${e.tone}"><time>${clock(e.at)}</time>${esc(e.text)}</p>`)
+      .join('')}</div>`;
+  }
+  return `<div class="grid three">${FACTIONS.map((f) => {
     const rep = state.reputation[f.id];
     const band = rep >= 25 ? 'Trusted' : rep >= 8 ? 'Favourable' : rep <= -25 ? 'Hostile' : rep <= -8 ? 'Wary' : 'Neutral';
-    return `<article class="faction">
-      <header><div><h3>${emblem(f.id, 20)}${esc(f.name)}</h3><p>${band} · standing ${rep > 0 ? '+' : ''}${rep}</p></div></header>
-      ${bar((rep + 100) / 200, rep < -7 ? 'bad' : 'hp')}
+    return `<article class="faction" style="--faction:${f.accent}">
+      <div class="faction-mark">${emblem(f.id, 54)}</div>
+      <h3>${esc(f.name)}</h3>
+      <p class="band">${band} · ${rep > 0 ? '+' : ''}${rep}</p>
+      <div class="rep-scale"><i style="left:${(rep + 100) / 2}%"></i></div>
       <p class="blurb">${esc(f.blurb)}</p>
     </article>`;
-  }).join('');
+  }).join('')}</div>`;
+}
 
-  const entries = state.ledger
-    .slice(-40)
-    .reverse()
-    .map(
-      (e) =>
-        `<tr><td>${e.seq}</td><td>${clock(e.at).split(' · ')[1] ?? ''}</td><td>${e.account}</td>
-         <td class="${e.delta < 0 ? 'neg' : 'pos'}">${e.delta > 0 ? '+' : ''}${num(e.delta)}</td><td>${esc(e.reason)}</td></tr>`,
-    )
-    .join('');
-
-  const log = state.log
-    .slice(0, 40)
-    .map((e) => `<p class="${e.tone}"><time>${clock(e.at)}</time>${esc(e.text)}</p>`)
-    .join('');
-
-  return `<h2 class="section">Standing</h2>
-    <div class="grid three">${factions}</div>
-    <h2 class="section">Account entries <small>latest 40 of ${state.ledger.length}</small></h2>
-    <p class="lede">Every credit and every unit of stock enters or leaves through this ledger. The balances above are its exact sum.</p>
-    <div class="table-wrap"><table>
-      <thead><tr><th>#</th><th>Time</th><th>Account</th><th>Change</th><th>Reason</th></tr></thead>
-      <tbody>${entries}</tbody></table></div>
-    <h2 class="section">Station log</h2>
-    <div class="log">${log}</div>`;
+function ledgerHead(state: GameState): string {
+  return stat('Credits', num(state.credits), 'credits') + stat('Entries', num(state.ledger.length)) + stat('Campaign time', esc(clock(state.time)));
 }
 
 /* --------------------------------------------------------------- activities */
 
-function activityRow(state: GameState, def: ActivityDef): string {
+function activityCard(state: GameState, def: ActivityDef): string {
   const live = state.activities[def.id];
   if (!live) return '';
   const running = state.ships.find((s) => s.job.kind === 'activity' && s.job.activityId === def.id);
@@ -602,99 +796,146 @@ function activityRow(state: GameState, def: ActivityDef): string {
     const able = onStation.filter((s) => activityBlockers(state, s, def).length === 0).slice(0, 3);
     if (able.length) {
       status = `<div class="actions">${able
-        .map(
-          (s) =>
-            `<button class="primary small" data-act="activity" data-v="${s.id}" data-a="${def.id}">Send ${esc(s.name)}</button>`,
-        )
+        .map((s) => `<button class="primary small" data-act="activity" data-v="${s.id}" data-a="${def.id}">Send ${esc(s.name)}</button>`)
         .join('')}</div>`;
     } else if (onStation.length) {
-      status = `<p class="fine reason">No idle ship on station meets ${STAT_LABEL[def.stat].toLowerCase()} ${def.min}.</p>`;
+      status = `<p class="fine reason">No idle ship here meets ${STAT_LABEL[def.stat].toLowerCase()} ${def.min}.</p>`;
     } else {
-      status = `<p class="fine">Move a ship to ${esc(NODE_BY_ID[def.node]?.name ?? def.node)} to take this on.</p>`;
+      status = `<div class="actions"><button class="small" data-act="focus-node" data-v="${def.node}">Show ${esc(NODE_BY_ID[def.node]?.name ?? def.node)}</button></div>`;
     }
   }
 
-  const rewards = [`${num(def.credits)} cr`];
-  if (def.resource) rewards.push(`${def.resource.amount} ${RESOURCE_NAME[def.resource.id].toLowerCase()}`);
-  if (def.reputation) rewards.push(`standing with ${FACTIONS.find((f) => f.id === def.reputation?.faction)?.name ?? ''}`);
-  if (def.salvageChance) rewards.push(`${def.salvageChance}% component find`);
+  const rewards = [`<span class="chip">${icon('credits', 14)}${num(def.credits)}</span>`];
+  if (def.resource) rewards.push(`<span class="chip">${icon(def.resource.id, 14)}${def.resource.amount}</span>`);
+  if (def.reputation) rewards.push(`<span class="chip">${emblem(def.reputation.faction, 14)}standing</span>`);
+  if (def.salvageChance) rewards.push(`<span class="chip">${def.salvageChance}% component</span>`);
 
-  return `<article class="activity${cooling && !running ? ' cooling' : ''}">
-    <header><div><h3>${esc(def.name)}</h3>
-      <p>${esc(NODE_BY_ID[def.node]?.name ?? '')} · tier ${def.tier} · ${duration(def.seconds)} · done ${live.done}×</p></div>${pips(def.tier, 5)}</header>
+  return `<article class="activity${cooling && !running ? ' cooling' : ''}${running ? ' running' : ''}">
+    <header><div><h3>${esc(def.name)}</h3><p>${esc(NODE_BY_ID[def.node]?.name ?? '')} · ${duration(def.seconds)} · done ${live.done}×</p></div>${pips(def.tier, 5)}</header>
     <p class="blurb">${esc(def.blurb)}</p>
-    <div class="chips"><span class="chip quiet">Needs ${STAT_LABEL[def.stat].toLowerCase()} ${def.min}</span>${rewards
-      .map((r) => `<span class="chip">${esc(r)}</span>`)
-      .join('')}${def.risk ? `<span class="chip short-plain">${def.risk.chance}% hull damage risk</span>` : ''}</div>
+    <div class="chips"><span class="chip quiet">Needs ${STAT_LABEL[def.stat].toLowerCase()} ${def.min}</span>${rewards.join('')}${def.risk ? `<span class="chip short-plain">${def.risk.chance}% damage risk</span>` : ''}</div>
     ${status}
   </article>`;
 }
 
 function renderActivities(state: GameState, ui: UiState): string {
   const found = ACTIVITIES.filter((a) => state.activities[a.id]);
-  const runs = found.reduce((sum, a) => sum + (state.activities[a.id]?.done ?? 0), 0);
   const nodes = NODES.filter((n) => (ACTIVITIES_BY_NODE[n.id] ?? []).some((a) => state.activities[a.id]));
+  const ready = (a: ActivityDef): boolean => (state.activities[a.id]?.readyAt ?? 0) <= state.time;
 
-  const chip = (id: string, label: string, count: number): string =>
-    `<button data-act="activity-node" data-v="${id}" class="${ui.activityNode === id ? 'on' : ''}">${esc(label)} <i class="count">${count}</i></button>`;
-  const filters =
-    chip('', 'Everywhere', found.length) +
+  const place = (id: string, label: string, count: number, readyCount: number): string =>
+    `<button class="list-item${ui.activityNode === id ? ' on' : ''}" data-act="activity-node" data-v="${id}">
+      ${id ? artLayer('locations', id, 'item-art') : ''}
+      <span class="item-text"><b>${esc(label)}</b><span>${count} found · ${readyCount} ready</span></span></button>`;
+  const places =
+    place('', 'Everywhere', found.length, found.filter(ready).length) +
     nodes
-      .map((n) => chip(n.id, n.name, (ACTIVITIES_BY_NODE[n.id] ?? []).filter((a) => state.activities[a.id]).length))
+      .map((n) => {
+        const here = (ACTIVITIES_BY_NODE[n.id] ?? []).filter((a) => state.activities[a.id]);
+        return place(n.id, n.name, here.length, here.filter(ready).length);
+      })
       .join('');
 
   let list = ui.activityNode ? found.filter((a) => a.node === ui.activityNode) : found;
-  if (ui.activityReadyOnly) {
-    list = list.filter((a) => (state.activities[a.id]?.readyAt ?? 0) <= state.time);
-  }
-  // Ready first, then by location and tier.
-  list = [...list].sort((a, b) => {
-    const ra = (state.activities[a.id]?.readyAt ?? 0) > state.time ? 1 : 0;
-    const rb = (state.activities[b.id]?.readyAt ?? 0) > state.time ? 1 : 0;
-    return ra - rb || a.node.localeCompare(b.node) || a.tier - b.tier || a.id.localeCompare(b.id);
-  });
-  const shown = list.slice(0, 40);
+  if (ui.activityReadyOnly) list = list.filter(ready);
+  list = [...list].sort((a, b) => (ready(a) ? 0 : 1) - (ready(b) ? 0 : 1) || a.node.localeCompare(b.node) || a.tier - b.tier || a.id.localeCompare(b.id));
+  const shown = list.slice(0, 48);
 
-  return `<div class="summary">
-      <div><span>Discovered</span><b>${found.length} / ${ACTIVITIES.length}</b>${bar(found.length / ACTIVITIES.length, 'move')}
-        <small>${ACTIVITY_TYPE_COUNT} kinds of work across the Shelf. Arrive somewhere new, survey a site, finish a job or settle a contract to turn up more.</small></div>
-      <div><span>Runs completed</span><b>${num(runs)}</b><small>Every activity can be repeated once its cooldown passes. Higher tiers ask more of the ship and pay more.</small></div>
+  return `<div class="split">
+    <nav class="split-list" aria-label="Locations"><h3 class="list-head">Where</h3>${places}
+      <button class="toggle${ui.activityReadyOnly ? ' on' : ''}" data-act="activity-ready" aria-pressed="${ui.activityReadyOnly}"><i></i>Ready to start only</button></nav>
+    <div class="split-detail">
+      ${ui.activityNode ? `<div class="place-banner">${artLayer('locations', ui.activityNode, 'hero-art')}<div class="hero-shade"></div><div class="hero-text"><h2>${esc(NODE_BY_ID[ui.activityNode]?.name ?? '')}</h2><p>${esc(NODE_BY_ID[ui.activityNode]?.blurb ?? '')}</p></div></div>` : ''}
+      ${shown.length ? `<div class="grid two">${shown.map((a) => activityCard(state, a)).join('')}</div>` : empty('Nothing matches', 'Clear the filters, or go and look somewhere new: arriving, surveying and settling contracts all turn up more work.')}
+      ${list.length > shown.length ? `<p class="fine">Showing ${shown.length} of ${list.length}. Pick a location to narrow the list.</p>` : ''}
     </div>
-    <div class="seg wrap filters">${filters}
-      <button data-act="activity-ready" class="${ui.activityReadyOnly ? 'on' : ''}">Ready only</button></div>
-    <div class="grid two">${shown.map((a) => activityRow(state, a)).join('')}</div>
-    ${list.length > shown.length ? `<p class="fine">Showing ${shown.length} of ${list.length}. Filter by location to narrow the list.</p>` : ''}
-    ${list.length === 0 ? '<p class="fine">Nothing matches. Clear the filters, or go and look somewhere new.</p>' : ''}`;
+  </div>`;
+}
+
+function activitiesHead(state: GameState): string {
+  const found = ACTIVITIES.filter((a) => state.activities[a.id]);
+  const runs = found.reduce((sum, a) => sum + (state.activities[a.id]?.done ?? 0), 0);
+  const readyCount = found.filter((a) => (state.activities[a.id]?.readyAt ?? 0) <= state.time).length;
+  return stat('Discovered', `${found.length} / ${ACTIVITIES.length}`) + stat('Ready now', String(readyCount), readyCount ? 'good' : '') + stat('Runs done', num(runs)) + stat('Kinds of work', String(ACTIVITY_TYPE_COUNT));
 }
 
 /* ------------------------------------------------------------------- shell */
 
+/** Banner art behind each screen's header. */
+function bannerFor(state: GameState, ui: UiState, id: DrawerId): [ArtGroup, string] {
+  switch (id) {
+    case 'contracts': {
+      const m = pickedMission(state, ui);
+      return ['locations', m ? missionPlace(m.id) : 'tallow'];
+    }
+    case 'activities':
+      return ['locations', ui.activityNode || 'ladder'];
+    case 'station':
+      return ['locations', 'tallow'];
+    case 'shipyard':
+      return ['facilities', 'shipyard'];
+    case 'refit':
+      return ['facilities', 'repairdock'];
+    case 'ledger':
+      return ['facilities', 'command'];
+  }
+}
+
 export function renderDrawer(host: Host, ui: UiState): string {
   if (!ui.drawer) return '';
   const state = host.state();
+  const id = ui.drawer;
+  const tab = tabOf(ui, id);
   let body = '';
-  switch (ui.drawer) {
+  let head = '';
+  switch (id) {
     case 'contracts':
-      body = renderContracts(state);
+      body = renderContracts(state, ui);
+      head = contractsHead(state);
       break;
     case 'activities':
       body = renderActivities(state, ui);
+      head = activitiesHead(state);
       break;
     case 'station':
-      body = renderStation(state);
+      body = renderStation(state, tab);
+      head = stationHead(state);
       break;
     case 'shipyard':
-      body = renderShipyard(host);
+      body = renderShipyard(host, tab);
+      head = shipyardHead(state);
       break;
     case 'refit':
-      body = renderRefit(state, ui);
+      body = renderRefit(host, ui, tab);
+      head = refitHead(host, ui);
       break;
     case 'ledger':
-      body = renderLedger(state);
+      body = renderLedger(state, tab);
+      head = ledgerHead(state);
       break;
   }
-  return `<div class="drawer-panel" role="dialog" aria-label="${DRAWER_TITLE[ui.drawer]}">
-    <header class="drawer-head"><h1>${DRAWER_TITLE[ui.drawer]}</h1><button data-act="close-drawer" aria-label="Close">Close</button></header>
-    <div class="drawer-body" data-scroll="drawer">${body}</div>
+  const screen = SCREENS.find((s) => s.id === id);
+  const [group, art] = bannerFor(state, ui, id);
+  const tabs = TABS[id];
+  const nav = SCREENS.map(
+    (s) =>
+      `<button class="${s.id === id ? 'on' : ''}" data-act="drawer" data-v="${s.id}" aria-pressed="${s.id === id}" title="${esc(s.title)} (${s.key})">${icon(s.id, 18)}<span>${esc(s.title.replace('Tallow ', ''))}</span></button>`,
+  ).join('');
+
+  return `<div class="screen screen-${id}" role="dialog" aria-label="${esc(screen?.title ?? '')}" data-key="screen-${id}">
+    <div class="screen-banner">${artLayer(group, art, 'banner-art')}<div class="banner-shade"></div></div>
+    <header class="screen-head">
+      <div class="screen-title"><h1>${esc(screen?.title ?? '')}</h1><div class="head-stats">${head}</div></div>
+      <nav class="screen-nav" aria-label="Screens">${nav}</nav>
+      <button class="screen-close" data-act="close-drawer" aria-label="Close">${icon('close', 18)}<kbd>Esc</kbd></button>
+    </header>
+    ${
+      tabs
+        ? `<nav class="tabs" role="tablist">${tabs
+            .map((t) => `<button role="tab" class="${t.id === tab ? 'on' : ''}" aria-selected="${t.id === tab}" data-act="tab" data-v="${t.id}">${esc(t.label)}</button>`)
+            .join('')}</nav>`
+        : ''
+    }
+    <div class="screen-body" data-scroll="drawer" data-key="body-${id}-${tab}">${body}</div>
   </div>`;
 }

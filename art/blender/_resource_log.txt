@@ -1,0 +1,213 @@
+19:32:26 HULL-TERN: 8308 tris
+19:32:27 guard[export HULL-TERN] free_ram=13.2GB cpu=20%
+19:32:28 exported HULL-TERN: 8308 tris, 736 KB
+19:32:29 guard[render HULL-TERN.png] free_ram=12.8GB cpu=20%
+19:32:34 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-TERN.png in 5s; free_ram=11.9GB
+19:33:46 HULL-TERN: 8440 tris
+19:33:47 guard[export HULL-TERN] free_ram=2.2GB cpu=28%
+19:34:07 guard[export HULL-TERN] free_ram=2.2GB cpu=27%
+19:34:28 guard[export HULL-TERN] free_ram=2.1GB cpu=17%
+19:34:48 guard[export HULL-TERN] free_ram=2.1GB cpu=50%
+19:35:09 guard[export HULL-TERN] free_ram=0.7GB cpu=22%
+19:35:29 guard[export HULL-TERN] free_ram=2.1GB cpu=29%
+19:35:50 guard[export HULL-TERN] free_ram=1.9GB cpu=22%
+19:36:10 guard[export HULL-TERN] free_ram=15.5GB cpu=22%
+19:36:11 exported HULL-TERN: 8440 tris, 732 KB
+19:36:11 guard[render HULL-TERN.png] free_ram=15.5GB cpu=28%
+19:36:16 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-TERN.png in 5s; free_ram=15.4GB
+19:41:14 HULL-TERN: 8440 tris
+19:41:14 guard[export HULL-TERN] free_ram=5.4GB cpu=25%
+19:41:15 exported HULL-TERN: 8440 tris, 731 KB
+19:41:16 guard[render HULL-TERN.png] free_ram=5.1GB cpu=37%
+19:41:22 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-TERN.png in 6s; free_ram=4.0GB
+19:41:23 HULL-MATTOCK: 8132 tris
+19:41:24 guard[export HULL-MATTOCK] free_ram=3.5GB cpu=67%
+19:41:44 guard[export HULL-MATTOCK] free_ram=14.9GB cpu=26%
+19:41:44 exported HULL-MATTOCK: 8132 tris, 768 KB
+19:41:45 guard[render HULL-MATTOCK.png] free_ram=15.0GB cpu=30%
+19:41:51 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-MATTOCK.png in 7s; free_ram=14.9GB
+19:41:52 HULL-DRAY: 11672 tris
+19:41:53 guard[export HULL-DRAY] free_ram=14.9GB cpu=24%
+19:41:53 exported HULL-DRAY: 11672 tris, 1071 KB
+19:41:54 guard[render HULL-DRAY.png] free_ram=14.9GB cpu=24%
+19:42:01 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-DRAY.png in 7s; free_ram=13.8GB
+19:42:02 HULL-HALBERD: 5132 tris
+19:42:02 guard[export HULL-HALBERD] free_ram=13.6GB cpu=41%
+19:42:02 exported HULL-HALBERD: 5132 tris, 535 KB
+19:42:03 guard[render HULL-HALBERD.png] free_ram=13.4GB cpu=34%
+19:42:09 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-HALBERD.png in 6s; free_ram=12.4GB
+19:42:10 HULL-CORVID: 12236 tris
+19:42:11 guard[export HULL-CORVID] free_ram=12.3GB cpu=30%
+19:42:11 exported HULL-CORVID: 12236 tris, 972 KB
+19:42:12 guard[render HULL-CORVID.png] free_ram=12.2GB cpu=21%
+19:42:18 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-CORVID.png in 7s; free_ram=11.0GB
+19:42:19 HULL-SABLE: 9688 tris
+19:42:20 guard[export HULL-SABLE] free_ram=10.9GB cpu=31%
+19:42:20 exported HULL-SABLE: 9688 tris, 806 KB
+19:42:20 guard[render HULL-SABLE.png] free_ram=10.7GB cpu=45%
+19:42:27 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-SABLE.png in 6s; free_ram=9.5GB
+19:42:28 HULL-GLAIVE: 15336 tris
+19:42:28 guard[export HULL-GLAIVE] free_ram=9.4GB cpu=23%
+19:42:28 exported HULL-GLAIVE: 15336 tris, 1100 KB
+19:42:29 guard[render HULL-GLAIVE.png] free_ram=9.3GB cpu=27%
+19:42:35 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-GLAIVE.png in 6s; free_ram=8.1GB
+19:42:36 HULL-ASPHODEL: 21812 tris
+19:42:37 guard[export HULL-ASPHODEL] free_ram=8.0GB cpu=31%
+19:42:37 exported HULL-ASPHODEL: 21812 tris, 1491 KB
+19:42:38 guard[render HULL-ASPHODEL.png] free_ram=7.9GB cpu=25%
+19:42:45 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-ASPHODEL.png in 8s; free_ram=6.0GB
+19:42:46 HULL-EMBER: 6952 tris
+19:42:47 guard[export HULL-EMBER] free_ram=5.8GB cpu=27%
+19:42:47 exported HULL-EMBER: 6952 tris, 542 KB
+19:42:47 guard[render HULL-EMBER.png] free_ram=5.4GB cpu=26%
+19:42:54 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-EMBER.png in 6s; free_ram=4.3GB
+19:45:12 hostile-raider: 4236 tris
+19:45:13 guard[export hostile-raider] free_ram=11.7GB cpu=36%
+19:45:13 exported hostile-raider: 4236 tris, 289 KB
+19:45:14 guard[render hostile-raider.png] free_ram=11.5GB cpu=22%
+19:45:21 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\hostile-raider.png in 7s; free_ram=10.2GB
+19:45:21 hostile-sentry: 2920 tris
+19:45:22 guard[export hostile-sentry] free_ram=10.1GB cpu=24%
+19:45:22 exported hostile-sentry: 2920 tris, 167 KB
+19:45:22 guard[render hostile-sentry.png] free_ram=10.0GB cpu=25%
+19:45:28 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\hostile-sentry.png in 6s; free_ram=9.5GB
+19:45:28 hostile-gunline: 5412 tris
+19:45:29 guard[export hostile-gunline] free_ram=9.5GB cpu=31%
+19:45:29 exported hostile-gunline: 5412 tris, 348 KB
+19:45:30 guard[render hostile-gunline.png] free_ram=9.4GB cpu=24%
+19:45:37 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\hostile-gunline.png in 7s; free_ram=8.2GB
+19:48:44 station-core: 19596 tris
+19:48:45 guard[export station-core] free_ram=16.0GB cpu=22%
+19:48:45 exported station-core: 19596 tris, 1415 KB
+19:48:45 station-command: 5052 tris
+19:48:46 guard[export station-command] free_ram=16.0GB cpu=22%
+19:48:46 exported station-command: 5052 tris, 547 KB
+19:48:46 station-reactor: 9116 tris
+19:48:47 guard[export station-reactor] free_ram=16.0GB cpu=19%
+19:48:47 exported station-reactor: 9116 tris, 715 KB
+19:48:47 station-shipyard: 5224 tris
+19:48:47 guard[export station-shipyard] free_ram=16.0GB cpu=18%
+19:48:47 exported station-shipyard: 5224 tris, 569 KB
+19:48:47 station-refinery: 3720 tris
+19:48:48 guard[export station-refinery] free_ram=16.0GB cpu=19%
+19:48:48 exported station-refinery: 3720 tris, 419 KB
+19:48:48 station-fabricator: 2992 tris
+19:48:49 guard[export station-fabricator] free_ram=16.0GB cpu=19%
+19:48:49 exported station-fabricator: 2992 tris, 444 KB
+19:48:49 station-warehouse: 3516 tris
+19:48:49 guard[export station-warehouse] free_ram=16.0GB cpu=29%
+19:48:49 exported station-warehouse: 3516 tris, 472 KB
+19:48:50 station-surveylab: 2500 tris
+19:48:50 guard[export station-surveylab] free_ram=16.0GB cpu=21%
+19:48:50 exported station-surveylab: 2500 tris, 323 KB
+19:48:50 station-repairdock: 3508 tris
+19:48:51 guard[export station-repairdock] free_ram=16.0GB cpu=23%
+19:48:51 exported station-repairdock: 3508 tris, 449 KB
+19:48:51 station-dronebay: 3220 tris
+19:48:51 guard[export station-dronebay] free_ram=16.0GB cpu=20%
+19:48:52 exported station-dronebay: 3220 tris, 468 KB
+19:48:53 guard[render station.png] free_ram=16.0GB cpu=29%
+19:49:00 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\station.png in 7s; free_ram=15.4GB
+19:49:22 station-command: 5052 tris
+19:49:22 station-surveylab: 2500 tris
+19:49:23 guard[render station.png] free_ram=15.9GB cpu=19%
+19:49:28 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\station.png in 6s; free_ram=14.8GB
+19:49:51 HULL-TERN: 8360 tris
+19:49:52 guard[render HULL-TERN.png] free_ram=11.3GB cpu=20%
+19:49:56 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-TERN.png in 5s; free_ram=10.2GB
+19:49:57 HULL-MATTOCK: 8196 tris
+19:49:58 guard[render HULL-MATTOCK.png] free_ram=10.0GB cpu=20%
+19:50:05 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-MATTOCK.png in 7s; free_ram=8.7GB
+19:50:06 HULL-DRAY: 11632 tris
+19:50:07 guard[render HULL-DRAY.png] free_ram=8.5GB cpu=27%
+19:50:15 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-DRAY.png in 8s; free_ram=6.9GB
+19:50:16 HULL-EMBER: 6912 tris
+19:50:16 guard[render HULL-EMBER.png] free_ram=6.8GB cpu=26%
+19:50:23 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\HULL-EMBER.png in 6s; free_ram=5.6GB
+19:50:58 HULL-TERN: 8360 tris
+19:50:58 guard[export HULL-TERN] free_ram=14.9GB cpu=21%
+19:50:59 exported HULL-TERN: 8360 tris, 683 KB
+19:51:00 guard[render HULL-TERN.png] free_ram=14.7GB cpu=21%
+19:52:22 rendered C:\Users\micha\starfall-art\masters\ships\HULL-TERN.png in 83s; free_ram=15.2GB
+19:52:23 HULL-MATTOCK: 8196 tris
+19:52:24 guard[export HULL-MATTOCK] free_ram=15.4GB cpu=24%
+19:52:24 exported HULL-MATTOCK: 8196 tris, 743 KB
+19:52:25 guard[render HULL-MATTOCK.png] free_ram=15.4GB cpu=22%
+19:54:54 rendered C:\Users\micha\starfall-art\masters\ships\HULL-MATTOCK.png in 149s; free_ram=5.8GB
+19:54:55 HULL-DRAY: 11632 tris
+19:54:55 guard[export HULL-DRAY] free_ram=5.9GB cpu=75%
+19:54:56 exported HULL-DRAY: 11632 tris, 1030 KB
+19:54:56 guard[render HULL-DRAY.png] free_ram=5.9GB cpu=40%
+19:57:34 rendered C:\Users\micha\starfall-art\masters\ships\HULL-DRAY.png in 158s; free_ram=16.1GB
+19:57:35 HULL-HALBERD: 5092 tris
+19:57:35 guard[export HULL-HALBERD] free_ram=16.3GB cpu=24%
+19:57:36 exported HULL-HALBERD: 5092 tris, 498 KB
+19:57:36 guard[render HULL-HALBERD.png] free_ram=16.3GB cpu=22%
+19:59:35 rendered C:\Users\micha\starfall-art\masters\ships\HULL-HALBERD.png in 119s; free_ram=16.2GB
+19:59:36 HULL-CORVID: 12156 tris
+19:59:36 guard[export HULL-CORVID] free_ram=16.4GB cpu=22%
+19:59:37 exported HULL-CORVID: 12156 tris, 922 KB
+19:59:37 guard[render HULL-CORVID.png] free_ram=16.4GB cpu=26%
+20:02:03 rendered C:\Users\micha\starfall-art\masters\ships\HULL-CORVID.png in 146s; free_ram=7.6GB
+20:02:05 HULL-SABLE: 9608 tris
+20:02:05 guard[export HULL-SABLE] free_ram=7.5GB cpu=31%
+20:02:05 exported HULL-SABLE: 9608 tris, 762 KB
+20:02:06 guard[render HULL-SABLE.png] free_ram=7.4GB cpu=28%
+20:04:00 rendered C:\Users\micha\starfall-art\masters\ships\HULL-SABLE.png in 114s; free_ram=15.8GB
+20:04:01 HULL-GLAIVE: 15256 tris
+20:04:01 guard[export HULL-GLAIVE] free_ram=16.2GB cpu=41%
+20:04:01 exported HULL-GLAIVE: 15256 tris, 1038 KB
+20:04:02 guard[render HULL-GLAIVE.png] free_ram=16.1GB cpu=36%
+20:06:21 rendered C:\Users\micha\starfall-art\masters\ships\HULL-GLAIVE.png in 139s; free_ram=9.9GB
+20:06:22 HULL-ASPHODEL: 21732 tris
+20:06:22 guard[export HULL-ASPHODEL] free_ram=10.0GB cpu=26%
+20:06:23 exported HULL-ASPHODEL: 21732 tris, 1445 KB
+20:06:23 guard[render HULL-ASPHODEL.png] free_ram=9.9GB cpu=38%
+20:09:09 rendered C:\Users\micha\starfall-art\masters\ships\HULL-ASPHODEL.png in 166s; free_ram=15.8GB
+20:09:10 HULL-EMBER: 6912 tris
+20:09:10 guard[export HULL-EMBER] free_ram=16.0GB cpu=29%
+20:09:10 exported HULL-EMBER: 6912 tris, 541 KB
+20:09:11 guard[render HULL-EMBER.png] free_ram=16.0GB cpu=19%
+20:11:02 rendered C:\Users\micha\starfall-art\masters\ships\HULL-EMBER.png in 111s; free_ram=13.6GB
+20:11:14 hostile-sentry: 3032 tris
+20:11:14 guard[export hostile-sentry] free_ram=11.9GB cpu=18%
+20:11:14 exported hostile-sentry: 3032 tris, 168 KB
+20:11:15 guard[render hostile-sentry.png] free_ram=11.7GB cpu=23%
+20:11:21 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\hostile-sentry.png in 6s; free_ram=10.1GB
+20:11:22 hostile-gunline: 5708 tris
+20:11:22 guard[export hostile-gunline] free_ram=10.1GB cpu=34%
+20:11:22 exported hostile-gunline: 5708 tris, 368 KB
+20:11:23 guard[render hostile-gunline.png] free_ram=10.0GB cpu=31%
+20:11:30 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev\hostile-gunline.png in 8s; free_ram=8.5GB
+20:11:42 station-core: 19508 tris
+20:11:42 guard[export station-core] free_ram=6.8GB cpu=29%
+20:11:43 exported station-core: 19508 tris, 1409 KB
+20:11:43 station-command: 5052 tris
+20:11:43 guard[export station-command] free_ram=6.6GB cpu=32%
+20:11:44 exported station-command: 5052 tris, 547 KB
+20:11:44 station-reactor: 9116 tris
+20:11:44 guard[export station-reactor] free_ram=6.5GB cpu=32%
+20:11:44 exported station-reactor: 9116 tris, 703 KB
+20:11:44 station-shipyard: 5224 tris
+20:11:45 guard[export station-shipyard] free_ram=6.3GB cpu=32%
+20:11:45 exported station-shipyard: 5224 tris, 569 KB
+20:11:45 station-refinery: 3720 tris
+20:11:46 guard[export station-refinery] free_ram=6.1GB cpu=37%
+20:11:46 exported station-refinery: 3720 tris, 419 KB
+20:11:46 station-fabricator: 2992 tris
+20:11:46 guard[export station-fabricator] free_ram=6.1GB cpu=34%
+20:11:47 exported station-fabricator: 2992 tris, 444 KB
+20:11:47 station-warehouse: 3516 tris
+20:11:47 guard[export station-warehouse] free_ram=6.0GB cpu=22%
+20:11:47 exported station-warehouse: 3516 tris, 472 KB
+20:11:47 station-surveylab: 2500 tris
+20:11:48 guard[export station-surveylab] free_ram=5.8GB cpu=30%
+20:11:48 exported station-surveylab: 2500 tris, 323 KB
+20:11:48 station-repairdock: 3508 tris
+20:11:48 guard[export station-repairdock] free_ram=5.7GB cpu=28%
+20:11:49 exported station-repairdock: 3508 tris, 449 KB
+20:11:49 station-dronebay: 3220 tris
+20:11:49 guard[export station-dronebay] free_ram=5.6GB cpu=23%
+20:11:49 exported station-dronebay: 3220 tris, 468 KB
+20:11:51 guard[render station-tallow.png] free_ram=5.4GB cpu=29%
+20:14:07 rendered C:\Users\micha\starfall-art\masters\ships\station-tallow.png in 137s; free_ram=10.8GB
