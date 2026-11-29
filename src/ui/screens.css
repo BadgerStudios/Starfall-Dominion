@@ -2975,86 +2975,6 @@ table.listings tr.lapsed td {
   }
 }
 
-/* Title: two worlds, side by side. */
-.title-modes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  max-width: 820px;
-  margin-bottom: 16px;
-}
-
-.mode {
-  padding: 18px 20px 16px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 5px;
-  background: rgba(5, 8, 12, 0.62);
-  backdrop-filter: blur(8px);
-}
-
-.mode.primary-mode {
-  border-color: var(--brass);
-  box-shadow: 0 0 0 1px rgba(201, 163, 92, 0.25), 0 18px 50px rgba(0, 0, 0, 0.5);
-}
-
-.mode.off {
-  opacity: 0.6;
-}
-
-.mode h2 {
-  font-size: 24px;
-  margin-bottom: 6px;
-}
-
-.mode p {
-  font: 400 14px/1.5 var(--text);
-  color: var(--dim);
-  min-height: 63px;
-  margin-bottom: 14px;
-}
-
-.mode-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.mode-actions button {
-  min-height: 46px;
-  padding: 0 20px;
-  font-size: 15px;
-}
-
-@media (max-width: 900px) {
-  .title-modes {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .mode p {
-    min-height: 0;
-  }
-}
-
-/* ------------------------------------------------------------- chat bar */
-
-#chatbar {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  z-index: 11;
-  zoom: var(--ui-zoom);
-  pointer-events: none;
-}
-
-#chatbar > * {
-  pointer-events: auto;
-}
-
-.chat-tab {
-  position: absolute;
-  right: 0;
-  top: -60px;
 /* ------------------------------------------------------- friends, profiles */
 
 .emblem-sm {
@@ -3244,6 +3164,156 @@ table.listings tr.lapsed td {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  padding: 10px 4px 7px;
+  color: var(--dim);
+}
+
+.emblem-pick .icon {
+  display: block;
+  color: var(--brass);
+}
+
+.emblem-pick span {
+  font: 500 11.5px var(--ui);
+}
+
+.emblem-pick.on {
+  border-color: var(--brass);
+  color: var(--vellum);
+  background: linear-gradient(180deg, rgba(201, 163, 92, 0.2), rgba(201, 163, 92, 0.04));
+}
+
+.emblem-pick.on .icon {
+  color: var(--brass-bright);
+}
+
+.pills.titles .pill.on {
+  color: #04161a;
+  background: var(--brass-bright);
+  border-color: var(--brass-bright);
+}
+
+.pills .pill.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.profile-edit textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  padding: 10px 12px;
+  border: 1px solid rgba(214, 178, 110, 0.35);
+  border-radius: 3px;
+  background: rgba(6, 9, 14, 0.9);
+  color: var(--vellum);
+  font: 15px/1.5 var(--text);
+  resize: vertical;
+}
+
+.profile-edit textarea:focus-visible {
+  outline: 0;
+  border-color: var(--brass);
+}
+
+@media (max-width: 760px) {
+  .stat-grid.five {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .emblem-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .profile-head {
+    flex-wrap: wrap;
+  }
+}
+
+/* Title: two worlds, side by side. */
+.title-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  max-width: 820px;
+  margin-bottom: 16px;
+}
+
+.mode {
+  padding: 18px 20px 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  background: rgba(5, 8, 12, 0.62);
+  backdrop-filter: blur(8px);
+}
+
+.mode.primary-mode {
+  border-color: var(--brass);
+  box-shadow: 0 0 0 1px rgba(201, 163, 92, 0.25), 0 18px 50px rgba(0, 0, 0, 0.5);
+}
+
+.mode.off {
+  opacity: 0.6;
+}
+
+.mode h2 {
+  font-size: 24px;
+  margin-bottom: 6px;
+}
+
+.mode p {
+  font: 400 14px/1.5 var(--text);
+  color: var(--dim);
+  min-height: 63px;
+  margin-bottom: 14px;
+}
+
+.mode-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mode-actions button {
+  min-height: 46px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+@media (max-width: 900px) {
+  .title-modes {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .mode p {
+    min-height: 0;
+  }
+}
+
+/* ------------------------------------------------------------- chat bar */
+
+#chatbar {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  z-index: 11;
+  zoom: var(--ui-zoom);
+  pointer-events: none;
+}
+
+#chatbar > * {
+  pointer-events: auto;
+}
+
+.chat-tab {
+  position: absolute;
+  right: 0;
+  top: -60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
   width: 34px;
   min-height: 0;
   padding: 10px 0 8px;
@@ -3393,68 +3463,5 @@ table.listings tr.lapsed td {
     width: auto;
     height: min(420px, 55vh);
     border-radius: 4px;
-  padding: 10px 4px 7px;
-  color: var(--dim);
-}
-
-.emblem-pick .icon {
-  display: block;
-  color: var(--brass);
-}
-
-.emblem-pick span {
-  font: 500 11.5px var(--ui);
-}
-
-.emblem-pick.on {
-  border-color: var(--brass);
-  color: var(--vellum);
-  background: linear-gradient(180deg, rgba(201, 163, 92, 0.2), rgba(201, 163, 92, 0.04));
-}
-
-.emblem-pick.on .icon {
-  color: var(--brass-bright);
-}
-
-.pills.titles .pill.on {
-  color: #04161a;
-  background: var(--brass-bright);
-  border-color: var(--brass-bright);
-}
-
-.pills .pill.locked {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.profile-edit textarea {
-  display: block;
-  width: 100%;
-  min-height: 96px;
-  padding: 10px 12px;
-  border: 1px solid rgba(214, 178, 110, 0.35);
-  border-radius: 3px;
-  background: rgba(6, 9, 14, 0.9);
-  color: var(--vellum);
-  font: 15px/1.5 var(--text);
-  resize: vertical;
-}
-
-.profile-edit textarea:focus-visible {
-  outline: 0;
-  border-color: var(--brass);
-}
-
-@media (max-width: 760px) {
-  .stat-grid.five {
-    grid-template-columns: repeat(3, 1fr);
-  }
-
-  .emblem-grid {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  .profile-head {
-    flex-wrap: wrap;
   }
 }
