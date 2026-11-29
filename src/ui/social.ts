@@ -1,0 +1,329 @@
+/**
+ * Client for the shared world (`/api/social/...`, see `server/social.ts`).
+ *
+ * Holds the last answer from each route so the Shelf screen can render from a
+ * snapshot like every other panel, and runs the polling: chat every five
+ * seconds while the Shelf screen is open (a slow trickle while it is closed,
+ * only so the rail badge can count unread lines), the directory, alliance and
+ * market every fifteen seconds while their tab is open, and each of them again
+ * after any action that changes it.
+ *
+ * Nothing here touches `GameState`. Goods and credits only move on the
+ * server, which pushes the campaign's new state on the next sync.
+ */
+import type { AllianceView, ChatMessage, GoodKind, InviteView, ListingView, PlayerView, Role } from '../../server/social';
+
+export type { AllianceView, ChatMessage, GoodKind, InviteView, ListingView, PlayerView, Role };
+
+export const GOOD_KINDS: readonly GoodKind[] = ['alloy', 'silicate', 'volatile', 'plating', 'ceramic', 'reagent', 'parts', 'module'] as const;
+
+export const CHAT_MAX_CHARS = 240;
+export const MARKET_FEE_PCT = 5;
+
+/** Control and zero-width characters the server strips, built from code points so no editor can mangle them. */
+const c = (n: number): string => String.fromCharCode(n);
+const CONTROL_RE = new RegExp(`[${c(0)}-${c(0x1f)}${c(0x7f)}-${c(0x9f)}${c(0x200b)}-${c(0x200f)}${c(0x2028)}${c(0x2029)}${c(0xfeff)}]`, 'g');
+
+/** Same cleaning the server applies, so what is sent is what will be kept. */
+export function cleanChat(text: string): string {
+  return text.replace(CONTROL_RE, '').trim();
+}
+
+export const ALLIANCE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 '\-]{1,22}[A-Za-z0-9]$/;
+export const ALLIANCE_TAG_RE = /^[A-Z]{2,5}$/;
+
+export type SocialResult<T = unknown> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+export type ApiCall = (path: string, body?: unknown) => Promise<{ status: number; data: Record<string, unknown> }>;
+
+export interface SocialHooks {
+  /** Whether a token is held; nothing is requested otherwise. */
+  signedIn(): boolean;
+  /** The server refused the session: 401 or 403 on any route. */
+  signedOut(message: string): void;
+  /** Something cached changed; panels should redraw. */
+  changed(): void;
+}
+
+/** What the screen is showing, so polling only runs for what is on screen. */
+export interface SocialFocus {
+  open: boolean;
+  tab: string;
+  channel: string;
+}
+
+const CHAT_POLL_MS = 5_000;
+const CHAT_IDLE_POLL_MS = 30_000;
+const DATA_POLL_MS = 15_000;
+const BACKOFF_MS = 5_000;
+
+export class SocialClient {
+  /** Messages per channel, oldest first, capped to the server's page history. */
+  readonly messages = new Map<string, ChatMessage[]>();
+  /** Lines received on `shelf` or the alliance channel that have not been on screen. */
+  unread = 0;
+  /** Why the last chat line was refused (muted, too fast), shown under the input. */
+  chatError = '';
+  players: PlayerView[] | null = null;
+  alliance: AllianceView | null = null;
+  invites: InviteView[] = [];
+  listings: ListingView[] = [];
+  mine: ListingView[] = [];
+  /** Last filter the market was fetched with. */
+  marketKind: GoodKind | '' = '';
+  /** Requests in flight by route, so a slow reply is never doubled. */
+  private readonly inflight = new Set<string>();
+  private readonly fetchedAt = new Map<string, number>();
+  /** Nothing is polled before this moment, after a 429 or a network failure. */
+  private backoffUntil = 0;
+  /** The channel on screen right now; its new lines are not unread. */
+  private viewing: string | null = null;
+  private lastTab = '';
+
+  constructor(
+    private readonly api: ApiCall,
+    private readonly hooks: SocialHooks,
+  ) {}
+
+  /** Forget everything, on sign-in and sign-out. */
+  reset(): void {
+    this.messages.clear();
+    this.unread = 0;
+    this.chatError = '';
+    this.players = null;
+    this.alliance = null;
+    this.invites = [];
+    this.listings = [];
+    this.mine = [];
+    this.marketKind = '';
+    this.inflight.clear();
+    this.fetchedAt.clear();
+    this.viewing = null;
+    this.lastTab = '';
+    this.backoffUntil = 0;
+  }
+
+  /** The alliance channel name, when the player is in one. */
+  allianceChannel(): string | null {
+    return this.alliance ? `alliance:${this.alliance.id}` : null;
+  }
+
+  private async call<T>(path: string, body: unknown, pick: (data: Record<string, unknown>) => T): Promise<SocialResult<T>> {
+    if (!this.hooks.signedIn()) return { ok: false, status: 401, error: 'Sign in first.' };
+    try {
+      const { status, data } = await this.api(path, body);
+      const error = String(data['error'] ?? '');
+      // 401 is always the session. The social routes also answer 403 for a
+      // refused action (muted, not an officer), so only a suspension ends it.
+      if (status === 401 || (status === 403 && /suspended/i.test(error))) {
+        this.hooks.signedOut(error || 'Signed out.');
+        return { ok: false, status, error: error || 'Signed out.' };
+      }
+      if (status === 429) this.backoffUntil = Date.now() + BACKOFF_MS;
+      if (status !== 200) return { ok: false, status, error: String(data['error'] ?? 'The server refused that.') };
+      return { ok: true, value: pick(data) };
+    } catch {
+      this.backoffUntil = Date.now() + BACKOFF_MS;
+      return { ok: false, status: 0, error: 'Cannot reach the server.' };
+    }
+  }
+
+  /* ---------------------------------------------------------------- chat */
+
+  async chat(channel: string, since?: number): Promise<SocialResult<ChatMessage[]>> {
+    const list = this.messages.get(channel) ?? [];
+    const cursor = since ?? list[list.length - 1]?.id ?? 0;
+    const key = `chat:${channel}`;
+    if (this.inflight.has(key)) return { ok: true, value: [] };
+    this.inflight.add(key);
+    const r = await this.call(`./api/social/chat/${encodeURIComponent(channel)}?since=${cursor}`, undefined, (d) => (Array.isArray(d['messages']) ? (d['messages'] as ChatMessage[]) : []));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (!r.ok) return r;
+    if (r.value.length) {
+      const known = new Set(list.map((m) => m.id));
+      const fresh = r.value.filter((m) => !known.has(m.id));
+      const merged = [...list, ...fresh].slice(-500);
+      this.messages.set(channel, merged);
+      if (this.viewing !== channel) this.unread += fresh.length;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  async post(channel: string, text: string): Promise<SocialResult<ChatMessage>> {
+    const clean = cleanChat(text).slice(0, CHAT_MAX_CHARS);
+    if (!clean) return { ok: false, status: 400, error: 'Say something.' };
+    const r = await this.call(`./api/social/chat/${encodeURIComponent(channel)}`, { text: clean }, (d) => d['message'] as ChatMessage);
+    this.chatError = r.ok ? '' : r.error;
+    if (r.ok) {
+      const list = this.messages.get(channel) ?? [];
+      if (!list.some((m) => m.id === r.value.id)) this.messages.set(channel, [...list, r.value].slice(-500));
+    }
+    this.hooks.changed();
+    return r;
+  }
+
+  /** Everything up to now has been on screen. */
+  markRead(channel: string | null): void {
+    this.viewing = channel;
+    if (channel !== null && this.unread !== 0) {
+      this.unread = 0;
+      this.hooks.changed();
+    }
+  }
+
+  /* -------------------------------------------------------------- players */
+
+  async refreshPlayers(): Promise<SocialResult<PlayerView[]>> {
+    const key = 'players';
+    if (this.inflight.has(key)) return { ok: true, value: this.players ?? [] };
+    this.inflight.add(key);
+    const r = await this.call('./api/social/players', undefined, (d) => (Array.isArray(d) ? (d as unknown as PlayerView[]) : []));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) {
+      this.players = r.value;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  /* ------------------------------------------------------------- alliance */
+
+  private adoptAlliance(d: Record<string, unknown>): { alliance: AllianceView | null; invites: InviteView[] } {
+    return {
+      alliance: (d['alliance'] as AllianceView | null | undefined) ?? null,
+      invites: Array.isArray(d['invites']) ? (d['invites'] as InviteView[]) : [],
+    };
+  }
+
+  async refreshAlliance(): Promise<SocialResult<{ alliance: AllianceView | null; invites: InviteView[] }>> {
+    const key = 'alliance';
+    if (this.inflight.has(key)) return { ok: true, value: { alliance: this.alliance, invites: this.invites } };
+    this.inflight.add(key);
+    const r = await this.call('./api/social/alliance', undefined, (d) => this.adoptAlliance(d));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) {
+      this.alliance = r.value.alliance;
+      this.invites = r.value.invites;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  /** An alliance action: post, then re-read the alliance so the screen agrees with the server. */
+  private async allianceAction<T>(path: string, body: unknown, pick: (d: Record<string, unknown>) => T = (d) => d as unknown as T): Promise<SocialResult<T>> {
+    const r = await this.call(`./api/social/alliance/${path}`, body, pick);
+    void this.refreshAlliance();
+    return r;
+  }
+
+  createAlliance(name: string, tag: string): Promise<SocialResult<AllianceView>> {
+    return this.allianceAction('create', { name, tag });
+  }
+
+  invite(name: string): Promise<SocialResult<{ invited: string }>> {
+    return this.allianceAction('invite', { name });
+  }
+
+  accept(allianceId: number): Promise<SocialResult<AllianceView>> {
+    return this.allianceAction('accept', { allianceId });
+  }
+
+  decline(allianceId: number): Promise<SocialResult<unknown>> {
+    return this.allianceAction('decline', { allianceId });
+  }
+
+  leave(): Promise<SocialResult<{ dissolved: boolean }>> {
+    return this.allianceAction('leave', {});
+  }
+
+  kick(name: string): Promise<SocialResult<{ kicked: string }>> {
+    return this.allianceAction('kick', { name });
+  }
+
+  setRole(name: string, role: Role): Promise<SocialResult<{ name: string; role: Role }>> {
+    return this.allianceAction('role', { name, role });
+  }
+
+  donate(amount: number): Promise<SocialResult<{ treasury: number }>> {
+    return this.allianceAction('donate', { amount });
+  }
+
+  payout(name: string, amount: number): Promise<SocialResult<{ treasury: number; to: string }>> {
+    return this.allianceAction('payout', { name, amount });
+  }
+
+  /* --------------------------------------------------------------- market */
+
+  async refreshMarket(kind: GoodKind | '' = this.marketKind): Promise<SocialResult<{ listings: ListingView[]; mine: ListingView[] }>> {
+    const key = 'market';
+    if (this.inflight.has(key)) return { ok: true, value: { listings: this.listings, mine: this.mine } };
+    this.inflight.add(key);
+    const query = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+    const r = await this.call(`./api/social/market${query}`, undefined, (d) => ({
+      listings: Array.isArray(d['listings']) ? (d['listings'] as ListingView[]) : [],
+      mine: Array.isArray(d['mine']) ? (d['mine'] as ListingView[]) : [],
+    }));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) {
+      this.marketKind = kind;
+      this.listings = r.value.listings;
+      this.mine = r.value.mine;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  private async marketAction<T>(path: string, body: unknown): Promise<SocialResult<T>> {
+    const r = await this.call<T>(`./api/social/market/${path}`, body, (d) => d as unknown as T);
+    void this.refreshMarket();
+    return r;
+  }
+
+  createListing(kind: GoodKind, id: string, amount: number, price: number): Promise<SocialResult<ListingView>> {
+    return this.marketAction('create', kind === 'module' ? { kind, id, amount, price } : { kind, amount, price });
+  }
+
+  buy(listingId: number, amount: number): Promise<SocialResult<{ listing: ListingView; paid: number; fee: number }>> {
+    return this.marketAction('buy', { listingId, amount });
+  }
+
+  cancel(listingId: number): Promise<SocialResult<ListingView>> {
+    return this.marketAction('cancel', { listingId });
+  }
+
+  /* -------------------------------------------------------------- polling */
+
+  /**
+   * Called on every render pass. Fires whatever is due for what is on screen;
+   * cheap when nothing is.
+   */
+  poll(focus: SocialFocus): void {
+    if (!this.hooks.signedIn()) return;
+    const now = Date.now();
+    if (now < this.backoffUntil) return;
+    const due = (key: string, every: number): boolean => now - (this.fetchedAt.get(key) ?? 0) >= every;
+
+    if (focus.open) {
+      // Switching to a tab reads it afresh; the interval then takes over.
+      if (focus.tab !== this.lastTab) {
+        this.lastTab = focus.tab;
+        this.fetchedAt.delete(focus.tab === 'chat' ? `chat:${focus.channel}` : focus.tab);
+      }
+      // The alliance decides which channels exist and the head stats need all
+      // three, so each is read once when the screen opens and then while shown.
+      if (due('alliance', focus.tab === 'alliance' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('alliance')) void this.refreshAlliance();
+      if (due('players', focus.tab === 'players' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('players')) void this.refreshPlayers();
+      if (due('market', focus.tab === 'market' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('market')) void this.refreshMarket();
+      this.markRead(focus.tab === 'chat' ? focus.channel : null);
+      if (due(`chat:${focus.channel}`, CHAT_POLL_MS)) void this.chat(focus.channel);
+    } else {
+      this.markRead(null);
+      if (due('chat:shelf', CHAT_IDLE_POLL_MS)) void this.chat('shelf');
+    }
+  }
+}

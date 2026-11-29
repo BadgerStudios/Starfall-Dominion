@@ -22,11 +22,21 @@ import type { Command, Point, ResourceId, SimEvent, SlotId } from '../sim/types'
 import { FORMATIONS } from '../sim/types';
 import { renderContext, selectedMovers } from './context';
 import { artLayer, missionPlace, portraitLayer } from './art';
-import { SCREENS, renderDrawer, rewardList } from './drawers';
+import { SCREENS, TABS, renderDrawer, rewardList } from './drawers';
 import { esc, num } from './format';
 import { morph } from './morph';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderRoster, renderTicker, renderTopbar } from './panels';
-import type { DrawerId, Host, ModalSpec, UiState } from './state';
+import { DEFAULT_SHELF, goodName } from './shelf';
+import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type SocialResult } from './social';
+import type { DrawerId, Host, ModalSpec, ShelfState, UiState } from './state';
+
+/** Shelf form fields an `input` event may write. */
+const SHELF_FIELDS = new Set<keyof ShelfState>(['draft', 'playerSearch', 'buyAmount', 'sellAmount', 'sellPrice', 'donate', 'payoutTo', 'payoutAmount', 'invitee', 'createName', 'createTag']);
+
+const toInt = (raw: string): number => {
+  const n = Number(raw.trim());
+  return Number.isInteger(n) && n > 0 ? n : 0;
+};
 
 type RegionId =
   | 'topbar'
@@ -77,6 +87,7 @@ export class Ui {
     tabs: {},
     mission: null,
     refitSlot: null,
+    shelf: { ...DEFAULT_SHELF, createErrors: { name: '', tag: '' } },
   };
 
   private readonly regions = new Map<RegionId, HTMLElement>();
@@ -90,6 +101,9 @@ export class Ui {
   private pointerHeld = false;
   private dirty = true;
   private lastRender = 0;
+  /** The chat log element and its last line, so the log follows new lines. */
+  private chatLog: Element | null = null;
+  private chatLast = '';
 
   constructor(
     private readonly host: Host,
@@ -127,6 +141,61 @@ export class Ui {
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
     window.addEventListener('keydown', (e) => this.onKey(e));
+
+    // Shelf forms: fields are mirrored into view state as typed, so a redraw
+    // never loses a half-written number and totals follow the keystrokes.
+    root.addEventListener('input', (e) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return;
+      const field = el.dataset['field'] as keyof ShelfState | undefined;
+      if (!field || !SHELF_FIELDS.has(field)) return;
+      if (field === 'createTag') el.value = el.value.toUpperCase();
+      (this.ui.shelf as unknown as Record<string, string>)[field] = el.value;
+      // An error clears the moment the field becomes valid.
+      if (field === 'createName' && ALLIANCE_NAME_RE.test(el.value)) this.ui.shelf.createErrors.name = '';
+      if (field === 'createTag' && ALLIANCE_TAG_RE.test(el.value)) this.ui.shelf.createErrors.tag = '';
+      this.invalidate();
+    });
+    root.addEventListener('focusout', (e) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement) || !el.dataset['validate']) return;
+      this.validateCreate(el.dataset['validate']);
+      this.invalidate();
+    });
+    root.addEventListener('keydown', (e) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement)) return;
+      if (e.key === 'Enter' && el.dataset['enter']) {
+        e.preventDefault();
+        // Redraw first so the button's enabled state and data match the field.
+        this.invalidate();
+        this.render(true);
+        const button = this.root.querySelector<HTMLButtonElement>(`[data-act="${el.dataset['enter']}"]`);
+        if (button && !button.disabled) button.click();
+      } else if (e.key === 'Escape') {
+        el.blur();
+      }
+    });
+  }
+
+  /** Alliance form, checked on blur the way the server checks it. */
+  private validateCreate(field: string): void {
+    const shelf = this.ui.shelf;
+    if (field === 'name') {
+      shelf.createErrors.name =
+        shelf.createName && !ALLIANCE_NAME_RE.test(shelf.createName) ? 'Alliance names are 3 to 24 letters, digits, spaces, hyphens or apostrophes, starting and ending with a letter or digit.' : '';
+    }
+    if (field === 'tag') shelf.createErrors.tag = shelf.createTag && !ALLIANCE_TAG_RE.test(shelf.createTag) ? 'Tags are 2 to 5 capital letters.' : '';
+  }
+
+  /** Which Shelf tab and chat channel are showing, for the social client's polling. */
+  private shelfFocus(): { open: boolean; tab: string; channel: string } {
+    const ui = this.ui;
+    const want = ui.tabs['shelf'];
+    const tab = TABS['shelf']?.some((t) => t.id === want) ? (want ?? 'chat') : 'chat';
+    const allianceChannel = this.host.social.allianceChannel();
+    const channel = ui.shelf.channel === 'alliance' && allianceChannel ? allianceChannel : 'shelf';
+    return { open: ui.drawer === 'shelf' && !ui.title, tab, channel };
   }
 
   /** True while a scene or dialog is on screen and time should stand still. */
@@ -148,6 +217,7 @@ export class Ui {
     if (!this.ui.title) this.pump();
 
     const { host, ui } = this;
+    host.social.poll(this.shelfFocus());
     this.paint('topbar', renderTopbar(host));
     this.paint('rail', renderRail(host, ui));
     this.paint('title', ui.title ? this.titleHtml() : '');
@@ -156,6 +226,7 @@ export class Ui {
     this.paint('hint', renderHint(host));
     this.paint('ticker', renderTicker(host));
     this.paint('drawer', renderDrawer(host, ui));
+    this.followChat();
     this.paint('modal', ui.scene ? this.sceneHtml() : ui.modal ? this.modalHtml(ui.modal) : '');
     this.paint('ctxmenu', renderContext(host, ui));
     this.placeContext();
@@ -174,6 +245,21 @@ export class Ui {
     this.root.classList.toggle('cinema', ui.scene !== null);
     this.regions.get('roster')?.classList.toggle('open', ui.sheet === 'roster');
     this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
+  }
+
+  /** Newest chat line at the bottom: scroll there when the log appears or grows. */
+  private followChat(): void {
+    const log = this.root.querySelector('#chat-log');
+    if (!log) {
+      this.chatLog = null;
+      return;
+    }
+    const last = log.lastElementChild?.getAttribute('data-id') ?? '';
+    if (log !== this.chatLog || last !== this.chatLast) {
+      this.chatLog = log;
+      this.chatLast = last;
+      log.scrollTop = log.scrollHeight;
+    }
   }
 
   /** Keep the hold menu beside the press point and fully on screen. */
@@ -1211,8 +1297,231 @@ export class Ui {
         this.send({ type: 'fabricate', moduleId: v });
         break;
       default:
+        this.shelfAct(act, v, target);
         break;
     }
     this.invalidate();
   }
+
+  /* ---------------------------------------------------------------- shelf */
+
+  /** Write a Shelf form field in view state and in the live input, which otherwise keeps what was typed. */
+  private setField(field: keyof ShelfState, value: string): void {
+    (this.ui.shelf as unknown as Record<string, string>)[field] = value;
+    const el = this.root.querySelector<HTMLInputElement>(`[data-field="${field}"]`);
+    if (el) el.value = value;
+  }
+
+  /**
+   * Run a shared-world action: refusals become toasts, success runs `done`
+   * and asks the server for the campaign, since goods may have moved.
+   */
+  private social<T>(request: Promise<SocialResult<T>>, done?: (value: T) => void): void {
+    void request.then((r) => {
+      if (r.ok) {
+        done?.(r.value);
+        this.host.sync();
+      } else if (r.status !== 401) {
+        this.toast(r.error, 'warn');
+        play('bad');
+      }
+      this.invalidate();
+      this.render(true);
+    });
+  }
+
+  private shelfAct(act: string, v: string, target: HTMLElement): void {
+    const ui = this.ui;
+    const shelf = ui.shelf;
+    const social = this.host.social;
+    const alliance = social.alliance;
+    const n = Number(target.dataset['n'] ?? v);
+    // Confirmed destructive actions carry their target after a colon.
+    const colon = act.indexOf(':');
+    const verb = colon < 0 ? act : act.slice(0, colon);
+    const arg = colon < 0 ? '' : act.slice(colon + 1);
+
+    switch (verb) {
+      case 'shelf-channel':
+        shelf.channel = v === 'alliance' ? 'alliance' : 'shelf';
+        break;
+      case 'chat-send': {
+        const input = this.root.querySelector<HTMLInputElement>('#chat-input');
+        const text = input?.value ?? shelf.draft;
+        if (!cleanChat(text)) break;
+        this.setField('draft', '');
+        void social.post(v || 'shelf', text).then((r) => {
+          // A refused line goes back in the box so it can be sent again.
+          if (!r.ok) {
+            this.setField('draft', text);
+            play('bad');
+          }
+          this.invalidate();
+          this.render(true);
+        });
+        input?.focus();
+        break;
+      }
+      case 'players-sort':
+        if (shelf.playerSort === v) shelf.playerDesc = !shelf.playerDesc;
+        else {
+          shelf.playerSort = v as ShelfState['playerSort'];
+          shelf.playerDesc = false;
+        }
+        break;
+      case 'alliance-invite':
+        this.social(social.invite(v), (r) => this.toast(`Invited ${r.invited}.`, 'good'));
+        break;
+      case 'alliance-invite-form': {
+        const name = shelf.invitee.trim();
+        if (!name) break;
+        this.setField('invitee', '');
+        this.social(social.invite(name), (r) => this.toast(`Invited ${r.invited}.`, 'good'));
+        break;
+      }
+      case 'alliance-accept':
+        this.social(social.accept(Number(v)), (a) => {
+          this.toast(`You joined ${a.name} [${a.tag}].`, 'good');
+          play('good');
+        });
+        break;
+      case 'alliance-decline':
+        this.social(social.decline(Number(v)));
+        break;
+      case 'alliance-create': {
+        const name = shelf.createName.trim();
+        const tag = shelf.createTag.trim().toUpperCase();
+        this.validateCreate('name');
+        this.validateCreate('tag');
+        if (!ALLIANCE_NAME_RE.test(name) || !ALLIANCE_TAG_RE.test(tag)) break;
+        this.social(social.createAlliance(name, tag), (a) => {
+          this.setField('createName', '');
+          this.setField('createTag', '');
+          this.toast(`${a.name} [${a.tag}] is founded. You hold the founder's seat.`, 'good');
+          play('good');
+        });
+        break;
+      }
+      case 'alliance-role': {
+        const role = target.dataset['r'] === 'officer' ? 'officer' : 'member';
+        this.social(social.setRole(v, role), (r) => this.toast(`${r.name} is now ${r.role}.`, 'info'));
+        break;
+      }
+      case 'alliance-ask-handover':
+        ui.modal = {
+          kicker: alliance ? `${alliance.name} [${alliance.tag}]` : 'Alliance',
+          title: `Hand the founder's seat to ${v}?`,
+          body: `<p><b>${esc(v)}</b> becomes founder: sets roles, hands the seat on, and can dissolve the alliance. You become an officer. Only the new founder can hand it back.</p>`,
+          confirm: { label: `Hand over to ${v}`, act: `alliance-handover:${v}` },
+          dismiss: 'Keep the seat',
+        };
+        break;
+      case 'alliance-handover':
+        ui.modal = null;
+        this.social(social.setRole(arg, 'founder'), (r) => this.toast(`${r.name} now holds the founder's seat.`, 'info'));
+        break;
+      case 'alliance-ask-kick':
+        ui.modal = {
+          kicker: alliance ? `${alliance.name} [${alliance.tag}]` : 'Alliance',
+          title: `Remove ${v} from the alliance?`,
+          body: `<p><b>${esc(v)}</b> loses the tag and the alliance channel at once. Their donations stay with the treasury. They can be invited again.</p>`,
+          confirm: { label: `Remove ${v}`, act: `alliance-kick:${v}` },
+          dismiss: 'Keep them',
+        };
+        break;
+      case 'alliance-kick':
+        ui.modal = null;
+        this.social(social.kick(arg), (r) => this.toast(`${r.kicked} was removed from the alliance.`, 'info'));
+        break;
+      case 'alliance-ask-leave': {
+        if (!alliance) break;
+        const alone = alliance.members.length <= 1;
+        ui.modal = {
+          kicker: `${alliance.name} [${alliance.tag}]`,
+          title: alone ? `Dissolve ${alliance.name}?` : `Leave ${alliance.name}?`,
+          body: alone
+            ? `<p>You are the last member. The alliance, its tag and its channel end here${alliance.treasury ? `, and the treasury's <b>${num(alliance.treasury)} credits</b> return to your campaign` : ''}.</p>`
+            : `<p>You lose the <b>[${esc(alliance.tag)}]</b> tag and the alliance channel. Your donations stay with the treasury. You can be invited back.</p>`,
+          confirm: { label: alone ? `Dissolve ${alliance.name}` : `Leave ${alliance.name}`, act: 'alliance-leave' },
+          dismiss: 'Stay',
+        };
+        break;
+      }
+      case 'alliance-leave': {
+        ui.modal = null;
+        const name = alliance?.name ?? 'the alliance';
+        shelf.channel = 'shelf';
+        this.social(social.leave(), (r) => this.toast(r.dissolved ? `${name} is dissolved.` : `You left ${name}.`, 'info'));
+        break;
+      }
+      case 'alliance-donate': {
+        const amount = toInt(shelf.donate);
+        if (!amount) break;
+        this.social(social.donate(amount), (r) => {
+          this.setField('donate', '');
+          this.toast(`Donated ${num(amount)} credits. The treasury holds ${num(r.treasury)}.`, 'good');
+          play('confirm');
+        });
+        break;
+      }
+      case 'alliance-payout': {
+        const amount = toInt(shelf.payoutAmount);
+        if (!amount || !v) break;
+        this.social(social.payout(v, amount), (r) => {
+          this.setField('payoutAmount', '');
+          this.toast(`Paid ${num(amount)} credits to ${r.to}. The treasury holds ${num(r.treasury)}.`, 'good');
+          play('confirm');
+        });
+        break;
+      }
+      case 'shelf-market':
+        if (v === 'buy' || v === 'sell' || v === 'mine') shelf.market = v;
+        break;
+      case 'shelf-kind':
+        shelf.marketKind = v as GoodKind | '';
+        shelf.buyListing = null;
+        shelf.buyAmount = '';
+        break;
+      case 'shelf-listing':
+        shelf.buyListing = Number(v);
+        shelf.buyAmount = '';
+        break;
+      case 'shelf-buy-all':
+        this.setField('buyAmount', v);
+        break;
+      case 'market-buy':
+        if (!n) break;
+        this.social(social.buy(Number(v), n), (r) => {
+          shelf.buyAmount = '';
+          this.toast(`Bought ${num(n)} ${goodName(r.listing.kind, r.listing.itemId).toLowerCase()} for ${num(r.paid)} credits.`, 'good');
+          play('confirm');
+        });
+        break;
+      case 'shelf-sell':
+        shelf.sellKind = v as GoodKind;
+        shelf.sellItem = target.dataset['m'] ?? '';
+        this.setField('sellAmount', '');
+        break;
+      case 'shelf-sell-all':
+        this.setField('sellAmount', v);
+        break;
+      case 'market-create': {
+        const price = Number(target.dataset['p'] ?? 0);
+        if (!n || !price) break;
+        this.social(social.createListing(v as GoodKind, target.dataset['m'] ?? '', n, price), (l) => {
+          this.setField('sellAmount', '');
+          this.setField('sellPrice', '');
+          this.toast(`Listed ${num(n)} ${goodName(l.kind, l.itemId).toLowerCase()} at ${num(price)} credits each.`, 'good');
+          play('confirm');
+        });
+        break;
+      }
+      case 'market-cancel':
+        this.social(social.cancel(Number(v)), (l) => this.toast(`${goodName(l.kind, l.itemId)}: ${num(l.remaining)} back in the warehouse.`, 'info'));
+        break;
+      default:
+        break;
+    }
+  }
 }
+

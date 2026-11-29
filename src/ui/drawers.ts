@@ -75,6 +75,7 @@ import { artLayer, missionGiver, missionPlace, portraitLayer, shipLayer, type Ar
 import { DAMAGE_NAME, RANGE_NAME, REFINED_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag } from './format';
 import { icon } from './icons';
 import { currentObjective, roleLabel, shipStatus } from './panels';
+import { SHELF_TABS, renderShelf, shelfHead } from './shelf';
 import type { DrawerId, Host, UiState } from './state';
 
 const STAT_LABEL: Record<StatId, string> = {
@@ -99,7 +100,7 @@ const SLOT_LABEL: Record<SlotId, string> = {
   utility: 'Utility',
 };
 
-/** The six screens, in rail order, with their keyboard shortcut. */
+/** The seven screens, in rail order, with their keyboard shortcut. */
 export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = [
   { id: 'contracts', title: 'Contracts', key: 'C' },
   { id: 'activities', title: 'Activities', key: 'A' },
@@ -107,6 +108,7 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
   { id: 'shipyard', title: 'Shipyard', key: 'Y' },
   { id: 'refit', title: 'Refit', key: 'R' },
   { id: 'ledger', title: 'Ledger', key: 'L' },
+  { id: 'shelf', title: 'The Shelf', key: 'H' },
 ];
 
 /** Sub-sections of each screen. The first is the default. */
@@ -132,6 +134,7 @@ export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string
     { id: 'accounts', label: 'Accounts' },
     { id: 'log', label: 'Station log' },
   ],
+  shelf: SHELF_TABS,
 };
 
 function tabOf(ui: UiState, id: DrawerId): string {
@@ -949,6 +952,8 @@ function bannerFor(state: GameState, ui: UiState, id: DrawerId): [ArtGroup, stri
       return ['facilities', 'repairdock'];
     case 'ledger':
       return ['facilities', 'command'];
+    case 'shelf':
+      return ['locations', 'hollows'];
   }
 }
 
@@ -983,6 +988,10 @@ export function renderDrawer(host: Host, ui: UiState): string {
     case 'ledger':
       body = renderLedger(state, tab);
       head = ledgerHead(state);
+      break;
+    case 'shelf':
+      body = renderShelf(host, ui, tab);
+      head = shelfHead(host);
       break;
   }
   const screen = SCREENS.find((s) => s.id === id);

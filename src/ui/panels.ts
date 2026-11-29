@@ -203,6 +203,8 @@ export function renderRail(host: Host, ui: UiState): string {
       : '';
   const tab = (id: string, label: string, key: string, extra = ''): string =>
     `<button data-act="drawer" data-v="${id}" class="${ui.drawer === id ? 'on' : ''}" aria-pressed="${ui.drawer === id}" title="${label} (${key})">${icon(id, 24)}<span>${label}</span><kbd>${key}</kbd>${extra}</button>`;
+  const unread = host.online().signedIn && ui.drawer !== 'shelf' ? host.social.unread : 0;
+  const chatBadge = unread ? `<i class="badge" title="${unread} unread chat ${unread === 1 ? 'line' : 'lines'}">${unread > 99 ? '99+' : unread}</i>` : '';
   return `
     ${tab('contracts', 'Contracts', 'C', badge)}
     ${tab('activities', 'Activities', 'A')}
@@ -210,6 +212,7 @@ export function renderRail(host: Host, ui: UiState): string {
     ${tab('shipyard', 'Shipyard', 'Y')}
     ${tab('refit', 'Refit', 'R')}
     ${tab('ledger', 'Ledger', 'L')}
+    ${tab('shelf', 'Shelf', 'H', chatBadge)}
     <span class="spacer"></span>
     <button data-act="menu" class="${ui.menuOpen ? 'on' : ''}" aria-expanded="${ui.menuOpen}">${icon('menu', 24)}<span>Menu</span></button>
     ${
