@@ -81,17 +81,30 @@ const KIND_LABEL: Record<NodeDef['kind'], string> = {
 };
 
 const SUN = new THREE.Vector3(400, 170, 300).normalize();
-const GIANT_POS = new THREE.Vector3(-70, -40, -150);
+
+/**
+ * World scale. The rules keep the Shelf a few hundred units across so travel
+ * times stay readable; the picture multiplies every position by WORLD so the
+ * system is vast against the hulls, which keep their size. Stations and site
+ * scenery sit in between at SITE_SCALE. Nothing here changes any rule: the
+ * two conversions below are the only way sim coordinates reach the scene.
+ */
+const WORLD = 60;
+const SITE_SCALE = 10;
+/** Camera distance beyond which hull meshes give way to their markers. */
+const MODEL_LOD = 9000;
+
+const GIANT_POS = new THREE.Vector3(-70, -40, -150).multiplyScalar(WORLD);
 const SIGNAL = new THREE.Color(0x6fd6e6);
 const TRACERS = 10;
 
 function toVec(p: Point): THREE.Vector3 {
-  return new THREE.Vector3(p.x, p.y, p.z);
+  return new THREE.Vector3(p.x, p.y, p.z).multiplyScalar(WORLD);
 }
 
 function nodeVec(id: string): THREE.Vector3 {
   const n = NODE_BY_ID[id];
-  return n ? new THREE.Vector3(n.x, n.y, n.z) : new THREE.Vector3();
+  return n ? new THREE.Vector3(n.x, n.y, n.z).multiplyScalar(WORLD) : new THREE.Vector3();
 }
 
 /** Chevron used as a constant-size ship marker at strategic zoom. */
@@ -173,20 +186,22 @@ export class SystemView {
     private readonly labelLayer: HTMLElement,
     private readonly callbacks: ViewCallbacks,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
     this.renderer.setClearColor(0x020305);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 1, 14000);
-    this.camera.position.set(-10, 215, 335);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 2_000_000);
+    this.camera.position.set(-10 * WORLD, 215 * WORLD, 335 * WORLD);
 
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(0, 0, -6);
+    this.controls.target.set(0, 0, -6 * WORLD);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
-    this.controls.minDistance = 16;
-    this.controls.maxDistance = 760;
+    this.controls.minDistance = 14;
+    this.controls.maxDistance = 760 * WORLD;
+    // Zoom covers four orders of magnitude: step faster when far out.
+    this.controls.zoomSpeed = 1.4;
     this.controls.maxPolarAngle = Math.PI * 0.495;
     this.controls.autoRotateSpeed = 0.28;
     this.controls.addEventListener('start', () => {
@@ -208,7 +223,7 @@ export class SystemView {
     pmrem.dispose();
 
     const key = new THREE.DirectionalLight(0xfff0dc, 3.6);
-    key.position.copy(SUN).multiplyScalar(500);
+    key.position.copy(SUN).multiplyScalar(500 * WORLD);
     this.scene.add(key);
     this.scene.add(new THREE.HemisphereLight(0x2f4658, 0x090706, 0.55));
     const bounce = new THREE.DirectionalLight(0x5f8fb0, 0.5);
@@ -216,6 +231,7 @@ export class SystemView {
     this.scene.add(bounce);
 
     this.sky = createSky();
+    this.sky.scale.setScalar(WORLD);
     (this.sky.material as THREE.ShaderMaterial).uniforms['uSun']?.value.copy(SUN);
     this.scene.add(this.sky);
 
@@ -228,10 +244,10 @@ export class SystemView {
         transparent: true,
       }),
     );
-    this.sun.scale.setScalar(900);
+    this.sun.scale.setScalar(900 * WORLD);
     this.scene.add(this.sun);
 
-    this.giant = createGiant(55, SUN);
+    this.giant = createGiant(55 * WORLD, SUN);
     this.giant.group.position.copy(GIANT_POS);
     this.giant.group.rotation.set(0.12, 0, 0.24);
     this.scene.add(this.giant.group);
@@ -257,8 +273,8 @@ export class SystemView {
       new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
       new THREE.LineDashedMaterial({
         color: SIGNAL.clone().multiplyScalar(1.8),
-        dashSize: 3.5,
-        gapSize: 2.5,
+        dashSize: 3.5 * SITE_SCALE,
+        gapSize: 2.5 * SITE_SCALE,
         transparent: true,
         opacity: 0.95,
       }),
@@ -448,7 +464,8 @@ export class SystemView {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hit = this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     if (!hit) return { kind: 'none' };
-    // Keep the point inside the charted Shelf.
+    // Back to sim units, kept inside the charted Shelf.
+    hit.divideScalar(WORLD);
     const r = Math.hypot(hit.x, hit.z);
     if (r > SPACE_RADIUS - 1) hit.multiplyScalar((SPACE_RADIUS - 2) / r);
     return { kind: 'space', point: { x: Math.round(hit.x), y: 0, z: Math.round(hit.z) } };
@@ -456,7 +473,7 @@ export class SystemView {
 
   /** Flash a marker where an order was given. */
   mark(point: Point): void {
-    this.ping.position.set(point.x, point.y + 0.3, point.z);
+    this.ping.position.copy(toVec(point)).add(new THREE.Vector3(0, 0.3, 0));
     this.pingAt = performance.now();
   }
 
@@ -465,7 +482,7 @@ export class SystemView {
   /** Faint range rings and bearing ticks on the ecliptic plane. */
   private buildEcliptic(): void {
     const material = new THREE.LineBasicMaterial({ color: 0x4a5a6a, transparent: true, opacity: 0.2, depthWrite: false });
-    for (const radius of [60, 120, 180, 240]) {
+    for (const radius of [60 * WORLD, 120 * WORLD, 180 * WORLD, 240 * WORLD]) {
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= 180; i += 1) {
         const a = (i / 180) * Math.PI * 2;
@@ -476,9 +493,9 @@ export class SystemView {
     const ticks: THREE.Vector3[] = [];
     for (let i = 0; i < 72; i += 1) {
       const a = (i / 72) * Math.PI * 2;
-      const inner = i % 6 === 0 ? 232 : 237;
+      const inner = (i % 6 === 0 ? 232 : 237) * WORLD;
       ticks.push(new THREE.Vector3(Math.cos(a) * inner, 0, Math.sin(a) * inner));
-      ticks.push(new THREE.Vector3(Math.cos(a) * 240, 0, Math.sin(a) * 240));
+      ticks.push(new THREE.Vector3(Math.cos(a) * 240 * WORLD, 0, Math.sin(a) * 240 * WORLD));
     }
     this.scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ticks), material));
   }
@@ -506,14 +523,17 @@ export class SystemView {
     if (Math.abs(def.y) > 1) {
       group.add(
         new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -def.y, 0)]),
+          new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -def.y * WORLD, 0)]),
           new THREE.LineBasicMaterial({ color: 0x5a6a7a, transparent: true, opacity: 0.35 }),
         ),
       );
     }
 
     const extra = def.id === 'tallow' ? null : buildScenery(def.id);
-    if (extra) group.add(extra);
+    if (extra) {
+      extra.scale.setScalar(SITE_SCALE);
+      group.add(extra);
+    }
 
     const label = document.createElement('div');
     label.className = 'map-label node';
@@ -540,6 +560,7 @@ export class SystemView {
       });
     }
     this.station = core ? this.modelStation(pieces) : buildStation(levels);
+    this.station.scale.setScalar(SITE_SCALE);
     this.station.position.copy(nodeVec(state.station.node));
     this.scene.add(this.station);
   }
@@ -648,7 +669,7 @@ export class SystemView {
     this.scene.add(route);
 
     const dest = new THREE.Mesh(
-      new THREE.RingGeometry(2.2, 2.7, 32),
+      new THREE.RingGeometry(2.2 * SITE_SCALE, 2.7 * SITE_SCALE, 32),
       new THREE.MeshBasicMaterial({ color: SIGNAL.clone().multiplyScalar(1.4), transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }),
     );
     dest.rotation.x = -Math.PI / 2;
@@ -695,7 +716,7 @@ export class SystemView {
         .filter((s) => s.node === SPACE && s.at && s.at.x === at.x && s.at.y === at.y && s.at.z === at.z)
         .sort((a, b) => a.id - b.id);
       const slot = Math.max(0, here.findIndex((s) => s.id === ship.id));
-      const offset = slot === 0 ? new THREE.Vector3() : new THREE.Vector3(Math.cos(slot * 2.1) * 5, 0, Math.sin(slot * 2.1) * 5);
+      const offset = slot === 0 ? new THREE.Vector3() : new THREE.Vector3(Math.cos(slot * 2.1) * 20, 0, Math.sin(slot * 2.1) * 20);
       return toVec(at).add(lift).add(offset);
     }
 
@@ -708,16 +729,17 @@ export class SystemView {
       centre.clone().add(new THREE.Vector3(Math.cos(angle) * radius, lift, Math.sin(angle) * radius));
 
     switch (job.kind) {
+      // Radii clear the scenery, which sits at SITE_SCALE; hulls keep their own size.
       case 'mining':
-        return ringOffset(clock * 0.05 + slot * 2.2, 9, 1.5);
+        return ringOffset(clock * 0.05 + slot * 2.2, 9 * 4, 1.5);
       case 'surveying':
-        return ringOffset(clock * 0.04 + slot * 2.2, 17, 5);
+        return ringOffset(clock * 0.04 + slot * 2.2, 17 * 4, 5);
       case 'engaged':
-        return ringOffset(clock * 0.22 + slot * 2.2, 13, 2 + Math.sin(clock * 0.9) * 2);
+        return ringOffset(clock * 0.22 + slot * 2.2, 13 * 4, 2 + Math.sin(clock * 0.9) * 2);
       case 'activity':
-        return ringOffset(clock * 0.07 + slot * 2.2, 14, 3 + Math.sin(clock * 0.3 + slot) * 1.5);
+        return ringOffset(clock * 0.07 + slot * 2.2, 14 * 4, 3 + Math.sin(clock * 0.3 + slot) * 1.5);
       case 'idle':
-        return ringOffset(0.7 + slot * 1.1, ship.node === 'tallow' ? 24 : 15, 3 + (slot % 3) * 2.2);
+        return ringOffset(0.7 + slot * 1.1, ship.node === 'tallow' ? 24 * 5 : 15 * 4, 3 + (slot % 3) * 2.2);
     }
   }
 
@@ -803,7 +825,7 @@ export class SystemView {
         const data = craft.userData as { phase: number; lift: number };
         const a = clock * 0.12 + data.phase;
         craft.visible = i < alive;
-        craft.position.set(Math.cos(a) * 20, Math.sin(a * 2) * 3 + data.lift * 2.5, Math.sin(a) * 20);
+        craft.position.set(Math.cos(a) * 20 * 3, Math.sin(a * 2) * 3 + data.lift * 2.5, Math.sin(a) * 20 * 3);
         craft.rotation.y = -a;
       });
     }
@@ -825,6 +847,7 @@ export class SystemView {
         view.last.copy(pos);
       }
 
+      view.model.visible = this.camera.position.distanceTo(pos) < MODEL_LOD;
       const throttle =
         ship.job.kind === 'travelling' ? 1 : ship.job.kind === 'idle' ? 0 : ship.job.kind === 'engaged' ? 0.8 : 0.3;
       setThrottle(view.model, throttle, Math.sin(clock * 31 + ship.id) * 0.5 + 0.5);
@@ -937,7 +960,7 @@ export class SystemView {
         this.ping.visible = false;
       } else {
         this.ping.visible = true;
-        this.ping.scale.setScalar(2 + age * 9);
+        this.ping.scale.setScalar((2 + age * 9) * SITE_SCALE);
         (this.ping.material as THREE.MeshBasicMaterial).opacity = 1 - age;
       }
     }
@@ -950,7 +973,7 @@ export class SystemView {
 
     // The sky and star sit at infinity: they follow the camera.
     this.sky.position.copy(this.camera.position);
-    this.sun.position.copy(this.camera.position).addScaledVector(SUN, 3600);
+    this.sun.position.copy(this.camera.position).addScaledVector(SUN, 3600 * WORLD);
     this.giant.update(clock, this.camera);
 
     if (this.quality === 'performance') this.renderer.render(this.scene, this.camera);
@@ -977,7 +1000,7 @@ export class SystemView {
   }
 
   focusPoint(point: Point): void {
-    this.focusTarget = new THREE.Vector3(point.x, point.y, point.z);
+    this.focusTarget = toVec(point);
   }
 
   /** Centre the camera on a ship where it is drawn now. */
