@@ -32,6 +32,7 @@ import type { GameState, ShipInstance } from '../sim/types';
 import { FORMATIONS, RESOURCES } from '../sim/types';
 import { DAMAGE_NAME, RANGE_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num } from './format';
 import { artLayer, shipLayer } from './art';
+import { emblemGlyph } from './emblems';
 import { icon } from './icons';
 import type { Host, UiState } from './state';
 
@@ -136,7 +137,7 @@ export function shipStatus(state: GameState, ship: ShipInstance): Status {
 
 /* ------------------------------------------------------------------ top bar */
 
-export function renderTopbar(host: Host): string {
+export function renderTopbar(host: Host, ui: UiState): string {
   const state = host.state();
   const cap = storageCap(state);
   const power = stationPower(state);
@@ -181,7 +182,39 @@ export function renderTopbar(host: Host): string {
     <div class="transport">
       <div class="when"><b>${time ?? ''}</b><span>${day ?? ''}${host.speed() === 0 ? ', paused' : ''}</span></div>
       <div class="seg">${speeds}</div>
-    </div>`;
+    </div>
+    ${renderAccount(host, ui)}`;
+}
+
+/** Avatar, name and tag at the top right, with the account menu under it. */
+function renderAccount(host: Host, ui: UiState): string {
+  const on = host.online();
+  const me = host.social.me;
+  const tag = host.social.alliance?.tag;
+  const avatar = on.signedIn ? emblemGlyph(me?.emblem ?? 'anchor', 22) : icon('menu', 20);
+  const item = (act: string, label: string, v = ''): string => `<button data-act="${act}"${v ? ` data-v="${v}"` : ''}>${esc(label)}</button>`;
+  const menu = ui.account
+    ? `<div class="account-menu" role="menu">
+        ${
+          on.signedIn
+            ? `${item('profile-edit', 'My profile')}${item('open-friends', 'Friends')}${item('chatbar', 'Chat')}<hr />`
+            : on.available
+              ? `${item('online-open', 'Sign in to the Shelf online')}<hr />`
+              : ''
+        }
+        ${item('settings', 'Settings')}${item('help', 'Help and controls')}
+        ${on.signedIn ? '' : item('save', 'Save now')}
+        ${item('about', 'About this build')}<hr />
+        ${item('to-title', 'Title screen')}
+        ${on.signedIn ? item('online-out', 'Sign out') : ''}
+      </div>`
+    : '';
+  return `<div class="account">
+    <button class="account-chip${ui.account ? ' on' : ''}" data-act="account" aria-expanded="${ui.account}" aria-haspopup="menu" title="Account">
+      <span class="avatar${on.signedIn ? '' : ' offline'}">${avatar}</span>
+      <span class="who"><b>${on.signedIn ? esc(on.name) : 'Campaign'}</b><small>${on.signedIn ? (tag ? `[${esc(tag)}]` : 'The Shelf online') : 'offline, this device'}</small></span>
+      ${icon('caret', 14)}
+    </button>${menu}</div>`;
 }
 
 const BRAND_MARK = `<svg class="mark" viewBox="0 0 48 48" width="34" height="34" aria-hidden="true">
@@ -551,7 +584,9 @@ function nodeCard(state: GameState, id: string): string {
 export function renderInspector(host: Host, ui: UiState): string {
   const state = host.state();
   const ship = state.ships.find((s) => s.id === ui.selectedShip);
-  const parts: string[] = [];
+  const parts: string[] = [
+    `<button class="panel-fold" data-act="panel-toggle" data-v="inspector" aria-label="Fold the selection panel" title="Fold away">${icon('minimize', 16)}</button>`,
+  ];
 
   if (ship && ui.pending && ui.pending.shipId === ship.id) {
     parts.push(orderPreview(state, ship, ui.pending.to, groupFor(state, ui, ui.pending.to)));

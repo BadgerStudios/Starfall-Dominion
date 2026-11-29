@@ -3465,3 +3465,349 @@ table.listings tr.lapsed td {
     border-radius: 4px;
   }
 }
+
+/* ------------------------------------------------------------ account menu */
+
+.account {
+  position: relative;
+  flex: none;
+  margin-left: 6px;
+}
+
+.account-chip {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 24px;
+  border-color: var(--rule);
+  background: rgba(236, 228, 210, 0.03);
+  text-align: left;
+  font-weight: 500;
+}
+
+.account-chip.on,
+.account-chip:hover:not(:disabled) {
+  border-color: var(--brass);
+  background: rgba(201, 163, 92, 0.1);
+}
+
+.account-chip .avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--brass);
+  color: var(--brass-bright);
+  background: radial-gradient(circle at 50% 35%, rgba(201, 163, 92, 0.25), rgba(4, 6, 10, 0.8));
+}
+
+.account-chip .avatar.offline {
+  border-color: var(--rule-strong);
+  color: var(--dim);
+  background: rgba(4, 6, 10, 0.6);
+}
+
+.account-chip .who b {
+  display: block;
+  font: 600 13.5px/1.1 var(--ui);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-chip .who small {
+  display: block;
+  font: 500 11px/1.2 var(--ui);
+  color: var(--faint);
+}
+
+.account-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--rule-strong);
+  border-top: 2px solid var(--brass);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+  animation: ctx-in 140ms ease-out;
+  z-index: 60;
+}
+
+.account-menu button {
+  justify-content: flex-start;
+  text-align: left;
+  border: 0;
+  background: none;
+  min-height: 38px;
+  font-weight: 500;
+}
+
+.account-menu button:hover:not(:disabled) {
+  background: rgba(201, 163, 92, 0.12);
+}
+
+.account-menu hr {
+  margin: 4px 2px;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+
+/* -------------------------------------------------- minimise, close, dock */
+
+.screen-chrome {
+  display: flex;
+  gap: 6px;
+}
+
+.screen-min {
+  min-height: 42px;
+  padding: 0 12px;
+  background: rgba(5, 8, 12, 0.7);
+}
+
+.modal-chrome {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  gap: 4px;
+  z-index: 2;
+}
+
+.modal-card {
+  position: relative;
+}
+
+.modal-chrome button {
+  min-height: 32px;
+  padding: 0 9px;
+  border-color: transparent;
+  background: rgba(4, 6, 10, 0.45);
+  color: var(--dim);
+}
+
+.modal-chrome button:hover:not(:disabled) {
+  color: var(--vellum);
+  border-color: var(--rule-strong);
+}
+
+.ctx-card header {
+  position: relative;
+  padding-right: 34px;
+}
+
+.ctx-close {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  min-height: 0;
+  padding: 2px 8px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: 500 18px/1 var(--ui);
+}
+
+#dock {
+  position: absolute;
+  right: 14px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  gap: 8px;
+  z-index: 12;
+  zoom: var(--ui-zoom);
+}
+
+.dock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px 0 10px;
+  border-color: var(--brass);
+  border-radius: 20px;
+  background: rgba(8, 12, 18, 0.92);
+  color: var(--brass-bright);
+  box-shadow: var(--shadow);
+  animation: rise 200ms ease-out;
+}
+
+.dock-chip.quiet {
+  border-color: var(--rule-strong);
+  color: var(--dim);
+}
+
+#roster.collapsed,
+#inspector.collapsed {
+  display: none;
+}
+
+.panel-fold {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: none;
+  color: var(--faint);
+}
+
+.panel-fold:hover:not(:disabled) {
+  color: var(--vellum);
+}
+
+/* Help page */
+
+.help-places {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.help-place {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  text-align: left;
+  border-color: var(--rule);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--dim);
+}
+
+.help-place .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--brass);
+}
+
+.help-place b {
+  color: var(--vellum);
+  font-weight: 600;
+}
+
+.help-keys {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.help-keys td {
+  white-space: normal;
+  vertical-align: top;
+  color: var(--dim);
+}
+
+.help-keys td:first-child {
+  width: 36%;
+  color: var(--vellum);
+}
+
+/* --------------------------------------------- chat moves to the left side */
+
+#chatbar {
+  right: auto;
+  top: auto;
+  left: calc(var(--rail) + 14px);
+  bottom: 16px;
+}
+
+.chat-tab {
+  position: static;
+  flex-direction: row;
+  width: auto;
+  min-height: 34px;
+  padding: 0 12px 0 10px;
+  border-radius: 18px;
+  border-right: 1px solid var(--rule-strong);
+  writing-mode: horizontal-tb;
+  letter-spacing: 0.04em;
+}
+
+.chat-tab .badge {
+  margin: 0 0 0 2px;
+}
+
+.chat-panel {
+  right: auto;
+  left: 0;
+  top: auto;
+  bottom: 42px;
+  width: 360px;
+  height: min(440px, 48vh);
+  border-left: 3px solid var(--signal);
+  border-radius: 4px;
+}
+
+/* The feed sits above the chat tab; the open panel covers it. */
+#ticker {
+  bottom: 58px;
+}
+
+@media (max-width: 1320px) {
+  .account-chip .who {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .account {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .account-chip {
+    min-height: 36px;
+    padding: 2px 6px 2px 2px;
+  }
+
+  .account-chip .avatar {
+    width: 30px;
+    height: 30px;
+  }
+
+  .account-menu {
+    position: fixed;
+    right: 8px;
+    left: 8px;
+    top: calc(var(--top) + 6px);
+  }
+
+  #dock {
+    right: 8px;
+    bottom: 72px;
+  }
+
+  .help-places {
+    grid-template-columns: 1fr;
+  }
+
+  #chatbar {
+    left: 8px;
+    bottom: 70px;
+  }
+
+  .chat-panel {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(112px + env(safe-area-inset-bottom));
+    width: auto;
+    height: min(400px, 50vh);
+  }
+}

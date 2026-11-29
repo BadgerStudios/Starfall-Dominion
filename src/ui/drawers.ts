@@ -1019,7 +1019,10 @@ export function renderDrawer(host: Host, ui: UiState): string {
     <header class="screen-head">
       <div class="screen-title"><h1>${esc(screen?.title ?? '')}</h1><div class="head-stats">${head}</div></div>
       <nav class="screen-nav" aria-label="Screens">${nav}</nav>
-      <button class="screen-close" data-act="close-drawer" aria-label="Close">${icon('close', 18)}<kbd>Esc</kbd></button>
+      <div class="screen-chrome">
+        <button class="screen-min" data-act="minimize-screen" aria-label="Minimise" title="Minimise: keeps its place, restore from the chip at the bottom">${icon('minimize', 18)}</button>
+        <button class="screen-close" data-act="close-drawer" aria-label="Close">${icon('close', 18)}<kbd>Esc</kbd></button>
+      </div>
     </header>
     ${
       tabs

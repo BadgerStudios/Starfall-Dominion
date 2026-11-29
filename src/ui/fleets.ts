@@ -180,7 +180,7 @@ export function renderFleetPanel(host: Host, ui: UiState): string {
     )
     .join('');
 
-  return `<header class="sheet-head"><h2>Fleet</h2><span>${state.ships.length} ${state.ships.length === 1 ? 'hull' : 'hulls'}${fleets.length ? ` · ${fleets.length} ${fleets.length === 1 ? 'fleet' : 'fleets'}` : ''}</span></header>
+  return `<header class="sheet-head"><h2>Fleet</h2><button class="panel-fold" data-act="panel-toggle" data-v="roster" aria-label="Fold the fleet panel" title="Fold away">${icon('minimize', 16)}</button><span>${state.ships.length} ${state.ships.length === 1 ? 'hull' : 'hulls'}${fleets.length ? ` · ${fleets.length} ${fleets.length === 1 ? 'fleet' : 'fleets'}` : ''}</span></header>
     <div class="fleet-tools">
       <button class="primary small" data-act="fleet-new" ${canForm ? '' : 'disabled'} title="${canForm ? `Form a fleet from the ${picked.length} selected` : 'Select ships on the map or in this list first'}">New fleet${picked.length > 1 ? ` (${picked.length})` : ''}</button>
       <button class="small" data-act="drawer" data-v="fleet" title="Fleet screen (F)">Fleet table</button>

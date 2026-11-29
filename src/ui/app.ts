@@ -25,6 +25,7 @@ import { artLayer, missionPlace, portraitLayer } from './art';
 import { SCREENS, TABS, renderDrawer, rewardList } from './drawers';
 import { fleetsOf, nextFleetName, renderFleetPanel, selectedFleet, selectionIds } from './fleets';
 import { esc, num } from './format';
+import { icon } from './icons';
 import { morph } from './morph';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import { DEFAULT_SHELF, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
@@ -65,9 +66,10 @@ type RegionId =
   | 'mobilenav'
   | 'ctxmenu'
   | 'chatbar'
+  | 'dock'
   | 'title';
 
-const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'title'];
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'title'];
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -98,6 +100,9 @@ export class Ui {
     title: true,
     ctx: null,
     chatbar: false,
+    account: false,
+    minimized: null,
+    hidden: { roster: false, inspector: false },
     tabs: {},
     mission: null,
     refitSlot: null,
@@ -238,7 +243,7 @@ export class Ui {
 
     const { host, ui } = this;
     host.social.poll(this.shelfFocus());
-    this.paint('topbar', renderTopbar(host));
+    this.paint('topbar', renderTopbar(host, ui));
     this.paint('rail', renderRail(host, ui));
     this.paint('title', ui.title ? this.titleHtml() : '');
     this.paint('roster', renderFleetPanel(host, ui));
@@ -265,6 +270,9 @@ export class Ui {
     this.regions.get('title')?.toggleAttribute('hidden', !ui.title);
     this.root.classList.toggle('titled', ui.title);
     this.root.classList.toggle('cinema', ui.scene !== null);
+    this.paint('dock', this.dockHtml());
+    this.regions.get('roster')?.classList.toggle('collapsed', ui.hidden.roster);
+    this.regions.get('inspector')?.classList.toggle('collapsed', ui.hidden.inspector);
     this.regions.get('roster')?.classList.toggle('open', ui.sheet === 'roster');
     this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
   }
@@ -310,9 +318,29 @@ export class Ui {
     morph(el, html);
   }
 
+  /** Chips for anything minimised, and tabs to bring back folded panels. */
+  private dockHtml(): string {
+    const ui = this.ui;
+    const chips: string[] = [];
+    if (ui.minimized?.kind === 'screen') {
+      const id = ui.minimized.id;
+      const screen = SCREENS.find((sc) => sc.id === id);
+      chips.push(`<button class="dock-chip" data-act="restore">${icon(id, 16)}<span>${esc(screen?.title ?? 'Screen')}</span>${icon('caret', 14)}</button>`);
+    } else if (ui.minimized?.kind === 'modal') {
+      chips.push(`<button class="dock-chip" data-act="restore">${icon('help', 16)}<span>${esc(ui.minimized.spec.title)}</span>${icon('caret', 14)}</button>`);
+    }
+    if (ui.hidden.roster) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="roster">${icon('fleet', 16)}<span>Fleet panel</span></button>`);
+    if (ui.hidden.inspector) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="inspector">${icon('scan', 16)}<span>Selection panel</span></button>`);
+    return chips.join('');
+  }
+
   private modalHtml(m: ModalSpec): string {
     const art = m.art ? artLayer(m.art.group, m.art.id, 'modal-art-img') : '';
     return `<div class="modal-card${m.wide ? ' wide' : ''}${art ? ' has-art' : ''}" role="dialog" aria-modal="true" aria-label="${esc(m.title)}" data-key="modal-${esc(m.title)}">
+      <div class="modal-chrome">
+        ${m.confirm ? '' : `<button data-act="minimize-modal" aria-label="Minimise" title="Minimise: restore from the chip at the bottom">${icon('minimize', 16)}</button>`}
+        <button data-act="close-modal" aria-label="Close">${icon('close', 16)}</button>
+      </div>
       ${art ? `<div class="modal-art">${art}<div class="modal-art-shade"></div></div>` : ''}
       ${m.kicker ? `<p class="kicker">${esc(m.kicker)}</p>` : ''}
       <h1>${esc(m.title)}</h1>
@@ -1068,6 +1096,47 @@ export class Ui {
     this.invalidate();
   }
 
+  /** Where everything lives, and every control, on one page. */
+  private openHelp(): void {
+    const on = this.host.online();
+    const row = (keys: string, what: string): string => `<tr><td>${keys}</td><td>${what}</td></tr>`;
+    const place = (id: string, name: string, key: string, what: string): string =>
+      `<button class="help-place" data-act="drawer" data-v="${id}">${icon(id, 20)}<span><b>${name}</b> <kbd>${key}</kbd><br>${what}</span></button>`;
+    this.ui.modal = {
+      kicker: 'Help',
+      title: 'Where everything is',
+      wide: true,
+      body: `<div class="help-places">
+          ${place('fleet', 'Fleet', 'F', 'Name fleets, pick flagships and formations, send a whole fleet with one order.')}
+          ${place('contracts', 'Contracts', 'C', 'The story and side work. Accept, follow the objectives, settle for rewards.')}
+          ${place('activities', 'Activities', 'A', 'Repeatable jobs at each place. Send an idle ship that meets the requirement.')}
+          ${place('station', 'Station', 'T', 'Facilities, the refine-and-fabricate chain, drones, buying and selling stock, reclaiming derelicts.')}
+          ${place('shipyard', 'Shipyard', 'Y', 'Lay down hulls, restore wrecks, research blueprints.')}
+          ${place('refit', 'Refit', 'R', 'Fit components to a docked ship and fabricate new ones.')}
+          ${place('ledger', 'Ledger', 'L', 'Faction standing, every credit in and out, the station log.')}
+          ${place('shelf', 'The Shelf', 'H', on.available ? 'Online: chat, other players, your alliance, the market, friends and profiles.' : 'Online only: open the alpha at starfall.badgerstudios.net.')}
+        </div>
+        <h4>The map</h4>
+        <table class="help-keys">
+          ${row('<kbd>Tap</kbd> a ship', 'select it; <kbd>Shift</kbd>-tap adds more to the selection')}
+          ${row('<kbd>Tap</kbd> a place or open space', 'send the selection there (a fleet goes as one)')}
+          ${row('<kbd>Hold</kbd> or right-click', 'every order that applies to the thing under the finger')}
+          ${row('<kbd>Drag</kbd> · <kbd>Scroll</kbd>', 'turn the camera · zoom from the whole Shelf down to a hull')}
+          ${row('<kbd>S</kbd>', 'all stop for the selection')}
+        </table>
+        <h4>Keys</h4>
+        <table class="help-keys">
+          ${row('<kbd>Esc</kbd>', 'closes the top-most thing: menu, dialog, chat, screen, selection; then pauses')}
+          ${row('<kbd>/</kbd>', 'open chat with the cursor in the box')}
+          ${row('<kbd>?</kbd>', 'this page')}
+          ${row('<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> · <kbd>Space</kbd>', 'speed 1x 5x 20x · pause menu (campaign only)')}
+          ${row('<kbd>–</kbd> on a screen or dialog', 'minimise it: it keeps its place and comes back from the chip at the bottom')}
+        </table>
+        <p class="fine">Your account menu is under the avatar at the top right: profile, friends, chat, settings, sign in or out.</p>`,
+      dismiss: 'Close',
+    };
+  }
+
   /** The pause menu. Campaign time stands still while any modal is up. */
   private openPause(): void {
     this.ui.menuOpen = false;
@@ -1078,6 +1147,7 @@ export class Ui {
       body: `<div class="pause-list">
           <button class="primary" data-act="close-modal">Resume</button>
           <button data-act="settings">Settings</button>
+          <button data-act="help">Help and controls</button>
           ${on.signedIn ? '<button data-act="profile-edit">My profile</button>' : '<button data-act="save">Save now</button>'}
           <button data-act="about">About this build</button>
           <button data-act="to-title">Title screen</button>
@@ -1125,6 +1195,12 @@ export class Ui {
       }
       return;
     }
+    if (e.key === '?' && !this.ui.modal) {
+      e.preventDefault();
+      this.openHelp();
+      this.invalidate();
+      return;
+    }
     if (e.key === '/' && !this.ui.modal && !this.ui.drawer) {
       // Slash opens the chat beside the map and puts the cursor in it.
       e.preventDefault();
@@ -1136,6 +1212,7 @@ export class Ui {
     }
     if (e.key === 'Escape') {
       if (this.ui.ctx) this.ui.ctx = null;
+      else if (this.ui.account) this.ui.account = false;
       else if (this.ui.modal) this.ui.modal = null;
       else if (this.ui.chatbar && !this.ui.drawer) this.ui.chatbar = false;
       else if (this.ui.drawer) this.ui.drawer = null;
@@ -1181,6 +1258,7 @@ export class Ui {
     const shipId = Number(v);
     const ui = this.ui;
     if (act !== 'menu') ui.menuOpen = false;
+    if (act !== 'account') ui.account = false;
     ui.ctx = null;
     if (!act.startsWith('scene-')) play('click');
 
@@ -1220,9 +1298,36 @@ export class Ui {
         break;
       case 'drawer':
         ui.drawer = ui.drawer === v ? null : (v as DrawerId);
+        if (ui.minimized?.kind === 'screen' && ui.minimized.id === v) ui.minimized = null;
         break;
       case 'close-drawer':
         ui.drawer = null;
+        break;
+      case 'account':
+        ui.account = !ui.account;
+        break;
+      case 'help':
+        this.openHelp();
+        break;
+      case 'open-friends':
+        ui.tabs = { ...ui.tabs, shelf: 'friends' };
+        ui.drawer = 'shelf';
+        break;
+      case 'minimize-screen':
+        if (ui.drawer) ui.minimized = { kind: 'screen', id: ui.drawer };
+        ui.drawer = null;
+        break;
+      case 'minimize-modal':
+        if (ui.modal) ui.minimized = { kind: 'modal', spec: ui.modal };
+        ui.modal = null;
+        break;
+      case 'restore':
+        if (ui.minimized?.kind === 'screen') ui.drawer = ui.minimized.id;
+        else if (ui.minimized?.kind === 'modal') ui.modal = ui.minimized.spec;
+        ui.minimized = null;
+        break;
+      case 'panel-toggle':
+        if (v === 'roster' || v === 'inspector') ui.hidden = { ...ui.hidden, [v]: !ui.hidden[v] };
         break;
       case 'chatbar':
         ui.chatbar = !ui.chatbar;

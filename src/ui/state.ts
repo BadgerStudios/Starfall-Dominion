@@ -49,6 +49,12 @@ export interface UiState {
   ctx: { target: PickTarget; x: number; y: number } | null;
   /** The slide-out chat panel beside the map is open. */
   chatbar: boolean;
+  /** The account dropdown under the avatar is open. */
+  account: boolean;
+  /** A screen or dialog parked as a chip, state kept, until restored. */
+  minimized: { kind: 'screen'; id: DrawerId } | { kind: 'modal'; spec: ModalSpec } | null;
+  /** Side panels folded away to a restore tab. */
+  hidden: { roster: boolean; inspector: boolean };
   /** Sub-tab chosen on each screen. */
   tabs: Partial<Record<DrawerId, string>>;
   /** Contract shown in the Contracts detail pane. */

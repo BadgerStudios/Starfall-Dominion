@@ -179,7 +179,7 @@ export function renderContext(host: Host, ui: UiState): string {
   }
 
   return `<div class="ctx-card" role="menu" aria-label="${esc(title)}">
-    <header><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</header>
+    <header><b>${esc(title)}</b><button class="ctx-close" data-act="close-ctx" aria-label="Close">×</button>${sub ? `<span>${esc(sub)}</span>` : ''}</header>
     ${items.join('')}
   </div>`;
 }
