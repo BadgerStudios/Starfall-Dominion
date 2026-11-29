@@ -22,7 +22,7 @@
  *
  * No network or disk code lives here. `Store`, `World` and `Clock` are injected.
  */
-import { FACTIONS, MODULE_BY_ID } from '../src/content';
+import { DEFAULT_EMBLEM, DEFAULT_TITLE, FACTIONS, MODULE_BY_ID } from '../src/content';
 import type { Command, FactionId, GameState, TransferKind } from '../src/sim/types';
 import { TRANSFER_REASON } from '../src/sim/ledger';
 import type { Account, Clock, Result, Store, World } from './world';
@@ -142,6 +142,8 @@ export const MARKET_FEE_PCT = 5;
 export const LISTING_MAX_UNITS = 1_000_000;
 export const LISTING_MAX_PRICE = 10_000_000;
 const DIRECTORY_CACHE_MS = 30_000;
+/** A player seen within this window is online: in the directory, on the presence feed and on the map. */
+export const PRESENCE_WINDOW_MS = 3 * 60_000;
 
 const ALLIANCE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 '\-]{1,22}[A-Za-z0-9]$/;
 const ALLIANCE_TAG_RE = /^[A-Z]{2,5}$/;
@@ -190,6 +192,10 @@ export interface PlayerView {
   ships: number;
   /** Whole minutes since the player was last seen. */
   minutesAgo: number;
+  /** Seen within the presence window (three minutes). */
+  online: boolean;
+  emblem: string;
+  title: string;
   standing: Record<FactionId, StandingBand>;
 }
 
@@ -283,14 +289,21 @@ export class Social {
     return own && own.allianceId === Number(m[1]) ? raw : null;
   }
 
-  read(token: unknown, channel: unknown, since: unknown): Result<{ messages: ChatMessage[] }> {
+  /**
+   * A page of chat after `since`. Lines from players the reader has blocked
+   * are left out; `next` is the id to poll from, which may be past the last
+   * line shown when a page ends in hidden lines.
+   */
+  read(token: unknown, channel: unknown, since: unknown): Result<{ messages: ChatMessage[]; next: number }> {
     const auth = this.world.authenticate(token);
     if (!auth.ok) return auth;
     const ch = this.channelFor(auth.value, channel);
     if (!ch) return fail(404, 'No such channel.');
     const cursor = isInt(since, 0, 2 ** 52) ? since : 0;
     const rows = this.store.chatSince(ch, cursor, CHAT_PAGE);
-    return { ok: true, value: { messages: rows.map((r) => ({ id: r.id, at: r.at, from: r.name, text: r.text })) } };
+    const blocked = new Set(this.store.blocksBy(auth.value.id).map((b) => b.blockedId));
+    const messages = rows.filter((r) => !blocked.has(r.accountId)).map((r) => ({ id: r.id, at: r.at, from: r.name, text: r.text }));
+    return { ok: true, value: { messages, next: rows[rows.length - 1]?.id ?? cursor } };
   }
 
   post(token: unknown, channel: unknown, text: unknown): Result<{ message: ChatMessage }> {
@@ -342,11 +355,15 @@ export class Social {
       if (!s) continue;
       const standing = {} as Record<FactionId, StandingBand>;
       for (const f of FACTIONS) standing[f.id] = standingBand(s.reputation[f.id] ?? 0);
+      const profile = this.store.profileGet(a.id);
       rows.push({
         name: a.name,
         tag: tags.get(a.id) ?? null,
         ships: s.ships.length,
         minutesAgo: Math.max(0, Math.floor((now - a.lastSeen) / 60_000)),
+        online: now - a.lastSeen < PRESENCE_WINDOW_MS,
+        emblem: profile?.emblem ?? DEFAULT_EMBLEM,
+        title: profile?.title ?? DEFAULT_TITLE,
         standing,
       });
     }

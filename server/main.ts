@@ -11,7 +11,8 @@
  *
  * Routes: /api/register, /api/login, /api/state, /api/command(s) for the solo
  * campaigns; /api/social/... (chat, players, alliance, market) for the shared
- * layer in server/social.ts; /admin/... when ADMIN_TOKEN is set.
+ * layer in server/social.ts and (profile, friends, presence) for
+ * server/profiles.ts; /admin/... when ADMIN_TOKEN is set.
  *
  * Put a reverse proxy with TLS in front of this in production; it speaks plain HTTP.
  */
@@ -24,6 +25,8 @@ import { extname, join, resolve, sep } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import type { GameState } from '../src/sim/types';
+import { Profiles } from './profiles';
+import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow } from './profiles';
 import { Social } from './social';
 import type { AllianceRow, ChatRow, InviteRow, ListingRow, MemberRow } from './social';
 import { World } from './world';
@@ -136,6 +139,37 @@ class SqliteStore implements Store {
         value INTEGER NOT NULL
       );
       INSERT OR IGNORE INTO social_meta (key, value) VALUES ('fee_sink', 0);
+      -- Profiles, friends and blocks (server/profiles.ts).
+      CREATE TABLE IF NOT EXISTS profiles (
+        account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+        bio TEXT NOT NULL DEFAULT '',
+        emblem TEXT NOT NULL,
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS friend_requests (
+        from_id INTEGER NOT NULL REFERENCES accounts(id),
+        to_id INTEGER NOT NULL REFERENCES accounts(id),
+        at INTEGER NOT NULL,
+        PRIMARY KEY (from_id, to_id)
+      );
+      CREATE INDEX IF NOT EXISTS friend_requests_to ON friend_requests(to_id);
+      CREATE TABLE IF NOT EXISTS friends (
+        a_id INTEGER NOT NULL REFERENCES accounts(id),
+        b_id INTEGER NOT NULL REFERENCES accounts(id),
+        since INTEGER NOT NULL,
+        PRIMARY KEY (a_id, b_id),
+        CHECK (a_id < b_id)
+      );
+      CREATE INDEX IF NOT EXISTS friends_b ON friends(b_id);
+      CREATE TABLE IF NOT EXISTS blocks (
+        blocker_id INTEGER NOT NULL REFERENCES accounts(id),
+        blocked_id INTEGER NOT NULL REFERENCES accounts(id),
+        at INTEGER NOT NULL,
+        PRIMARY KEY (blocker_id, blocked_id)
+      );
+      CREATE INDEX IF NOT EXISTS blocks_blocked ON blocks(blocked_id);
     `);
   }
 
@@ -394,6 +428,85 @@ class SqliteStore implements Store {
     const r = this.db.prepare("SELECT value FROM social_meta WHERE key = 'fee_sink'").get() as { value: number } | undefined;
     return r ? Number(r.value) : 0;
   }
+
+  /* ------------------------------------------- profiles, friends, blocks */
+
+  profileGet(accountId: number): ProfileRow | undefined {
+    const r = this.db.prepare('SELECT * FROM profiles WHERE account_id = ?').get(accountId) as Record<string, unknown> | undefined;
+    if (!r) return undefined;
+    return {
+      accountId: Number(r['account_id']),
+      bio: String(r['bio']),
+      emblem: String(r['emblem']),
+      title: String(r['title']),
+      createdAt: Number(r['created_at']),
+      updatedAt: Number(r['updated_at']),
+    };
+  }
+  profileUpsert(row: ProfileRow): void {
+    this.db
+      .prepare(
+        'INSERT INTO profiles (account_id, bio, emblem, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ' +
+          'ON CONFLICT(account_id) DO UPDATE SET bio = excluded.bio, emblem = excluded.emblem, title = excluded.title, updated_at = excluded.updated_at',
+      )
+      .run(row.accountId, row.bio, row.emblem, row.title, row.createdAt, row.updatedAt);
+  }
+  private requestRow(r: Record<string, unknown>): FriendRequestRow {
+    return { fromId: Number(r['from_id']), toId: Number(r['to_id']), at: Number(r['at']) };
+  }
+  friendRequestInsert(row: FriendRequestRow): void {
+    this.db.prepare('INSERT INTO friend_requests (from_id, to_id, at) VALUES (?, ?, ?)').run(row.fromId, row.toId, row.at);
+  }
+  friendRequestGet(fromId: number, toId: number): FriendRequestRow | undefined {
+    const r = this.db.prepare('SELECT * FROM friend_requests WHERE from_id = ? AND to_id = ?').get(fromId, toId) as Record<string, unknown> | undefined;
+    return r ? this.requestRow(r) : undefined;
+  }
+  friendRequestsFrom(accountId: number): FriendRequestRow[] {
+    return (this.db.prepare('SELECT * FROM friend_requests WHERE from_id = ? ORDER BY at').all(accountId) as Record<string, unknown>[]).map((r) => this.requestRow(r));
+  }
+  friendRequestsTo(accountId: number): FriendRequestRow[] {
+    return (this.db.prepare('SELECT * FROM friend_requests WHERE to_id = ? ORDER BY at').all(accountId) as Record<string, unknown>[]).map((r) => this.requestRow(r));
+  }
+  friendRequestsDeleteBetween(a: number, b: number): void {
+    this.db.prepare('DELETE FROM friend_requests WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?)').run(a, b, b, a);
+  }
+  private friendRow(r: Record<string, unknown>): FriendRow {
+    return { aId: Number(r['a_id']), bId: Number(r['b_id']), since: Number(r['since']) };
+  }
+  friendInsert(row: FriendRow): void {
+    this.db.prepare('INSERT INTO friends (a_id, b_id, since) VALUES (?, ?, ?)').run(row.aId, row.bId, row.since);
+  }
+  friendGet(a: number, b: number): FriendRow | undefined {
+    const r = this.db.prepare('SELECT * FROM friends WHERE a_id = ? AND b_id = ?').get(a, b) as Record<string, unknown> | undefined;
+    return r ? this.friendRow(r) : undefined;
+  }
+  friendsOf(accountId: number): FriendRow[] {
+    return (this.db.prepare('SELECT * FROM friends WHERE a_id = ? OR b_id = ? ORDER BY since').all(accountId, accountId) as Record<string, unknown>[]).map((r) =>
+      this.friendRow(r),
+    );
+  }
+  friendDelete(a: number, b: number): void {
+    this.db.prepare('DELETE FROM friends WHERE a_id = ? AND b_id = ?').run(a, b);
+  }
+  private blockRow(r: Record<string, unknown>): BlockRow {
+    return { blockerId: Number(r['blocker_id']), blockedId: Number(r['blocked_id']), at: Number(r['at']) };
+  }
+  blockInsert(row: BlockRow): void {
+    this.db.prepare('INSERT INTO blocks (blocker_id, blocked_id, at) VALUES (?, ?, ?)').run(row.blockerId, row.blockedId, row.at);
+  }
+  blockGet(blockerId: number, blockedId: number): BlockRow | undefined {
+    const r = this.db.prepare('SELECT * FROM blocks WHERE blocker_id = ? AND blocked_id = ?').get(blockerId, blockedId) as Record<string, unknown> | undefined;
+    return r ? this.blockRow(r) : undefined;
+  }
+  blocksBy(blockerId: number): BlockRow[] {
+    return (this.db.prepare('SELECT * FROM blocks WHERE blocker_id = ? ORDER BY at').all(blockerId) as Record<string, unknown>[]).map((r) => this.blockRow(r));
+  }
+  blocksOf(blockedId: number): BlockRow[] {
+    return (this.db.prepare('SELECT * FROM blocks WHERE blocked_id = ? ORDER BY at').all(blockedId) as Record<string, unknown>[]).map((r) => this.blockRow(r));
+  }
+  blockDelete(blockerId: number, blockedId: number): void {
+    this.db.prepare('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?').run(blockerId, blockedId);
+  }
 }
 
 /* ------------------------------------------------------------------ http */
@@ -405,6 +518,7 @@ const world = new World(store, clock, {
   ...(SIGNUPS ? { signupsPerHour: SIGNUPS } : {}),
 });
 const social = new Social(store, world, clock);
+const profiles = new Profiles(store, world, clock);
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
@@ -607,6 +721,10 @@ const handler: RequestListener = (req, res) => {
         if (rest === 'players') return reply(res, social.players(token));
         if (rest === 'alliance') return reply(res, social.alliance(token));
         if (rest === 'market') return reply(res, social.listings(token, url.searchParams.get('kind') ?? undefined, url.searchParams.get('id') ?? undefined));
+        if (rest === 'profile') return reply(res, profiles.profile(token, ''));
+        if (rest.startsWith('profile/')) return reply(res, profiles.profile(token, decodeURIComponent(rest.slice(8))));
+        if (rest === 'friends') return reply(res, profiles.friends(token));
+        if (rest === 'presence') return reply(res, profiles.presence(token));
         return send(res, 404, { error: 'Not found.' });
       }
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
@@ -638,6 +756,22 @@ const handler: RequestListener = (req, res) => {
           return reply(res, social.buy(token, body['listingId'], body['amount']));
         case 'market/cancel':
           return reply(res, social.cancel(token, body['listingId']));
+        case 'profile':
+          return reply(res, profiles.edit(token, body['bio'], body['emblem'], body['title']));
+        case 'friends/request':
+          return reply(res, profiles.request(token, body['name']));
+        case 'friends/accept':
+          return reply(res, profiles.accept(token, body['name']));
+        case 'friends/decline':
+          return reply(res, profiles.decline(token, body['name']));
+        case 'friends/cancel':
+          return reply(res, profiles.cancel(token, body['name']));
+        case 'friends/remove':
+          return reply(res, profiles.remove(token, body['name']));
+        case 'friends/block':
+          return reply(res, profiles.block(token, body['name']));
+        case 'friends/unblock':
+          return reply(res, profiles.unblock(token, body['name']));
         default:
           return send(res, 404, { error: 'Not found.' });
       }

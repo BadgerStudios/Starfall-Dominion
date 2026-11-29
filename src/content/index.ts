@@ -7,6 +7,7 @@ export * from './story';
 export * from './activities';
 export * from './wrecks';
 export * from './reclamation';
+export * from './profiles';
 
 /**
  * Content version. Bumped whenever definitions change in a way that could
