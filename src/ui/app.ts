@@ -29,7 +29,7 @@ import { icon } from './icons';
 import { morph } from './morph';
 import { awaySummary, idleShips, renderNeeds, renderTracker } from './overview';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
-import { DEFAULT_SHELF, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
+import { DEFAULT_SHELF, chatChannel, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
 import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type ProfileView, type SocialResult } from './social';
 import type { DrawerId, Host, ModalSpec, ShelfState, UiState } from './state';
 
@@ -238,8 +238,7 @@ export class Ui {
     const ui = this.ui;
     const want = ui.tabs['shelf'];
     const tab = TABS['shelf']?.some((t) => t.id === want) ? (want ?? 'chat') : 'chat';
-    const allianceChannel = this.host.social.allianceChannel();
-    const channel = ui.shelf.channel === 'alliance' && allianceChannel ? allianceChannel : 'shelf';
+    const channel = chatChannel(this.host, ui);
     // The slide-out chat counts as the chat tab being open.
     if (ui.chatbar && ui.drawer !== 'shelf' && !ui.title) return { open: true, tab: 'chat', channel };
     return { open: ui.drawer === 'shelf' && !ui.title, tab, channel };
@@ -264,6 +263,7 @@ export class Ui {
     if (!this.ui.title) this.pump();
 
     const { host, ui } = this;
+    host.social.self = host.online().name;
     host.social.poll(this.shelfFocus());
     this.paint('topbar', renderTopbar(host, ui));
     this.paint('rail', renderRail(host, ui));
@@ -1966,7 +1966,7 @@ export class Ui {
 
     switch (verb) {
       case 'shelf-channel':
-        shelf.channel = v === 'alliance' ? 'alliance' : 'shelf';
+        shelf.channel = v === 'alliance' ? 'alliance' : v.startsWith('dm:') ? v : 'shelf';
         break;
       case 'chat-send': {
         const input = this.root.querySelector<HTMLInputElement>('#chat-input');
@@ -2146,6 +2146,48 @@ export class Ui {
       /* ------------------------------------------------- profiles, friends */
       case 'profile':
         this.openProfile(v);
+        break;
+      case 'dm-open':
+        void social.openDm(v).then((r) => {
+          if (r.ok) {
+            shelf.channel = r.value;
+            ui.modal = null;
+            if (ui.drawer !== 'shelf') ui.chatbar = true;
+            else ui.tabs = { ...ui.tabs, shelf: 'chat' };
+          } else this.toast(r.error, 'warn');
+          this.invalidate();
+          this.render(true);
+          this.root.querySelector<HTMLInputElement>('#chat-input')?.focus();
+        });
+        break;
+      case 'report-open':
+        ui.modal = {
+          kicker: 'Report',
+          title: `Report ${v}`,
+          body: `<p>Tell the moderators what is wrong. They see the report with the time; ${esc(v)} does not.</p>
+            <div class="report-reasons">${['Spam or flooding', 'Abuse or harassment', 'Cheating or exploits', 'Offensive name or profile']
+              .map((r) => `<button data-act="report-send" data-v="${esc(v)}|${esc(r)}">${esc(r)}</button>`)
+              .join('')}</div>`,
+          dismiss: 'Cancel',
+        };
+        break;
+      case 'report-send': {
+        const [who, why] = v.split('|');
+        ui.modal = null;
+        void social.report(who ?? '', why ?? '').then((r) => {
+          this.toast(r.ok ? `Reported ${r.value.reported}. Thank you.` : r.error, r.ok ? 'good' : 'warn');
+          this.invalidate();
+        });
+        break;
+      }
+      case 'link-chat':
+        if (!this.host.online().signedIn) {
+          this.toast('Chat is part of the Shelf online. Sign in from the avatar menu.', 'warn');
+          break;
+        }
+        shelf.draft = `${shelf.draft}${shelf.draft && !shelf.draft.endsWith(' ') ? ' ' : ''}[[${v}]] `;
+        ui.ctx = null;
+        ui.chatbar = true;
         break;
       case 'profile-edit':
         this.openProfileEditor();

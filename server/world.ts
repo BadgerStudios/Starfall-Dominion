@@ -593,6 +593,15 @@ export class MemoryStore implements Store {
   chatSince(channel: string, sinceId: number, limit: number): ChatRow[] {
     return this.chat.filter((m) => m.channel === channel && m.id > sinceId).slice(0, limit);
   }
+  dmThreads(accountId: number, limit: number): ChatRow[] {
+    const latest = new Map<string, ChatRow>();
+    for (const m of this.chat) {
+      const parts = m.channel.split(':');
+      if (parts[0] !== 'dm' || (parts[1] !== String(accountId) && parts[2] !== String(accountId))) continue;
+      latest.set(m.channel, m);
+    }
+    return [...latest.values()].sort((a, b) => b.id - a.id).slice(0, limit);
+  }
   chatTrim(channel: string, keep: number): void {
     const ids = this.chat.filter((m) => m.channel === channel).map((m) => m.id);
     const cut = ids.length - keep;

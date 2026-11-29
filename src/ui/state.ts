@@ -84,7 +84,8 @@ export interface UiState {
 
 /** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */
 export interface ShelfState {
-  channel: 'shelf' | 'alliance';
+  /** 'shelf', 'alliance', or a direct-message channel 'dm:a:b'. */
+  channel: string;
   draft: string;
   playerSort: 'name' | 'tag' | 'ships' | 'seen';
   playerDesc: boolean;

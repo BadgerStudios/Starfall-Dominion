@@ -95,6 +95,8 @@ export interface SocialStore {
   chatInsert(row: Omit<ChatRow, 'id'>): ChatRow;
   chatSince(channel: string, sinceId: number, limit: number): ChatRow[];
   chatTrim(channel: string, keep: number): void;
+  /** The newest line of every direct-message channel the account is part of, newest first. */
+  dmThreads(accountId: number, limit: number): ChatRow[];
   muteUntil(accountId: number): number;
   setMute(accountId: number, until: number): void;
 
@@ -186,6 +188,25 @@ export interface ChatMessage {
   text: string;
 }
 
+/** A direct-message conversation, as the thread list shows it. */
+export interface DmThread {
+  channel: string;
+  with: string;
+  online: boolean;
+  lastId: number;
+  at: number;
+  from: string;
+  text: string;
+}
+
+/** The one channel two accounts share for direct messages: lower id first. */
+export function dmChannelOf(a: number, b: number): string {
+  return a < b ? `dm:${a}:${b}` : `dm:${b}:${a}`;
+}
+
+const DM_RE = /^dm:(\d{1,9}):(\d{1,9})$/;
+const REPORT_INTERVAL_MS = 30_000;
+
 export interface PlayerView {
   name: string;
   tag: string | null;
@@ -242,6 +263,7 @@ export interface ConservationLine {
 
 export class Social {
   private readonly lastPost = new Map<number, number>();
+  private readonly lastReport = new Map<number, number>();
   private directory: { at: number; rows: PlayerView[] } | null = null;
 
   constructor(
@@ -283,6 +305,13 @@ export class Social {
   private channelFor(account: Account, raw: unknown): string | null {
     if (typeof raw !== 'string' || raw.length > 40) return null;
     if (raw === 'shelf') return raw;
+    const dm = DM_RE.exec(raw);
+    if (dm) {
+      const a = Number(dm[1]);
+      const b = Number(dm[2]);
+      if (a >= b || (account.id !== a && account.id !== b)) return null;
+      return this.store.accountById(account.id === a ? b : a) ? raw : null;
+    }
     const m = /^alliance:(\d{1,9})$/.exec(raw);
     if (!m) return null;
     const own = this.store.memberByAccount(account.id);
@@ -319,6 +348,12 @@ export class Social {
     if (clean.length > CHAT_MAX_CHARS) return fail(400, `Chat lines are at most ${CHAT_MAX_CHARS} characters.`);
     const now = this.clock();
     if (this.store.muteUntil(account.id) > now) return fail(403, 'You are muted.');
+    const dm = DM_RE.exec(ch);
+    if (dm) {
+      const other = Number(dm[1]) === account.id ? Number(dm[2]) : Number(dm[1]);
+      if (this.store.blocksBy(account.id).some((b) => b.blockedId === other)) return fail(403, 'You have blocked them. Unblock them to send a message.');
+      if (this.store.blocksBy(other).some((b) => b.blockedId === account.id)) return fail(403, 'They are not taking messages from you.');
+    }
     const last = this.lastPost.get(account.id) ?? -Infinity;
     if (now - last < CHAT_INTERVAL_MS) return fail(429, 'One line every two seconds.');
     this.lastPost.set(account.id, now);
@@ -328,6 +363,58 @@ export class Social {
       return inserted;
     });
     return { ok: true, value: { message: { id: row.id, at: row.at, from: row.name, text: row.text } } };
+  }
+
+  /** The direct-message channel with a named player. */
+  dmWith(token: unknown, name: unknown): Result<{ channel: string; with: string }> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const other = typeof name === 'string' && name.length <= 20 ? this.store.accountByName(name.toLowerCase()) : undefined;
+    if (!other) return fail(404, 'No player by that name.');
+    if (other.id === auth.value.id) return fail(400, 'That is you.');
+    return { ok: true, value: { channel: dmChannelOf(auth.value.id, other.id), with: other.name } };
+  }
+
+  /** Every conversation the player is part of, newest first, without anyone they have blocked. */
+  threads(token: unknown): Result<DmThread[]> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const me = auth.value.id;
+    const blocked = new Set(this.store.blocksBy(me).map((b) => b.blockedId));
+    const out: DmThread[] = [];
+    for (const row of this.store.dmThreads(me, 50)) {
+      const m = DM_RE.exec(row.channel);
+      if (!m) continue;
+      const otherId = Number(m[1]) === me ? Number(m[2]) : Number(m[1]);
+      if (blocked.has(otherId)) continue;
+      const other = this.store.accountById(otherId);
+      if (!other) continue;
+      out.push({
+        channel: row.channel,
+        with: other.name,
+        online: this.clock() - other.lastSeen < PRESENCE_WINDOW_MS,
+        lastId: row.id,
+        at: row.at,
+        from: row.name,
+        text: row.text,
+      });
+    }
+    return { ok: true, value: out };
+  }
+
+  /** Flag a player to the moderators, with what they said. One report every thirty seconds. */
+  report(token: unknown, name: unknown, reason: unknown): Result<{ reported: string }> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const target = typeof name === 'string' && name.length <= 20 ? this.store.accountByName(name.toLowerCase()) : undefined;
+    if (!target) return fail(404, 'No player by that name.');
+    if (target.id === auth.value.id) return fail(400, 'That is you.');
+    const now = this.clock();
+    if (now - (this.lastReport.get(auth.value.id) ?? -Infinity) < REPORT_INTERVAL_MS) return fail(429, 'One report every thirty seconds.');
+    this.lastReport.set(auth.value.id, now);
+    const why = typeof reason === 'string' ? reason.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 300) : '';
+    this.store.audit({ at: now, accountId: auth.value.id, type: 'report', accepted: true, detail: `${target.id}:${target.name}:${why}` });
+    return { ok: true, value: { reported: target.name } };
   }
 
   /** Silence an account for `minutes` (0 lifts the mute). Admin only; the route checks the token. */

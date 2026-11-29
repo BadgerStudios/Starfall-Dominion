@@ -14,9 +14,9 @@
  * server, which pushes the campaign's new state on the next sync.
  */
 import type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, PresenceView, ProfileView } from '../../server/profiles';
-import type { AllianceView, ChatMessage, GoodKind, InviteView, ListingView, PlayerView, Role } from '../../server/social';
+import type { AllianceView, ChatMessage, DmThread, GoodKind, InviteView, ListingView, PlayerView, Role } from '../../server/social';
 
-export type { AllianceView, ChatMessage, GoodKind, InviteView, ListingView, PlayerView, Role };
+export type { AllianceView, ChatMessage, DmThread, GoodKind, InviteView, ListingView, PlayerView, Role };
 export type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, PresenceView, ProfileView };
 
 export const BIO_MAX_CHARS = 280;
@@ -67,8 +67,22 @@ const BACKOFF_MS = 5_000;
 export class SocialClient {
   /** Messages per channel, oldest first, capped to the server's page history. */
   readonly messages = new Map<string, ChatMessage[]>();
-  /** Lines received on `shelf` or the alliance channel that have not been on screen. */
+  /** Lines received that have not been on screen, all channels. */
   unread = 0;
+  /** Unread lines per channel. */
+  readonly unreadBy = new Map<string, number>();
+  /** Unread lines that name the player with @name, all channels. */
+  mentions = 0;
+  /** The player's own name, for spotting @mentions; set by the interface. */
+  self = '';
+  /** Direct-message conversations, newest first; null until first read. */
+  threads: DmThread[] | null = null;
+  /** Channel -> the other player's name, for every conversation known. */
+  readonly dmNames = new Map<string, string>();
+  /** Channel -> last line id that has been on screen, kept on this device. */
+  private readonly readTo = new Map<string, number>(readMarks());
+  /** Channel -> the read mark when the channel was last opened, for the new-lines divider. */
+  readonly dividerAt = new Map<string, number>();
   /** Why the last chat line was refused (muted, too fast), shown under the input. */
   chatError = '';
   players: PlayerView[] | null = null;
@@ -105,6 +119,11 @@ export class SocialClient {
   reset(): void {
     this.messages.clear();
     this.unread = 0;
+    this.unreadBy.clear();
+    this.mentions = 0;
+    this.threads = null;
+    this.dmNames.clear();
+    this.dividerAt.clear();
     this.chatError = '';
     this.players = null;
     this.alliance = null;
@@ -166,7 +185,19 @@ export class SocialClient {
       const fresh = r.value.filter((m) => !known.has(m.id));
       const merged = [...list, ...fresh].slice(-500);
       this.messages.set(channel, merged);
-      if (this.viewing !== channel) this.unread += fresh.length;
+      if (this.viewing !== channel) {
+        // Only lines past the device's read mark count, so a reload does not
+        // bring back everything as new; nor do the player's own lines.
+        const mark = this.readTo.get(channel) ?? 0;
+        const news = fresh.filter((m) => m.id > mark && m.from !== this.self);
+        if (news.length) {
+          this.unreadBy.set(channel, (this.unreadBy.get(channel) ?? 0) + news.length);
+          this.mentions += news.filter((m) => mentions(m.text, this.self)).length;
+          this.recount();
+        }
+      } else {
+        this.mark(channel);
+      }
       this.hooks.changed();
     }
     return r;
@@ -185,13 +216,78 @@ export class SocialClient {
     return r;
   }
 
-  /** Everything up to now has been on screen. */
+  /** Everything up to now on `channel` has been on screen. */
   markRead(channel: string | null): void {
-    this.viewing = channel;
-    if (channel !== null && this.unread !== 0) {
-      this.unread = 0;
-      this.hooks.changed();
+    if (channel !== this.viewing && channel !== null) {
+      // Opening a channel: remember where reading stopped, for the divider.
+      this.dividerAt.set(channel, this.readTo.get(channel) ?? 0);
     }
+    this.viewing = channel;
+    if (channel !== null) {
+      this.mark(channel);
+      if (this.unreadBy.has(channel)) {
+        this.unreadBy.delete(channel);
+        this.mentions = 0;
+        this.recount();
+        this.hooks.changed();
+      }
+    }
+  }
+
+  private mark(channel: string): void {
+    const last = this.messages.get(channel)?.at(-1)?.id ?? 0;
+    if (last > (this.readTo.get(channel) ?? 0)) {
+      this.readTo.set(channel, last);
+      saveReadMarks(this.readTo);
+    }
+  }
+
+  private recount(): void {
+    let n = 0;
+    for (const v of this.unreadBy.values()) n += v;
+    this.unread = n;
+  }
+
+  /** Unread lines in direct messages, for the badge that matters most. */
+  unreadDms(): number {
+    let n = 0;
+    for (const [ch, v] of this.unreadBy) if (ch.startsWith('dm:')) n += v;
+    return n;
+  }
+
+  /* ------------------------------------------------------- direct messages */
+
+  async refreshThreads(): Promise<SocialResult<DmThread[]>> {
+    const key = 'dms';
+    if (this.inflight.has(key)) return { ok: true, value: this.threads ?? [] };
+    this.inflight.add(key);
+    const r = await this.call('./api/social/dms', undefined, (d) => (Array.isArray(d) ? (d as DmThread[]) : Array.isArray(d['threads']) ? (d['threads'] as DmThread[]) : []));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (!r.ok) return r;
+    this.threads = r.value;
+    for (const t of r.value) {
+      this.dmNames.set(t.channel, t.with);
+      // A conversation with lines past the read mark is fetched, which counts them.
+      if (t.lastId > (this.readTo.get(t.channel) ?? 0) && t.from !== this.self && this.viewing !== t.channel) void this.chat(t.channel);
+    }
+    this.hooks.changed();
+    return r;
+  }
+
+  /** Find or open the conversation with a player; resolves to its channel. */
+  async openDm(name: string): Promise<SocialResult<string>> {
+    const known = [...this.dmNames].find(([, n]) => n === name.toLowerCase());
+    if (known) return { ok: true, value: known[0] };
+    const r = await this.call(`./api/social/dm/${encodeURIComponent(name)}`, undefined, (d) => ({ channel: String(d['channel'] ?? ''), with: String(d['with'] ?? name) }));
+    if (!r.ok) return r;
+    this.dmNames.set(r.value.channel, r.value.with);
+    this.hooks.changed();
+    return { ok: true, value: r.value.channel };
+  }
+
+  report(name: string, reason: string): Promise<SocialResult<{ reported: string }>> {
+    return this.call('./api/social/report', { name, reason }, (d) => ({ reported: String(d['reported'] ?? name) }));
   }
 
   /* -------------------------------------------------------------- players */
@@ -481,5 +577,31 @@ export class SocialClient {
       this.markRead(null);
       if (due('chat:shelf', CHAT_IDLE_POLL_MS)) void this.chat('shelf');
     }
+    // Direct messages are checked whatever is on screen: they are the lines
+    // most likely to need an answer.
+    if (due('dms', focus.open && focus.tab === 'chat' ? CHAT_POLL_MS * 2 : CHAT_IDLE_POLL_MS)) void this.refreshThreads();
+  }
+}
+
+/** Whether a chat line names `self` with an @. */
+export function mentions(text: string, self: string): boolean {
+  if (!self) return false;
+  return new RegExp(`(^|[^a-z0-9_])@${self.replace(/[^a-z0-9_]/gi, '')}(?![a-z0-9_])`, 'i').test(text);
+}
+
+function readMarks(): [string, number][] {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem('starfall.chatread') ?? '{}') as Record<string, unknown>;
+    return Object.entries(raw).filter((e): e is [string, number] => typeof e[1] === 'number');
+  } catch {
+    return [];
+  }
+}
+
+function saveReadMarks(marks: Map<string, number>): void {
+  try {
+    window.localStorage.setItem('starfall.chatread', JSON.stringify(Object.fromEntries(marks)));
+  } catch {
+    /* a convenience only */
   }
 }

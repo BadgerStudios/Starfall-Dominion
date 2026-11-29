@@ -124,6 +124,7 @@ function nodeItems(state: GameState, ui: UiState, id: string): string[] {
   }
   const here = (ACTIVITIES_BY_NODE[id] ?? []).filter((a) => state.activities[a.id]).length;
   if (here) out.push(item('activities-at', `Activities here (${here})`, { v: id }));
+  out.push(item('link-chat', 'Link in chat', { v: id }, '', 'aside'));
   out.push(item('focus-node', 'Centre camera', { v: id }, '', 'aside'));
   return out;
 }

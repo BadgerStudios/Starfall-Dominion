@@ -4418,3 +4418,16 @@ button.need.more {
     top: auto;
   }
 }
+
+/* Chat to app standard: conversations, mentions, divider, presence, links. */
+.pill .pill-count { margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--rust); color: #fff; font: 700 11px var(--ui); font-style: normal; }
+.pill.dm { text-transform: none; }
+.presence.on { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--verdigris); box-shadow: 0 0 6px var(--verdigris); vertical-align: middle; }
+.chat-line.mention { background: rgba(201, 163, 92, 0.12); border-left: 2px solid var(--brass); }
+.chat-at { padding: 0; background: none; border: 0; color: var(--signal); font: inherit; cursor: pointer; }
+.chat-at.me { color: var(--brass-bright); font-weight: 700; }
+.chat-link { padding: 1px 8px; margin: 0 2px; background: rgba(111, 214, 230, 0.12); border: 1px solid rgba(111, 214, 230, 0.4); border-radius: 999px; color: var(--signal); font: 600 12px var(--ui); cursor: pointer; }
+.chat-divider { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--rust); font: 700 11px var(--ui); letter-spacing: 0.12em; text-transform: uppercase; }
+.chat-divider::before, .chat-divider::after { content: ''; flex: 1; height: 1px; background: rgba(227, 113, 78, 0.5); }
+.badge.urgent { background: var(--rust); }
+.report-reasons { display: grid; gap: 8px; margin-top: 12px; }

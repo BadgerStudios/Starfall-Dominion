@@ -6,7 +6,7 @@
  * dialog bodies (`ModalSpec.dynamic`), redrawn from the snapshot every pass.
  */
 import { emblem } from '../assets/portraits';
-import { FACTIONS, MODULE_BY_ID, RARITY_NAMES, RESOURCE_PRICES, TITLES, TITLE_BY_ID } from '../content';
+import { FACTIONS, MODULE_BY_ID, RARITY_NAMES, RESOURCE_PRICES, TITLES, TITLE_BY_ID, NODE_BY_ID } from '../content';
 import { storageCap } from '../sim/ledger';
 import type { GameState, RefinedId, ResourceId } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
@@ -31,8 +31,7 @@ import {
   type ListingView,
   type PlayerView,
   type ProfileView,
-  type Role,
-} from './social';
+  type Role, mentions } from './social';
 import { EMBLEMS } from '../content/profiles';
 import type { Host, ShelfState, UiState } from './state';
 
@@ -140,15 +139,68 @@ function timeLeft(expiresAt: number, now: number): string {
 /* ----------------------------------------------------------------- chat */
 
 /** One channel's lines, newest last, as the chat log markup. */
-export function chatLog(lines: readonly ChatMessage[], me: string, emptyText: string): string {
-  return lines.length
-    ? lines
-        .map(
-          (m) =>
-            `<div class="chat-line${m.from === me ? ' own' : ''}" data-id="${m.id}"><button class="chat-name" data-act="profile" data-v="${esc(m.from)}">${esc(m.from)}</button><time>${timeOfDay(m.at)}</time><span>${esc(m.text)}</span></div>`,
-        )
-        .join('')
-    : `<p class="chat-quiet">${esc(emptyText)}</p>`;
+/** Which channel the chat is showing: a conversation, the alliance, or the Shelf. */
+export function chatChannel(host: Host, ui: UiState): string {
+  const ch = ui.shelf.channel;
+  if (ch.startsWith('dm:')) return ch;
+  const alliance = host.social.allianceChannel();
+  return ch === 'alliance' && alliance ? alliance : 'shelf';
+}
+
+/**
+ * A chat line's text: @names become profile links (and highlight when they
+ * name the reader), [[place]] becomes a chip that shows the place on the map.
+ */
+function chatText(text: string, me: string): string {
+  return esc(text)
+    .replace(/\[\[([a-z0-9_-]{1,30})\]\]/gi, (whole, id: string) => {
+      const node = NODE_BY_ID[id];
+      return node ? `<button class="chat-link" data-act="focus-node" data-v="${esc(id)}">${esc(node.name)}</button>` : whole;
+    })
+    .replace(/(^|[^a-z0-9_])@([a-z0-9_]{2,20})/gi, (_w, pre: string, name: string) =>
+      `${pre}<button class="chat-at${name.toLowerCase() === me.toLowerCase() ? ' me' : ''}" data-act="profile" data-v="${esc(name.toLowerCase())}">@${esc(name)}</button>`,
+    );
+}
+
+export function chatLog(lines: readonly ChatMessage[], me: string, emptyText: string, opts: { divider?: number; online?: ReadonlySet<string> } = {}): string {
+  if (!lines.length) return `<p class="chat-quiet">${esc(emptyText)}</p>`;
+  let dividerShown = false;
+  return lines
+    .map((m) => {
+      const divide = !dividerShown && opts.divider !== undefined && opts.divider > 0 && m.id > opts.divider && m.from !== me;
+      if (divide) dividerShown = true;
+      const dot = opts.online?.has(m.from) ? '<i class="presence on" title="Online"></i>' : '';
+      return `${divide ? '<div class="chat-divider"><span>New</span></div>' : ''}<div class="chat-line${m.from === me ? ' own' : ''}${mentions(m.text, me) ? ' mention' : ''}" data-id="${m.id}">${dot}<button class="chat-name" data-act="profile" data-v="${esc(m.from)}">${esc(m.from)}</button><time>${timeOfDay(m.at)}</time><span>${chatText(m.text, me)}</span></div>`;
+    })
+    .join('');
+}
+
+/** The channel pills: Shelf, the alliance, then conversations with unread first. */
+function channelPills(host: Host, channel: string, long: boolean): string {
+  const social = host.social;
+  const alliance = social.allianceChannel();
+  const pill = (v: string, label: string, on: boolean, count = 0, cls = ''): string =>
+    `<button class="pill${on ? ' on' : ''}${cls}" data-act="shelf-channel" data-v="${esc(v)}">${label}${count ? `<i class="pill-count">${count > 99 ? '99+' : count}</i>` : ''}</button>`;
+  const out = [pill('shelf', 'Shelf', channel === 'shelf', social.unreadBy.get('shelf') ?? 0)];
+  if (alliance) out.push(pill('alliance', long ? `[${esc(social.alliance?.tag ?? '')}] ${esc(social.alliance?.name ?? 'Alliance')}` : `[${esc(social.alliance?.tag ?? '')}]`, channel === alliance, social.unreadBy.get(alliance) ?? 0));
+  const threads = [...(social.threads ?? [])];
+  if (channel.startsWith('dm:') && !threads.some((t) => t.channel === channel)) {
+    threads.unshift({ channel, with: social.dmNames.get(channel) ?? 'conversation', online: false, lastId: 0, at: 0, from: '', text: '' });
+  }
+  const sorted = threads.sort((a, b) => (social.unreadBy.get(b.channel) ?? 0) - (social.unreadBy.get(a.channel) ?? 0) || b.lastId - a.lastId).slice(0, long ? 12 : 5);
+  for (const t of sorted) {
+    out.push(pill(t.channel, `${t.online ? '<i class="presence on"></i>' : ''}${esc(t.with)}`, channel === t.channel, social.unreadBy.get(t.channel) ?? 0, ' dm'));
+  }
+  return out.join('');
+}
+
+function placeholderFor(host: Host, channel: string): string {
+  if (channel.startsWith('dm:')) return `Message ${host.social.dmNames.get(channel) ?? 'them'}`;
+  return channel === 'shelf' ? 'Say something to the Shelf · @name to call someone' : 'Say something to your alliance';
+}
+
+function onlineNames(host: Host): ReadonlySet<string> {
+  return new Set((host.social.players ?? []).filter((p) => p.online).map((p) => p.name));
 }
 
 /**
@@ -161,25 +213,24 @@ export function renderChatBar(host: Host, ui: UiState): string {
   const social = host.social;
   const on = host.online();
   const unread = social.unread;
+  const urgent = social.unreadDms() + social.mentions;
   const tab = `<button class="chat-tab${ui.chatbar ? ' on' : ''}" data-act="chatbar" aria-expanded="${ui.chatbar}" title="Chat (/)">
-      ${icon('shelf', 18)}<span>Chat</span>${unread && !ui.chatbar ? `<i class="badge">${unread > 99 ? '99+' : unread}</i>` : ''}</button>`;
+      ${icon('shelf', 18)}<span>Chat</span>${unread && !ui.chatbar ? `<i class="badge${urgent ? ' urgent' : ''}" title="${urgent ? `${urgent} for you` : `${unread} unread`}">${urgent ? `@${urgent}` : unread > 99 ? '99+' : unread}</i>` : ''}</button>`;
   if (!ui.chatbar) return tab;
   if (!on.signedIn) {
     return `${tab}<div class="chat-panel"><header><b>Chat</b><button class="link" data-act="chatbar">Close</button></header>
       <p class="chat-quiet">Chat is part of the Shelf online. ${on.available ? '<button class="link" data-act="online-open">Sign in</button> to talk.' : 'Open the alpha at starfall.badgerstudios.net.'}</p></div>`;
   }
-  const allianceChannel = social.allianceChannel();
-  const channel = ui.shelf.channel === 'alliance' && allianceChannel ? allianceChannel : 'shelf';
+  const channel = chatChannel(host, ui);
   const lines = social.messages.get(channel) ?? [];
   const draft = cleanChat(ui.shelf.draft);
-  const pill = (id: 'shelf' | 'alliance', label: string): string =>
-    `<button class="pill${(id === 'alliance') === (channel !== 'shelf') ? ' on' : ''}" data-act="shelf-channel" data-v="${id}">${esc(label)}</button>`;
+  const empty = channel.startsWith('dm:') ? 'No messages yet. Only the two of you read this.' : channel === 'shelf' ? 'Nobody has said anything yet.' : 'Your alliance channel.';
   return `${tab}<div class="chat-panel">
-    <header><b>Chat</b><div class="pills">${pill('shelf', 'Shelf')}${allianceChannel ? pill('alliance', `[${esc(social.alliance?.tag ?? '')}]`) : ''}</div><button class="link" data-act="chatbar">Close</button></header>
-    <div class="chat-log" id="chat-log" data-key="bar-${esc(channel)}">${chatLog(lines, on.name, channel === 'shelf' ? 'Nobody has said anything yet.' : 'Your alliance channel.')}</div>
+    <header><b>Chat</b><div class="pills">${channelPills(host, channel, false)}</div><button class="link" data-act="chatbar">Close</button></header>
+    <div class="chat-log" id="chat-log" data-key="bar-${esc(channel)}">${chatLog(lines, on.name, empty, { divider: social.dividerAt.get(channel), online: onlineNames(host) })}</div>
     ${social.chatError ? `<p class="fine reason chat-reason">${esc(social.chatError)}</p>` : ''}
     <div class="chat-compose">
-      <input id="chat-input" type="text" data-field="draft" data-enter="chat-send" maxlength="${CHAT_MAX_CHARS}" autocomplete="off" placeholder="${channel === 'shelf' ? 'Say something to the Shelf' : 'Say something to your alliance'}" value="${esc(ui.shelf.draft)}" aria-label="Chat line" />
+      <input id="chat-input" type="text" data-field="draft" data-enter="chat-send" maxlength="${CHAT_MAX_CHARS}" autocomplete="off" placeholder="${esc(placeholderFor(host, channel))}" value="${esc(ui.shelf.draft)}" aria-label="Chat line" />
       <button class="primary" data-act="chat-send" data-v="${esc(channel)}" ${draft ? '' : 'disabled'}>Send</button>
     </div>
   </div>`;
@@ -189,26 +240,29 @@ function renderChat(host: Host, ui: UiState): string {
   const social = host.social;
   const me = host.online().name;
   const shelf = ui.shelf;
-  const allianceChannel = social.allianceChannel();
-  const channel = shelf.channel === 'alliance' && allianceChannel ? allianceChannel : 'shelf';
+  const channel = chatChannel(host, ui);
   const lines = social.messages.get(channel) ?? [];
   const draft = cleanChat(shelf.draft);
-  const pill = (id: 'shelf' | 'alliance', label: string): string =>
-    `<button class="pill${(id === 'alliance') === (channel !== 'shelf') ? ' on' : ''}" data-act="shelf-channel" data-v="${id}">${esc(label)}</button>`;
-
-  const log = chatLog(lines, me, channel === 'shelf' ? 'Nobody has said anything yet. The whole Shelf reads this channel.' : 'Your alliance channel. Only members read it.');
+  const isDm = channel.startsWith('dm:');
+  const log = chatLog(
+    lines,
+    me,
+    isDm ? 'No messages yet. Only the two of you read this.' : channel === 'shelf' ? 'Nobody has said anything yet. The whole Shelf reads this channel.' : 'Your alliance channel. Only members read it.',
+    { divider: social.dividerAt.get(channel), online: onlineNames(host) },
+  );
 
   return `<div class="chat">
     <aside class="chat-side">
-      <div class="pills">${pill('shelf', 'Shelf')}${allianceChannel ? pill('alliance', `[${social.alliance?.tag ?? ''}] ${social.alliance?.name ?? 'Alliance'}`) : ''}</div>
-      <p class="fine">${channel === 'shelf' ? 'Everyone on the Shelf, every alliance. Be civil: the station master mutes.' : 'Members only. Plan here.'}</p>
+      <div class="pills">${channelPills(host, channel, true)}</div>
+      <p class="fine">${isDm ? `A private conversation with ${esc(social.dmNames.get(channel) ?? 'them')}. Blocking them ends it.` : channel === 'shelf' ? 'Everyone on the Shelf, every alliance. Be civil: the station master mutes.' : 'Members only. Plan here.'}</p>
+      <p class="fine">Message anyone from their profile (tap a name). Write @name to call someone; hold a place on the map and choose Link in chat to drop it in.</p>
       <p class="fine">Lines are ${CHAT_MAX_CHARS} characters at most, one every two seconds. The last 500 are kept.</p>
     </aside>
     <section class="chat-main">
       <div class="chat-log" id="chat-log" data-key="log-${esc(channel)}">${log}</div>
       ${social.chatError ? `<p class="fine reason chat-reason">${esc(social.chatError)}</p>` : ''}
       <div class="chat-compose">
-        <input id="chat-input" type="text" data-field="draft" data-enter="chat-send" maxlength="${CHAT_MAX_CHARS}" autocomplete="off" placeholder="${channel === 'shelf' ? 'Say something to the Shelf' : 'Say something to your alliance'}" value="${esc(shelf.draft)}" aria-label="Chat line" />
+        <input id="chat-input" type="text" data-field="draft" data-enter="chat-send" maxlength="${CHAT_MAX_CHARS}" autocomplete="off" placeholder="${esc(placeholderFor(host, channel))}" value="${esc(shelf.draft)}" aria-label="Chat line" />
         <button class="primary" data-act="chat-send" data-v="${esc(channel)}" ${draft ? '' : 'disabled'}>Send</button>
       </div>
       <p class="fine chat-count">${draft.length} / ${CHAT_MAX_CHARS} · Enter sends</p>
@@ -702,7 +756,7 @@ export function renderProfileCard(host: Host, name: string): string {
       ${cell('Ships', p.ships)}${cell('Surveys', p.surveys)}${cell('Contracts settled', p.contractsSettled)}${cell('Activities', p.activitiesDone)}${cell('Reclamation stages', p.reclamationStages)}
     </div>
     <div class="bands">${FACTIONS.map((f) => bandPill(f.id, p.standing[f.id] ?? 'neutral')).join('')}</div>
-    <div class="profile-acts">${friendActions(p.name, p.friend)}</div>
+    <div class="profile-acts">${friendActions(p.name, p.friend)}${p.name !== host.online().name ? `<button data-act="dm-open" data-v="${esc(p.name)}">Message</button><button class="quiet" data-act="report-open" data-v="${esc(p.name)}">Report</button>` : ''}</div>
   </div>`;
 }
 

@@ -13,6 +13,7 @@ import {
   MARKET_FEE_PCT,
   Social,
 } from '../server/social';
+import { Profiles } from '../server/profiles';
 import { MemoryStore, World, sanitizeCommand } from '../server/world';
 
 function setup(): { world: World; social: Social; store: MemoryStore; clock: { now: number } } {
@@ -175,6 +176,67 @@ describe('chat', () => {
     clock.now += CHAT_INTERVAL_MS;
     ok(social.post(a, 'shelf', 'unmuted'));
     expect(store.auditTail(500).some((r) => r.type === 'mute')).toBe(true);
+  });
+});
+
+describe('direct messages', () => {
+  it('pair two players on one private channel that nobody else can read', () => {
+    const { social, world, store, clock } = setup();
+    const a = join(world, 'Wren');
+    const b = join(world, 'Quill');
+    const c = join(world, 'Moth');
+    const ab = ok(social.dmWith(a, 'QUILL'));
+    expect(ab.with).toBe('quill');
+    expect(ok(social.dmWith(b, 'wren')).channel).toBe(ab.channel);
+    expect(status(social.dmWith(a, 'wren'))).toBe(400);
+    expect(status(social.dmWith(a, 'nobody'))).toBe(404);
+
+    ok(social.post(a, ab.channel, 'just us'));
+    expect(ok(social.read(b, ab.channel, 0)).messages.map((m) => m.text)).toEqual(['just us']);
+    expect(status(social.read(c, ab.channel, 0))).toBe(404);
+    expect(status(social.post(c, ab.channel, 'let me in'))).toBe(404);
+    // Ids out of order, a stranger's pair, or a player who does not exist.
+    expect(status(social.read(a, 'dm:2:1', 0))).toBe(404);
+    expect(status(social.read(a, 'dm:1:99', 0))).toBe(404);
+
+    clock.now += CHAT_INTERVAL_MS;
+    const ac = ok(social.dmWith(a, 'moth')).channel;
+    ok(social.post(c, ac, 'hello wren'));
+    const threads = ok(social.threads(a));
+    expect(threads.map((t) => t.with)).toEqual(['moth', 'quill']);
+    expect(threads[0]?.text).toBe('hello wren');
+    expect(ok(social.threads(b)).map((t) => t.with)).toEqual(['wren']);
+    expect(store.dmThreads(3, 10).length).toBe(1);
+  });
+
+  it('respect blocks in both directions', () => {
+    const { social, world, store, clock } = setup();
+    const profiles = new Profiles(store, world, () => clock.now);
+    const a = join(world, 'Wren');
+    const b = join(world, 'Quill');
+    const ch = ok(social.dmWith(a, 'quill')).channel;
+    ok(social.post(b, ch, 'first'));
+    ok(profiles.block(a, 'quill'));
+    clock.now += CHAT_INTERVAL_MS;
+    expect(status(social.post(b, ch, 'still there?'))).toBe(403);
+    expect(status(social.post(a, ch, 'no'))).toBe(403);
+    expect(ok(social.threads(a))).toEqual([]);
+    ok(profiles.unblock(a, 'quill'));
+    clock.now += CHAT_INTERVAL_MS;
+    ok(social.post(b, ch, 'again'));
+  });
+
+  it('take reports to the audit log, one every thirty seconds', () => {
+    const { social, world, store, clock } = setup();
+    const a = join(world, 'Wren');
+    join(world, 'Quill');
+    expect(ok(social.report(a, 'quill', 'spamin chat')).reported).toBe('quill');
+    expect(status(social.report(a, 'quill', 'again'))).toBe(429);
+    clock.now += 30_000;
+    expect(status(social.report(a, 'wren', 'me'))).toBe(400);
+    expect(status(social.report(a, 'ghost', 'x'))).toBe(404);
+    const row = store.auditTail(50).find((r) => r.type === 'report');
+    expect(row?.detail).toBe('2:quill:spam in chat');
   });
 });
 

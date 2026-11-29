@@ -279,6 +279,16 @@ class SqliteStore implements Store {
       (r) => this.chatRow(r),
     );
   }
+  dmThreads(accountId: number, limit: number): ChatRow[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT c.* FROM chat c JOIN (SELECT channel, MAX(id) AS mid FROM chat WHERE channel LIKE ? OR channel LIKE ? GROUP BY channel) t
+           ON c.id = t.mid ORDER BY c.id DESC LIMIT ?`,
+        )
+        .all(`dm:${accountId}:%`, `dm:%:${accountId}`, limit) as Record<string, unknown>[]
+    ).map((r) => this.chatRow(r));
+  }
   chatTrim(channel: string, keep: number): void {
     this.db
       .prepare('DELETE FROM chat WHERE channel = ? AND id NOT IN (SELECT id FROM chat WHERE channel = ? ORDER BY id DESC LIMIT ?)')
@@ -742,6 +752,8 @@ const handler: RequestListener = (req, res) => {
       if (req.method === 'GET') {
         if (rest.startsWith('chat/')) return reply(res, social.read(token, decodeURIComponent(rest.slice(5)), Number(url.searchParams.get('since') ?? 0)));
         if (rest === 'players') return reply(res, social.players(token));
+        if (rest === 'dms') return reply(res, social.threads(token));
+        if (rest.startsWith('dm/')) return reply(res, social.dmWith(token, decodeURIComponent(rest.slice(3))));
         if (rest === 'alliance') return reply(res, social.alliance(token));
         if (rest === 'market') return reply(res, social.listings(token, url.searchParams.get('kind') ?? undefined, url.searchParams.get('id') ?? undefined));
         if (rest === 'profile') return reply(res, profiles.profile(token, ''));
@@ -795,6 +807,8 @@ const handler: RequestListener = (req, res) => {
           return reply(res, profiles.block(token, body['name']));
         case 'friends/unblock':
           return reply(res, profiles.unblock(token, body['name']));
+        case 'report':
+          return reply(res, social.report(token, body['name'], body['reason']));
         default:
           return send(res, 404, { error: 'Not found.' });
       }
