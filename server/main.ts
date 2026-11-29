@@ -28,6 +28,7 @@ import type { GameState } from '../src/sim/types';
 import { Profiles } from './profiles';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow } from './profiles';
 import { Social } from './social';
+import { StoreService, type PaymentRow } from './store';
 import type { AllianceRow, ChatRow, GoodKind, HelpRow, InviteRow, ListingRow, MemberRow, OrderRow, TradeRow } from './social';
 import { World } from './world';
 import type { Account, AuditRow, Result, Store } from './world';
@@ -157,6 +158,15 @@ class SqliteStore implements Store {
         price INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS trades_good ON trades(kind, item_id, at);
+      CREATE TABLE IF NOT EXISTS payments (
+        ref TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL,
+        product TEXT NOT NULL,
+        intent TEXT NOT NULL DEFAULT '',
+        at INTEGER NOT NULL,
+        status TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS payments_intent ON payments(intent);
       CREATE TABLE IF NOT EXISTS alliance_help (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         alliance_id INTEGER NOT NULL,
@@ -515,6 +525,34 @@ class SqliteStore implements Store {
   tradeInsert(row: Omit<TradeRow, 'id'>): void {
     this.db.prepare('INSERT INTO trades (at, kind, item_id, amount, price) VALUES (?, ?, ?, ?, ?)').run(row.at, row.kind, row.itemId, row.amount, row.price);
   }
+  private paymentRow(r: Record<string, unknown>): PaymentRow {
+    return {
+      ref: String(r['ref']),
+      accountId: Number(r['account_id']),
+      product: String(r['product']),
+      intent: String(r['intent']),
+      at: Number(r['at']),
+      status: String(r['status']) as PaymentRow['status'],
+    };
+  }
+  paymentByRef(ref: string): PaymentRow | undefined {
+    const r = this.db.prepare('SELECT * FROM payments WHERE ref = ?').get(ref) as Record<string, unknown> | undefined;
+    return r ? this.paymentRow(r) : undefined;
+  }
+  paymentByIntent(intent: string): PaymentRow | undefined {
+    if (!intent) return undefined;
+    const r = this.db.prepare('SELECT * FROM payments WHERE intent = ?').get(intent) as Record<string, unknown> | undefined;
+    return r ? this.paymentRow(r) : undefined;
+  }
+  paymentInsert(row: PaymentRow): void {
+    this.db.prepare('INSERT OR IGNORE INTO payments (ref, account_id, product, intent, at, status) VALUES (?, ?, ?, ?, ?, ?)').run(row.ref, row.accountId, row.product, row.intent, row.at, row.status);
+  }
+  paymentUpdate(row: PaymentRow): void {
+    this.db.prepare('UPDATE payments SET status = ? WHERE ref = ?').run(row.status, row.ref);
+  }
+  paymentsRecent(limit: number): PaymentRow[] {
+    return (this.db.prepare('SELECT * FROM payments ORDER BY at DESC LIMIT ?').all(limit) as Record<string, unknown>[]).map((r) => this.paymentRow(r));
+  }
   private helpRow(r: Record<string, unknown>): HelpRow {
     let helpers: number[] = [];
     try {
@@ -660,6 +698,30 @@ const world = new World(store, clock, {
 });
 const social = new Social(store, world, clock);
 const profiles = new Profiles(store, world, clock);
+const shop = new StoreService(store, world, clock, {
+  stripeKey: process.env['STRIPE_SECRET_KEY'] ?? '',
+  webhookSecret: process.env['STRIPE_WEBHOOK_SECRET'] ?? '',
+  publicUrl: process.env['PUBLIC_URL'] ?? 'https://starfall.badgerstudios.net/',
+});
+
+/** A body as text, for the payment webhook, whose signature covers the exact bytes. */
+function readRaw(req: IncomingMessage, limit = 65536): Promise<string | null> {
+  return new Promise((resolveRaw) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        resolveRaw(null);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolveRaw(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', () => resolveRaw(null));
+  });
+}
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
@@ -959,8 +1021,26 @@ const handler: RequestListener = (req, res) => {
       }
     }
 
+    if (path === '/api/store' && req.method === 'GET') return send(res, 200, shop.catalogue());
+    if (path === '/api/store/checkout' && req.method === 'POST') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: 'Bad request.' });
+      return reply(res, await shop.checkout(bearer(req), body['productId']));
+    }
+    if (path === '/api/store/webhook' && req.method === 'POST') {
+      const raw = await readRaw(req);
+      if (raw === null) return send(res, 400, { error: 'Bad request.' });
+      const sig = req.headers['stripe-signature'];
+      return reply(res, shop.webhook(raw, Array.isArray(sig) ? (sig[0] ?? '') : (sig ?? '')));
+    }
+
     if (path.startsWith('/admin/')) {
       if (!isAdmin(req)) return send(res, 404, { error: 'Not found.' });
+      if (req.method === 'GET' && path === '/admin/payments') return send(res, 200, shop.recent(Number(url.searchParams.get('limit') ?? 50)));
+      if (req.method === 'POST' && path === '/admin/grant') {
+        const body = await readJson(req);
+        return reply(res, shop.adminGrant(Number(body?.['accountId']), String(body?.['productId'] ?? ''), String(body?.['note'] ?? '')));
+      }
       if (req.method === 'GET' && path === '/admin/players') return send(res, 200, world.players());
       if (req.method === 'GET' && path === '/admin/economy') return send(res, 200, world.economy());
       if (req.method === 'GET' && path === '/admin/audit') return send(res, 200, world.auditTail(Number(url.searchParams.get('limit') ?? 100)));

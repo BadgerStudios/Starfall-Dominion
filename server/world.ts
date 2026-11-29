@@ -17,6 +17,7 @@ import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
 import { FORMATIONS, RESOURCES, SLOTS } from '../src/sim/types';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow, ProfileStore } from './profiles';
+import type { PaymentRow, PaymentStore } from './store';
 import type { AllianceRow, ChatRow, GoodKind, HelpRow, InviteRow, ListingRow, MemberRow, OrderRow, SocialStore, TradeRow } from './social';
 
 export interface Account {
@@ -46,7 +47,7 @@ export interface AuditRow {
  * implement it. The shared layer's tables are declared in `SocialStore`,
  * profiles, friends and blocks in `ProfileStore`.
  */
-export interface Store extends SocialStore, ProfileStore {
+export interface Store extends SocialStore, ProfileStore, PaymentStore {
   accountByName(name: string): Account | undefined;
   accountByTokenHash(hash: string): Account | undefined;
   accountById(id: number): Account | undefined;
@@ -350,6 +351,12 @@ export class World {
     if (!auth.ok) return auth;
     const live = this.present(auth.value);
     if (!live) return fail(500, 'Campaign not found.');
+    // The first sync of a UTC day collects the next login calendar reward.
+    const today = new Date(this.clock()).toISOString().slice(0, 10);
+    if (live.state.login && live.state.login.last !== today) {
+      const events = dispatch(live.state, { type: 'login_reward', date: today });
+      if (!events.some((e) => e.type === 'rejected')) live.events.push(...events);
+    }
     this.store.saveState(auth.value.id, live.state);
     return { ok: true, value: live };
   }
@@ -398,7 +405,7 @@ export class World {
   }
 
   /** Run a server-issued command (help from an ally) on a campaign, brought to the present first. */
-  serverCommand(accountId: number, cmd: Extract<Command, { type: 'help_speedup' }>): Result<SimEvent[]> {
+  serverCommand(accountId: number, cmd: Extract<Command, { type: 'help_speedup' | 'grant_purchase' | 'revoke_purchase' }>): Result<SimEvent[]> {
     const account = this.store.accountById(accountId);
     if (!account) return fail(404, 'No such player.');
     const live = this.present(account);
@@ -406,7 +413,7 @@ export class World {
     const events = dispatch(live.state, cmd);
     const rejected = events.find((e) => e.type === 'rejected');
     this.store.saveState(account.id, live.state);
-    this.store.audit({ at: this.clock(), accountId: account.id, type: cmd.type, accepted: !rejected, detail: String(cmd.jobId) });
+    this.store.audit({ at: this.clock(), accountId: account.id, type: cmd.type, accepted: !rejected, detail: 'jobId' in cmd ? String(cmd.jobId) : `${cmd.productId}:${cmd.ref}` });
     if (rejected && rejected.type === 'rejected') return fail(409, rejected.message);
     return { ok: true, value: events };
   }
@@ -579,6 +586,7 @@ export class MemoryStore implements Store {
   private trades: TradeRow[] = [];
   private weekBases = new Map<string, number>();
   private helps: HelpRow[] = [];
+  private payments: PaymentRow[] = [];
   private sink = 0;
   private profiles: ProfileRow[] = [];
   private friendRequests: FriendRequestRow[] = [];
@@ -606,6 +614,7 @@ export class MemoryStore implements Store {
       trades: structuredClone(this.trades),
       weekBases: new Map(this.weekBases),
       helps: structuredClone(this.helps),
+      payments: structuredClone(this.payments),
       sink: this.sink,
       profiles: structuredClone(this.profiles),
       friendRequests: structuredClone(this.friendRequests),
@@ -628,6 +637,7 @@ export class MemoryStore implements Store {
       this.trades = snap.trades;
       this.weekBases = snap.weekBases;
       this.helps = snap.helps;
+      this.payments = snap.payments;
       this.sink = snap.sink;
       this.profiles = snap.profiles;
       this.friendRequests = snap.friendRequests;
@@ -786,6 +796,24 @@ export class MemoryStore implements Store {
   }
   weekBaseline(allianceId: number, week: number, accountId: number): number | undefined {
     return this.weekBases.get(`${allianceId}:${week}:${accountId}`);
+  }
+  paymentByRef(ref: string): PaymentRow | undefined {
+    const p = this.payments.find((r) => r.ref === ref);
+    return p ? { ...p } : undefined;
+  }
+  paymentByIntent(intent: string): PaymentRow | undefined {
+    const p = this.payments.find((r) => r.intent === intent && intent !== '');
+    return p ? { ...p } : undefined;
+  }
+  paymentInsert(row: PaymentRow): void {
+    this.payments.push({ ...row });
+  }
+  paymentUpdate(row: PaymentRow): void {
+    const i = this.payments.findIndex((p) => p.ref === row.ref);
+    if (i >= 0) this.payments[i] = { ...row };
+  }
+  paymentsRecent(limit: number): PaymentRow[] {
+    return this.payments.slice(-limit).reverse().map((p) => ({ ...p }));
   }
   helpInsert(row: Omit<HelpRow, 'id'>): HelpRow {
     const full = { ...row, id: (this.helps[this.helps.length - 1]?.id ?? 0) + 1 };

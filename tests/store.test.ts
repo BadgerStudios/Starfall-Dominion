@@ -110,3 +110,74 @@ describe('store rules', () => {
     expect(ledgerBalanced(old)).toBe(true);
   });
 });
+
+describe('store server', () => {
+  it('verifies Stripe signatures, grants a paid checkout once, refunds, and refuses checkout when payments are off', async () => {
+    const { createHmac } = await import('node:crypto');
+    const { MemoryStore, World } = await import('../server/world');
+    const { StoreService, verifyStripeSignature } = await import('../server/store');
+    const clock = { now: 1_800_000_000_000 };
+    const store = new MemoryStore();
+    const world = new World(store, () => clock.now, { signupsPerHour: 1000 });
+    const reg = world.register('Payer', 'correct horse battery', '10.0.0.1');
+    if (!reg.ok) throw new Error(reg.error);
+    const secret = 'whsec_test_secret';
+    const calls: string[] = [];
+    const shop = new StoreService(store, world, () => clock.now, {
+      stripeKey: 'sk_test_x',
+      webhookSecret: secret,
+      publicUrl: 'https://example.test/',
+      fetcher: async (url, init) => {
+        calls.push(`${url} ${init.body}`);
+        return { status: 200, json: { url: 'https://checkout.stripe.test/cs_1' } };
+      },
+    });
+    const sign = (payload: string, t = Math.floor(clock.now / 1000)): string => `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${payload}`).digest('hex')}`;
+
+    expect(verifyStripeSignature('x', sign('x'), secret, Math.floor(clock.now / 1000))).toBe(true);
+    expect(verifyStripeSignature('x', sign('y'), secret, Math.floor(clock.now / 1000))).toBe(false);
+    expect(verifyStripeSignature('x', sign('x', Math.floor(clock.now / 1000) - 600), secret, Math.floor(clock.now / 1000))).toBe(false);
+
+    const co = await shop.checkout(reg.value.token, 'PACK-550');
+    expect(co.ok && co.value.url).toBe('https://checkout.stripe.test/cs_1');
+    expect(calls[0]).toContain('unit_amount%5D=499');
+
+    const paid = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_1', payment_status: 'paid', payment_intent: 'pi_1', metadata: { account: '1', product: 'PACK-550' } } } });
+    expect(shop.webhook(paid, 'bad').ok).toBe(false);
+    const first = shop.webhook(paid, sign(paid));
+    expect(first.ok && first.value.handled).toBe('granted');
+    const again = shop.webhook(paid, sign(paid));
+    expect(again.ok && again.value.handled).toBe('duplicate');
+    expect(world.peek(1)!.scrip).toBe(550);
+
+    const refund = JSON.stringify({ type: 'charge.refunded', data: { object: { payment_intent: 'pi_1' } } });
+    const r = shop.webhook(refund, sign(refund));
+    expect(r.ok && r.value.handled).toBe('refunded');
+    expect(world.peek(1)!.scrip).toBe(0);
+
+    const off = new StoreService(store, world, () => clock.now, { stripeKey: '', webhookSecret: '', publicUrl: 'https://example.test/' });
+    const no = await off.checkout(reg.value.token, 'PACK-100');
+    expect(no.ok).toBe(false);
+    expect(!no.ok && no.status).toBe(503);
+    expect(off.catalogue().payments).toBe(false);
+
+    expect(shop.adminGrant(1, 'OFFER-STARTER', 'support').ok).toBe(true);
+    expect(world.peek(1)!.tokens).toBe(2);
+    expect(shop.recent().length).toBe(2);
+  });
+
+  it('collects the login reward on the first sync of a day only', async () => {
+    const { MemoryStore, World } = await import('../server/world');
+    const clock = { now: Date.UTC(2026, 10, 29, 12) };
+    const world = new World(new MemoryStore(), () => clock.now, { signupsPerHour: 1000 });
+    const reg = world.register('Daily', 'correct horse battery', '10.0.0.2');
+    if (!reg.ok) throw new Error(reg.error);
+    const s1 = world.state(reg.value.token);
+    expect(s1.ok && s1.value.state.login).toEqual({ days: 1, last: '2026-11-29' });
+    world.state(reg.value.token);
+    expect(world.peek(1)!.login.days).toBe(1);
+    clock.now += 86_400_000;
+    world.state(reg.value.token);
+    expect(world.peek(1)!.login).toEqual({ days: 2, last: '2026-11-30' });
+  });
+});

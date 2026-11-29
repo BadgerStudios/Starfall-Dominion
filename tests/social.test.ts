@@ -538,7 +538,10 @@ describe('buy orders and prices', () => {
     ok(social.orders(buyer, undefined, undefined));
     expect(ok(social.orders(buyer, undefined, undefined)).mine).toEqual([]);
     const spent = 2 + ORDERS_PER_ACCOUNT - 1;
-    expect(stateOf(world, buyer).credits).toBe(b0.credits - spent);
+    // Syncing three days later also collects login calendar rewards.
+    const after = stateOf(world, buyer);
+    const login = after.ledger.filter((e) => e.account === 'credits' && e.reason.startsWith('login:') && e.seq >= b0.nextLedgerSeq).reduce((t, e) => t + e.delta, 0);
+    expect(after.credits - login).toBe(b0.credits - spent);
     expect(social.conservation().ok).toBe(true);
   });
 });
