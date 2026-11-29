@@ -16,6 +16,7 @@ import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
 import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
 import { FORMATIONS, RESOURCES, SLOTS } from '../src/sim/types';
+import type { AllianceRow, ChatRow, InviteRow, ListingRow, MemberRow, SocialStore } from './social';
 
 export interface Account {
   id: number;
@@ -39,8 +40,11 @@ export interface AuditRow {
   detail: string;
 }
 
-/** Persistence boundary. The SQLite store and the in-memory test store both implement it. */
-export interface Store {
+/**
+ * Persistence boundary. The SQLite store and the in-memory test store both
+ * implement it. The shared layer's tables are declared in `SocialStore`.
+ */
+export interface Store extends SocialStore {
   accountByName(name: string): Account | undefined;
   accountByTokenHash(hash: string): Account | undefined;
   accountById(id: number): Account | undefined;
@@ -295,6 +299,41 @@ export class World {
     return { ok: true, value: live };
   }
 
+  /** Who a bearer token belongs to. For the shared layer's routes. */
+  authenticate(token: unknown): Result<Account> {
+    return this.authed(token);
+  }
+
+  /** A stored campaign as it was last saved, without advancing it. For directories and audits. */
+  peek(accountId: number): GameState | undefined {
+    return this.load(accountId);
+  }
+
+  /**
+   * Move goods between a campaign and the shared world. Only `server/social.ts`
+   * calls this, inside a store transaction; no client can reach it. The
+   * campaign is brought to the present first and saved whether or not the
+   * rules accept the transfer, since the elapsed time is real either way.
+   */
+  transfer(accountId: number, cmd: Extract<Command, { type: 'transfer_in' | 'transfer_out' }>): Result<SimEvent[]> {
+    const account = this.store.accountById(accountId);
+    if (!account) return fail(404, 'No such player.');
+    const live = this.present(account);
+    if (!live) return fail(500, 'Campaign not found.');
+    const events = dispatch(live.state, cmd);
+    const rejected = events.find((e) => e.type === 'rejected');
+    this.store.saveState(account.id, live.state);
+    this.store.audit({
+      at: this.clock(),
+      accountId: account.id,
+      type: cmd.type,
+      accepted: !rejected,
+      detail: rejected && rejected.type === 'rejected' ? rejected.code : `${cmd.kind}${cmd.id ? ':' + cmd.id : ''}:${cmd.amount}`,
+    });
+    if (rejected && rejected.type === 'rejected') return fail(400, rejected.message);
+    return { ok: true, value: [...live.events, ...events] };
+  }
+
   private allow(accountId: number, count = 1): boolean {
     const now = this.clock();
     const bucket = this.buckets.get(accountId) ?? { tokens: RATE_BURST, at: now };
@@ -449,5 +488,168 @@ export class MemoryStore implements Store {
   }
   auditTail(limit: number): AuditRow[] {
     return this.log.slice(-limit);
+  }
+
+  /* ----------------------------------------------------- shared layer */
+
+  private chat: ChatRow[] = [];
+  private mutes = new Map<number, number>();
+  private alliances: AllianceRow[] = [];
+  private members: MemberRow[] = [];
+  private invites: InviteRow[] = [];
+  private listings: ListingRow[] = [];
+  private sink = 0;
+  private depth = 0;
+
+  /**
+   * Atomic enough for tests: everything is snapshotted on the way in and put
+   * back if the body throws. States are JSON strings, so copying the map is a
+   * true snapshot; the small tables are cloned.
+   */
+  transaction<T>(fn: () => T): T {
+    if (this.depth > 0) return fn();
+    const snap = {
+      accounts: structuredClone(this.accounts),
+      states: new Map(this.states),
+      chat: structuredClone(this.chat),
+      mutes: new Map(this.mutes),
+      alliances: structuredClone(this.alliances),
+      members: structuredClone(this.members),
+      invites: structuredClone(this.invites),
+      listings: structuredClone(this.listings),
+      sink: this.sink,
+    };
+    this.depth += 1;
+    try {
+      return fn();
+    } catch (e) {
+      this.accounts = snap.accounts;
+      this.states = snap.states;
+      this.chat = snap.chat;
+      this.mutes = snap.mutes;
+      this.alliances = snap.alliances;
+      this.members = snap.members;
+      this.invites = snap.invites;
+      this.listings = snap.listings;
+      this.sink = snap.sink;
+      throw e;
+    } finally {
+      this.depth -= 1;
+    }
+  }
+
+  chatInsert(row: Omit<ChatRow, 'id'>): ChatRow {
+    const full = { ...row, id: (this.chat[this.chat.length - 1]?.id ?? 0) + 1 };
+    this.chat.push(full);
+    return full;
+  }
+  chatSince(channel: string, sinceId: number, limit: number): ChatRow[] {
+    return this.chat.filter((m) => m.channel === channel && m.id > sinceId).slice(0, limit);
+  }
+  chatTrim(channel: string, keep: number): void {
+    const ids = this.chat.filter((m) => m.channel === channel).map((m) => m.id);
+    const cut = ids.length - keep;
+    if (cut <= 0) return;
+    const drop = new Set(ids.slice(0, cut));
+    this.chat = this.chat.filter((m) => !drop.has(m.id));
+  }
+  muteUntil(accountId: number): number {
+    return this.mutes.get(accountId) ?? 0;
+  }
+  setMute(accountId: number, until: number): void {
+    this.mutes.set(accountId, until);
+  }
+
+  allianceInsert(row: Omit<AllianceRow, 'id'>): AllianceRow {
+    const full = { ...row, id: (this.alliances[this.alliances.length - 1]?.id ?? 0) + 1 };
+    this.alliances.push(full);
+    return { ...full };
+  }
+  allianceById(id: number): AllianceRow | undefined {
+    const a = this.alliances.find((r) => r.id === id);
+    return a ? { ...a } : undefined;
+  }
+  allianceByName(nameLower: string): AllianceRow | undefined {
+    const a = this.alliances.find((r) => r.name.toLowerCase() === nameLower);
+    return a ? { ...a } : undefined;
+  }
+  allianceByTag(tag: string): AllianceRow | undefined {
+    const a = this.alliances.find((r) => r.tag === tag);
+    return a ? { ...a } : undefined;
+  }
+  allianceUpdate(row: AllianceRow): void {
+    const i = this.alliances.findIndex((a) => a.id === row.id);
+    if (i >= 0) this.alliances[i] = { ...row };
+  }
+  allianceDelete(id: number): void {
+    this.alliances = this.alliances.filter((a) => a.id !== id);
+    this.members = this.members.filter((m) => m.allianceId !== id);
+  }
+  allAlliances(): AllianceRow[] {
+    return this.alliances.map((a) => ({ ...a }));
+  }
+  memberInsert(row: MemberRow): void {
+    this.members.push({ ...row });
+  }
+  memberByAccount(accountId: number): MemberRow | undefined {
+    const m = this.members.find((r) => r.accountId === accountId);
+    return m ? { ...m } : undefined;
+  }
+  membersOf(allianceId: number): MemberRow[] {
+    return this.members.filter((m) => m.allianceId === allianceId).map((m) => ({ ...m }));
+  }
+  memberUpdate(row: MemberRow): void {
+    const i = this.members.findIndex((m) => m.accountId === row.accountId && m.allianceId === row.allianceId);
+    if (i >= 0) this.members[i] = { ...row };
+  }
+  memberDelete(allianceId: number, accountId: number): void {
+    this.members = this.members.filter((m) => !(m.allianceId === allianceId && m.accountId === accountId));
+  }
+  inviteInsert(row: InviteRow): void {
+    this.invites.push({ ...row });
+  }
+  inviteGet(allianceId: number, accountId: number): InviteRow | undefined {
+    return this.invites.find((i) => i.allianceId === allianceId && i.accountId === accountId);
+  }
+  invitesFor(accountId: number): InviteRow[] {
+    return this.invites.filter((i) => i.accountId === accountId);
+  }
+  invitesOf(allianceId: number): InviteRow[] {
+    return this.invites.filter((i) => i.allianceId === allianceId);
+  }
+  inviteDelete(allianceId: number, accountId: number): void {
+    this.invites = this.invites.filter((i) => !(i.allianceId === allianceId && i.accountId === accountId));
+  }
+  invitesDeleteFor(accountId: number): void {
+    this.invites = this.invites.filter((i) => i.accountId !== accountId);
+  }
+  invitesDeleteOf(allianceId: number): void {
+    this.invites = this.invites.filter((i) => i.allianceId !== allianceId);
+  }
+
+  listingInsert(row: Omit<ListingRow, 'id'>): ListingRow {
+    const full = { ...row, id: (this.listings[this.listings.length - 1]?.id ?? 0) + 1 };
+    this.listings.push(full);
+    return { ...full };
+  }
+  listingById(id: number): ListingRow | undefined {
+    const l = this.listings.find((r) => r.id === id);
+    return l ? { ...l } : undefined;
+  }
+  listingUpdate(row: ListingRow): void {
+    const i = this.listings.findIndex((l) => l.id === row.id);
+    if (i >= 0) this.listings[i] = { ...row };
+  }
+  listingsOpen(): ListingRow[] {
+    return this.listings.filter((l) => l.status === 'open').map((l) => ({ ...l }));
+  }
+  listingsBySeller(accountId: number): ListingRow[] {
+    return this.listings.filter((l) => l.seller === accountId).map((l) => ({ ...l }));
+  }
+  sinkAdd(amount: number): void {
+    this.sink += amount;
+  }
+  sinkTotal(): number {
+    return this.sink;
   }
 }

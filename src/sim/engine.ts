@@ -32,7 +32,7 @@ import {
   WRECK_BY_ID,
 } from '../content';
 import type { MissionDef } from '../content/types';
-import { canAfford, post, spend, stationPower } from './ledger';
+import { balanceOf, canAfford, post, spend, stationPower, storageCap } from './ledger';
 import { rollChance, rollInt } from './rng';
 import {
   MINE_INTERVAL_SECONDS,
@@ -102,6 +102,7 @@ import type {
   SimEvent,
   SlotId,
   StepResult,
+  TransferKind,
 } from './types';
 import { FORMATIONS, REFINED, RESOURCES } from './types';
 
@@ -585,6 +586,66 @@ function grantRewards(state: GameState, def: MissionDef): SimEvent[] {
     if (state.nodes[node.id]?.discovered) events.push(...discoverEvent(state, node.id, 1));
   }
   return events;
+}
+
+/* -------------------------------------------------------------- transfers */
+
+const TRANSFER_LABEL: Record<TransferKind, string> = {
+  credits: 'credits',
+  alloy: 'alloy',
+  silicate: 'silicate',
+  volatile: 'volatile',
+  plating: 'plating',
+  ceramic: 'ceramic',
+  reagent: 'reagent',
+  parts: 'hull components',
+  module: 'module',
+};
+
+/**
+ * Move goods between this campaign and the shared world. The server issues
+ * these on behalf of alliances and the market; a client cannot. Each one is
+ * double-entered: the real account and the `transfer` contra account move by
+ * the same amount in opposite directions, so the sum of `transfer` over every
+ * campaign plus whatever the shared world holds is always zero. Nothing is
+ * ever truncated: stock that would not fit in the warehouse is refused whole,
+ * so the sender's side can be rolled back instead of losing goods to overflow.
+ */
+function transfer(state: GameState, cmd: Extract<Command, { type: 'transfer_in' | 'transfer_out' }>): SimEvent[] {
+  const incoming = cmd.type === 'transfer_in';
+  const amount = cmd.amount;
+  if (!Number.isInteger(amount) || amount <= 0) return reject('bad_amount', 'Transfer quantity must be a positive whole number.');
+  const sign = incoming ? 1 : -1;
+  const direction = incoming ? 'in' : 'out';
+
+  if (cmd.kind === 'module') {
+    const id = cmd.id ?? '';
+    const def = MODULE_BY_ID[id];
+    if (!def) return reject('unknown_module', 'No such component.');
+    const held = state.inventory[id] ?? 0;
+    if (!incoming && held < amount) return reject('insufficient_stock', 'Not that many in station inventory.');
+    const left = held + sign * amount;
+    if (left === 0) delete state.inventory[id];
+    else state.inventory[id] = left;
+    post(state, 'transfer', -sign * amount, `transfer_${direction}:module:${id}`);
+    log(state, `${amount} ${def.name} transferred ${direction}.`, 'info');
+    return [{ type: 'transferred', direction, kind: 'module', id, amount }];
+  }
+
+  if (cmd.id !== undefined) return reject('bad_transfer', 'Only modules carry an id.');
+  const account = cmd.kind;
+  if (!incoming && balanceOf(state, account) < amount) {
+    return reject('insufficient_stock', `Not that much ${TRANSFER_LABEL[cmd.kind]} to send.`);
+  }
+  if (incoming && RESOURCES.includes(account as ResourceId)) {
+    const room = storageCap(state) - state.stock[account as ResourceId];
+    if (amount > room) return reject('storage_full', `The warehouse has room for ${Math.max(0, room)} more ${TRANSFER_LABEL[cmd.kind]}.`);
+  }
+  const reason = `transfer_${direction}:${cmd.kind}`;
+  post(state, account, sign * amount, reason);
+  post(state, 'transfer', -sign * amount, reason);
+  log(state, `${amount} ${TRANSFER_LABEL[cmd.kind]} transferred ${direction}.`, 'info');
+  return [{ type: 'transferred', direction, kind: cmd.kind, amount }];
 }
 
 /* ------------------------------------------------------------- dispatch */
@@ -1105,6 +1166,10 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
       log(state, `Research yields the ${HULL_BY_ID[picked]?.className ?? picked} blueprint.`, 'good');
       return [{ type: 'blueprint_acquired', hullId: picked }];
     }
+
+    case 'transfer_in':
+    case 'transfer_out':
+      return transfer(state, cmd);
 
     case 'choose': {
       const def = CHOICE_BY_ID[cmd.choiceId];

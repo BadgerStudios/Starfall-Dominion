@@ -9,6 +9,10 @@
  *   ADMIN_TOKEN  secret for the /admin routes. Admin routes are off when unset.
  *   CLIENT_DIR   folder holding the built client (default ./dist)
  *
+ * Routes: /api/register, /api/login, /api/state, /api/command(s) for the solo
+ * campaigns; /api/social/... (chat, players, alliance, market) for the shared
+ * layer in server/social.ts; /admin/... when ADMIN_TOKEN is set.
+ *
  * Put a reverse proxy with TLS in front of this in production; it speaks plain HTTP.
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -20,6 +24,8 @@ import { extname, join, resolve, sep } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import type { GameState } from '../src/sim/types';
+import { Social } from './social';
+import type { AllianceRow, ChatRow, InviteRow, ListingRow, MemberRow } from './social';
 import { World } from './world';
 import type { Account, AuditRow, Result, Store } from './world';
 
@@ -75,6 +81,61 @@ class SqliteStore implements Store {
         accepted INTEGER NOT NULL,
         detail TEXT NOT NULL
       );
+      -- Shared layer (server/social.ts).
+      CREATE TABLE IF NOT EXISTS chat (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_channel ON chat(channel, id);
+      CREATE TABLE IF NOT EXISTS mutes (
+        account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+        until INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS alliances (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        tag TEXT NOT NULL UNIQUE,
+        founder INTEGER NOT NULL REFERENCES accounts(id),
+        created_at INTEGER NOT NULL,
+        treasury INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS alliance_members (
+        alliance_id INTEGER NOT NULL REFERENCES alliances(id),
+        account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+        role TEXT NOT NULL,
+        joined_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS alliance_members_alliance ON alliance_members(alliance_id);
+      CREATE TABLE IF NOT EXISTS alliance_invites (
+        alliance_id INTEGER NOT NULL REFERENCES alliances(id),
+        account_id INTEGER NOT NULL REFERENCES accounts(id),
+        invited_by INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (alliance_id, account_id)
+      );
+      CREATE TABLE IF NOT EXISTS listings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seller INTEGER NOT NULL REFERENCES accounts(id),
+        kind TEXT NOT NULL,
+        item_id TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL,
+        remaining INTEGER NOT NULL,
+        price INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        status TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS listings_status ON listings(status, expires_at);
+      CREATE INDEX IF NOT EXISTS listings_seller ON listings(seller);
+      CREATE TABLE IF NOT EXISTS social_meta (
+        key TEXT PRIMARY KEY,
+        value INTEGER NOT NULL
+      );
+      INSERT OR IGNORE INTO social_meta (key, value) VALUES ('fee_sink', 0);
     `);
   }
 
@@ -141,14 +202,209 @@ class SqliteStore implements Store {
       detail: String(r['detail']),
     }));
   }
+
+  /* ----------------------------------------------------- shared layer */
+
+  private depth = 0;
+
+  /** One SQLite transaction; nested calls join the outer one. */
+  transaction<T>(fn: () => T): T {
+    if (this.depth > 0) return fn();
+    this.db.exec('BEGIN IMMEDIATE');
+    this.depth += 1;
+    try {
+      const out = fn();
+      this.db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    } finally {
+      this.depth -= 1;
+    }
+  }
+
+  private chatRow(r: Record<string, unknown>): ChatRow {
+    return {
+      id: Number(r['id']),
+      channel: String(r['channel']),
+      at: Number(r['at']),
+      accountId: Number(r['account_id']),
+      name: String(r['name']),
+      text: String(r['text']),
+    };
+  }
+  chatInsert(row: Omit<ChatRow, 'id'>): ChatRow {
+    const info = this.db
+      .prepare('INSERT INTO chat (channel, at, account_id, name, text) VALUES (?, ?, ?, ?, ?)')
+      .run(row.channel, row.at, row.accountId, row.name, row.text);
+    return { ...row, id: Number(info.lastInsertRowid) };
+  }
+  chatSince(channel: string, sinceId: number, limit: number): ChatRow[] {
+    return (this.db.prepare('SELECT * FROM chat WHERE channel = ? AND id > ? ORDER BY id LIMIT ?').all(channel, sinceId, limit) as Record<string, unknown>[]).map(
+      (r) => this.chatRow(r),
+    );
+  }
+  chatTrim(channel: string, keep: number): void {
+    this.db
+      .prepare('DELETE FROM chat WHERE channel = ? AND id NOT IN (SELECT id FROM chat WHERE channel = ? ORDER BY id DESC LIMIT ?)')
+      .run(channel, channel, keep);
+  }
+  muteUntil(accountId: number): number {
+    const r = this.db.prepare('SELECT until FROM mutes WHERE account_id = ?').get(accountId) as { until: number } | undefined;
+    return r ? Number(r.until) : 0;
+  }
+  setMute(accountId: number, until: number): void {
+    this.db.prepare('INSERT INTO mutes (account_id, until) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET until = excluded.until').run(accountId, until);
+  }
+
+  private allianceRow(r: Record<string, unknown> | undefined): AllianceRow | undefined {
+    if (!r) return undefined;
+    return {
+      id: Number(r['id']),
+      name: String(r['name']),
+      tag: String(r['tag']),
+      founder: Number(r['founder']),
+      createdAt: Number(r['created_at']),
+      treasury: Number(r['treasury']),
+    };
+  }
+  allianceInsert(row: Omit<AllianceRow, 'id'>): AllianceRow {
+    const info = this.db
+      .prepare('INSERT INTO alliances (name, tag, founder, created_at, treasury) VALUES (?, ?, ?, ?, ?)')
+      .run(row.name, row.tag, row.founder, row.createdAt, row.treasury);
+    return { ...row, id: Number(info.lastInsertRowid) };
+  }
+  allianceById(id: number): AllianceRow | undefined {
+    return this.allianceRow(this.db.prepare('SELECT * FROM alliances WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+  }
+  allianceByName(nameLower: string): AllianceRow | undefined {
+    return this.allianceRow(this.db.prepare('SELECT * FROM alliances WHERE name = ? COLLATE NOCASE').get(nameLower) as Record<string, unknown> | undefined);
+  }
+  allianceByTag(tag: string): AllianceRow | undefined {
+    return this.allianceRow(this.db.prepare('SELECT * FROM alliances WHERE tag = ?').get(tag) as Record<string, unknown> | undefined);
+  }
+  allianceUpdate(row: AllianceRow): void {
+    this.db.prepare('UPDATE alliances SET founder = ?, treasury = ? WHERE id = ?').run(row.founder, row.treasury, row.id);
+  }
+  allianceDelete(id: number): void {
+    this.db.prepare('DELETE FROM alliance_members WHERE alliance_id = ?').run(id);
+    this.db.prepare('DELETE FROM alliances WHERE id = ?').run(id);
+  }
+  allAlliances(): AllianceRow[] {
+    return (this.db.prepare('SELECT * FROM alliances ORDER BY id').all() as Record<string, unknown>[])
+      .map((r) => this.allianceRow(r))
+      .filter((a): a is AllianceRow => a !== undefined);
+  }
+  private memberRow(r: Record<string, unknown>): MemberRow {
+    return {
+      allianceId: Number(r['alliance_id']),
+      accountId: Number(r['account_id']),
+      role: String(r['role']) as MemberRow['role'],
+      joinedAt: Number(r['joined_at']),
+    };
+  }
+  memberInsert(row: MemberRow): void {
+    this.db
+      .prepare('INSERT INTO alliance_members (alliance_id, account_id, role, joined_at) VALUES (?, ?, ?, ?)')
+      .run(row.allianceId, row.accountId, row.role, row.joinedAt);
+  }
+  memberByAccount(accountId: number): MemberRow | undefined {
+    const r = this.db.prepare('SELECT * FROM alliance_members WHERE account_id = ?').get(accountId) as Record<string, unknown> | undefined;
+    return r ? this.memberRow(r) : undefined;
+  }
+  membersOf(allianceId: number): MemberRow[] {
+    return (this.db.prepare('SELECT * FROM alliance_members WHERE alliance_id = ? ORDER BY joined_at').all(allianceId) as Record<string, unknown>[]).map((r) =>
+      this.memberRow(r),
+    );
+  }
+  memberUpdate(row: MemberRow): void {
+    this.db.prepare('UPDATE alliance_members SET role = ? WHERE alliance_id = ? AND account_id = ?').run(row.role, row.allianceId, row.accountId);
+  }
+  memberDelete(allianceId: number, accountId: number): void {
+    this.db.prepare('DELETE FROM alliance_members WHERE alliance_id = ? AND account_id = ?').run(allianceId, accountId);
+  }
+  private inviteRow(r: Record<string, unknown>): InviteRow {
+    return { allianceId: Number(r['alliance_id']), accountId: Number(r['account_id']), invitedBy: Number(r['invited_by']), at: Number(r['at']) };
+  }
+  inviteInsert(row: InviteRow): void {
+    this.db
+      .prepare('INSERT INTO alliance_invites (alliance_id, account_id, invited_by, at) VALUES (?, ?, ?, ?)')
+      .run(row.allianceId, row.accountId, row.invitedBy, row.at);
+  }
+  inviteGet(allianceId: number, accountId: number): InviteRow | undefined {
+    const r = this.db.prepare('SELECT * FROM alliance_invites WHERE alliance_id = ? AND account_id = ?').get(allianceId, accountId) as
+      | Record<string, unknown>
+      | undefined;
+    return r ? this.inviteRow(r) : undefined;
+  }
+  invitesFor(accountId: number): InviteRow[] {
+    return (this.db.prepare('SELECT * FROM alliance_invites WHERE account_id = ? ORDER BY at').all(accountId) as Record<string, unknown>[]).map((r) => this.inviteRow(r));
+  }
+  invitesOf(allianceId: number): InviteRow[] {
+    return (this.db.prepare('SELECT * FROM alliance_invites WHERE alliance_id = ? ORDER BY at').all(allianceId) as Record<string, unknown>[]).map((r) => this.inviteRow(r));
+  }
+  inviteDelete(allianceId: number, accountId: number): void {
+    this.db.prepare('DELETE FROM alliance_invites WHERE alliance_id = ? AND account_id = ?').run(allianceId, accountId);
+  }
+  invitesDeleteFor(accountId: number): void {
+    this.db.prepare('DELETE FROM alliance_invites WHERE account_id = ?').run(accountId);
+  }
+  invitesDeleteOf(allianceId: number): void {
+    this.db.prepare('DELETE FROM alliance_invites WHERE alliance_id = ?').run(allianceId);
+  }
+
+  private listingRow(r: Record<string, unknown>): ListingRow {
+    return {
+      id: Number(r['id']),
+      seller: Number(r['seller']),
+      kind: String(r['kind']) as ListingRow['kind'],
+      itemId: String(r['item_id']),
+      quantity: Number(r['quantity']),
+      remaining: Number(r['remaining']),
+      price: Number(r['price']),
+      createdAt: Number(r['created_at']),
+      expiresAt: Number(r['expires_at']),
+      status: String(r['status']) as ListingRow['status'],
+    };
+  }
+  listingInsert(row: Omit<ListingRow, 'id'>): ListingRow {
+    const info = this.db
+      .prepare('INSERT INTO listings (seller, kind, item_id, quantity, remaining, price, created_at, expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(row.seller, row.kind, row.itemId, row.quantity, row.remaining, row.price, row.createdAt, row.expiresAt, row.status);
+    return { ...row, id: Number(info.lastInsertRowid) };
+  }
+  listingById(id: number): ListingRow | undefined {
+    const r = this.db.prepare('SELECT * FROM listings WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? this.listingRow(r) : undefined;
+  }
+  listingUpdate(row: ListingRow): void {
+    this.db.prepare('UPDATE listings SET remaining = ?, status = ? WHERE id = ?').run(row.remaining, row.status, row.id);
+  }
+  listingsOpen(): ListingRow[] {
+    return (this.db.prepare("SELECT * FROM listings WHERE status = 'open' ORDER BY id").all() as Record<string, unknown>[]).map((r) => this.listingRow(r));
+  }
+  listingsBySeller(accountId: number): ListingRow[] {
+    return (this.db.prepare('SELECT * FROM listings WHERE seller = ? ORDER BY id').all(accountId) as Record<string, unknown>[]).map((r) => this.listingRow(r));
+  }
+  sinkAdd(amount: number): void {
+    this.db.prepare("UPDATE social_meta SET value = value + ? WHERE key = 'fee_sink'").run(amount);
+  }
+  sinkTotal(): number {
+    const r = this.db.prepare("SELECT value FROM social_meta WHERE key = 'fee_sink'").get() as { value: number } | undefined;
+    return r ? Number(r.value) : 0;
+  }
 }
 
 /* ------------------------------------------------------------------ http */
 
-const world = new World(new SqliteStore(DATA_FILE), () => Date.now(), {
+const store = new SqliteStore(DATA_FILE);
+const clock = (): number => Date.now();
+const world = new World(store, clock, {
   maxAccounts: MAX_ACCOUNTS,
   ...(SIGNUPS ? { signupsPerHour: SIGNUPS } : {}),
 });
+const social = new Social(store, world, clock);
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body);
@@ -343,6 +599,50 @@ const handler: RequestListener = (req, res) => {
       return reply(res, world.commands(bearer(req), body['commands']));
     }
 
+    if (path.startsWith('/api/social/')) {
+      const token = bearer(req);
+      const rest = path.slice('/api/social/'.length);
+      if (req.method === 'GET') {
+        if (rest.startsWith('chat/')) return reply(res, social.read(token, decodeURIComponent(rest.slice(5)), Number(url.searchParams.get('since') ?? 0)));
+        if (rest === 'players') return reply(res, social.players(token));
+        if (rest === 'alliance') return reply(res, social.alliance(token));
+        if (rest === 'market') return reply(res, social.listings(token, url.searchParams.get('kind') ?? undefined, url.searchParams.get('id') ?? undefined));
+        return send(res, 404, { error: 'Not found.' });
+      }
+      if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: 'Bad request.' });
+      if (rest.startsWith('chat/')) return reply(res, social.post(token, decodeURIComponent(rest.slice(5)), body['text']));
+      switch (rest) {
+        case 'alliance/create':
+          return reply(res, social.createAlliance(token, body['name'], body['tag']));
+        case 'alliance/invite':
+          return reply(res, social.invite(token, body['name']));
+        case 'alliance/accept':
+          return reply(res, social.accept(token, body['allianceId']));
+        case 'alliance/decline':
+          return reply(res, social.decline(token, body['allianceId']));
+        case 'alliance/leave':
+          return reply(res, social.leave(token));
+        case 'alliance/kick':
+          return reply(res, social.kick(token, body['name']));
+        case 'alliance/role':
+          return reply(res, social.setRole(token, body['name'], body['role']));
+        case 'alliance/donate':
+          return reply(res, social.donate(token, body['amount']));
+        case 'alliance/payout':
+          return reply(res, social.payout(token, body['name'], body['amount']));
+        case 'market/create':
+          return reply(res, social.createListing(token, body['kind'], body['id'], body['amount'], body['price']));
+        case 'market/buy':
+          return reply(res, social.buy(token, body['listingId'], body['amount']));
+        case 'market/cancel':
+          return reply(res, social.cancel(token, body['listingId']));
+        default:
+          return send(res, 404, { error: 'Not found.' });
+      }
+    }
+
     if (path.startsWith('/admin/')) {
       if (!isAdmin(req)) return send(res, 404, { error: 'Not found.' });
       if (req.method === 'GET' && path === '/admin/players') return send(res, 200, world.players());
@@ -353,6 +653,12 @@ const handler: RequestListener = (req, res) => {
         const id = Number(body?.['accountId']);
         return send(res, world.setBanned(id, path === '/admin/ban') ? 200 : 404, { ok: true });
       }
+      if (req.method === 'POST' && path === '/admin/mute') {
+        const body = await readJson(req);
+        return send(res, social.mute(Number(body?.['accountId']), Number(body?.['minutes'] ?? 60)) ? 200 : 404, { ok: true });
+      }
+      if (req.method === 'GET' && path === '/admin/alliances') return send(res, 200, social.alliancesAdmin());
+      if (req.method === 'GET' && path === '/admin/conservation') return send(res, 200, social.conservation());
       return send(res, 404, { error: 'Not found.' });
     }
 

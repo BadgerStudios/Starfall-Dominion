@@ -22,8 +22,29 @@ export type RefinedId = 'plating' | 'ceramic' | 'reagent';
 
 export const REFINED: readonly RefinedId[] = ['plating', 'ceramic', 'reagent'] as const;
 
-/** Credits, raw stock, refined stock and hull components all share the ledger. */
-export type LedgerAccount = 'credits' | ResourceId | RefinedId | 'parts';
+/**
+ * Credits, raw stock, refined stock and hull components all share the ledger.
+ * `transfer` is the contra account for goods moved between this campaign and
+ * the shared world (alliance treasuries, the market). It holds nothing itself:
+ * every entry on it mirrors an entry on a real account, so summing it over
+ * every campaign on a server proves nothing was created or lost in transit.
+ */
+export type LedgerAccount = 'credits' | ResourceId | RefinedId | 'parts' | 'transfer';
+
+/** What a server-issued transfer can carry. Modules are counted in inventory, not on the ledger. */
+export type TransferKind = 'credits' | ResourceId | RefinedId | 'parts' | 'module';
+
+export const TRANSFER_KINDS: readonly TransferKind[] = [
+  'credits',
+  'alloy',
+  'silicate',
+  'volatile',
+  'plating',
+  'ceramic',
+  'reagent',
+  'parts',
+  'module',
+] as const;
 
 /* ------------------------------------------------------------------ combat */
 
@@ -316,7 +337,14 @@ export type Command =
   | { type: 'craft_parts'; count: number }
   | { type: 'assign_drone'; node: string }
   | { type: 'recall_drone'; node: string }
-  | { type: 'research_blueprint'; manufacturer: string };
+  | { type: 'research_blueprint'; manufacturer: string }
+  /**
+   * Server-issued transfers to and from the shared world. Never accepted from
+   * a client: `sanitizeCommand` does not know them. `id` names the module
+   * when kind is 'module' and is otherwise absent.
+   */
+  | { type: 'transfer_in'; kind: TransferKind; id?: string; amount: number }
+  | { type: 'transfer_out'; kind: TransferKind; id?: string; amount: number };
 
 export type SimEvent =
   | { type: 'ship_departed'; shipId: number; from: string; to: string; arrivesAt: number }
@@ -376,6 +404,7 @@ export type SimEvent =
   | { type: 'wreck_found'; wreckId: string; node: string }
   | { type: 'wreck_recovered'; shipId: number; wreckId: string }
   | { type: 'wreck_delivered'; shipId: number; wreckId: string }
+  | { type: 'transferred'; direction: 'in' | 'out'; kind: TransferKind; id?: string; amount: number }
   | { type: 'rejected'; code: string; message: string };
 
 export interface StepResult {

@@ -20,9 +20,25 @@ function isRaw(account: LedgerAccount): account is ResourceId {
   return account === 'alloy' || account === 'silicate' || account === 'volatile';
 }
 
+/** Reason prefix shared by every transfer entry, on the real account and on `transfer`. */
+export const TRANSFER_REASON = 'transfer_';
+
+/**
+ * The contra account's balance is the net of its own entries: units sent out
+ * of this campaign count positive, units received negative. It has no field
+ * in state because nothing is held - the goods sit in the shared world. It
+ * is the one account that may legitimately be negative.
+ */
+export function transferBalance(state: GameState): number {
+  let sum = 0;
+  for (const e of state.ledger) if (e.account === 'transfer') sum += e.delta;
+  return sum;
+}
+
 export function balanceOf(state: GameState, account: LedgerAccount): number {
   if (account === 'credits') return state.credits;
   if (account === 'parts') return state.parts;
+  if (account === 'transfer') return transferBalance(state);
   return isRaw(account) ? state.stock[account] : state.refined[account];
 }
 
@@ -36,13 +52,29 @@ export const LEDGER_ACCOUNTS: readonly LedgerAccount[] = [
   'ceramic',
   'reagent',
   'parts',
+  'transfer',
 ] as const;
 
-/** True when every account's ledger entries sum exactly to the balance held. */
+/**
+ * True when every account's ledger entries sum exactly to the balance held,
+ * and every transfer is double-entered: the `transfer` account's entries
+ * (module transfers aside, since modules are counted in inventory and not on
+ * the ledger) must be the exact mirror of the transfer-reason entries on the
+ * real accounts.
+ */
 export function ledgerBalanced(state: GameState): boolean {
   const sums = new Map<LedgerAccount, number>();
-  for (const e of state.ledger) sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+  let real = 0;
+  let mirror = 0;
+  for (const e of state.ledger) {
+    sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+    if (!e.reason.startsWith(TRANSFER_REASON)) continue;
+    if (e.account !== 'transfer') real += e.delta;
+    else if (!e.reason.includes(':module:')) mirror += e.delta;
+  }
+  if (real + mirror !== 0) return false;
   return LEDGER_ACCOUNTS.every((a) => {
+    if (a === 'transfer') return true;
     const held = balanceOf(state, a);
     return (sums.get(a) ?? 0) === held && held >= 0;
   });
@@ -63,7 +95,8 @@ function write(state: GameState, account: LedgerAccount, delta: number, reason: 
   if (account === 'credits') state.credits += delta;
   else if (account === 'parts') state.parts += delta;
   else if (isRaw(account)) state.stock[account] += delta;
-  else state.refined[account] += delta;
+  else if (account !== 'transfer') state.refined[account] += delta;
+  // `transfer` holds nothing: the entry itself is the record.
   state.ledger.push({ seq: state.nextLedgerSeq, at: state.time, account, delta, reason });
   state.nextLedgerSeq += 1;
 }
@@ -73,6 +106,7 @@ function write(state: GameState, account: LedgerAccount, delta: number, reason: 
  * Returns the amount actually applied, which can be smaller than requested
  * when a deposit exceeds the warehouse ceiling - the shortfall is written as
  * a separate `overflow_lost` entry so the ledger still balances exactly.
+ * The `transfer` contra account may go negative and is never capped.
  */
 export function post(
   state: GameState,
@@ -80,6 +114,11 @@ export function post(
   delta: number,
   reason: string,
 ): number {
+  if (account === 'transfer') {
+    if (!reason.startsWith(TRANSFER_REASON)) throw new Error(`ledger: ${reason} is not a transfer`);
+    write(state, account, delta, reason);
+    return delta;
+  }
   if (delta < 0) {
     const available = balanceOf(state, account);
     if (available + delta < 0) {
