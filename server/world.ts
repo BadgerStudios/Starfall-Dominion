@@ -16,6 +16,7 @@ import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
 import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
 import { FORMATIONS, RESOURCES, SLOTS } from '../src/sim/types';
+import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow, ProfileStore } from './profiles';
 import type { AllianceRow, ChatRow, InviteRow, ListingRow, MemberRow, SocialStore } from './social';
 
 export interface Account {
@@ -42,9 +43,10 @@ export interface AuditRow {
 
 /**
  * Persistence boundary. The SQLite store and the in-memory test store both
- * implement it. The shared layer's tables are declared in `SocialStore`.
+ * implement it. The shared layer's tables are declared in `SocialStore`,
+ * profiles, friends and blocks in `ProfileStore`.
  */
-export interface Store extends SocialStore {
+export interface Store extends SocialStore, ProfileStore {
   accountByName(name: string): Account | undefined;
   accountByTokenHash(hash: string): Account | undefined;
   accountById(id: number): Account | undefined;
@@ -499,6 +501,10 @@ export class MemoryStore implements Store {
   private invites: InviteRow[] = [];
   private listings: ListingRow[] = [];
   private sink = 0;
+  private profiles: ProfileRow[] = [];
+  private friendRequests: FriendRequestRow[] = [];
+  private friends: FriendRow[] = [];
+  private blocks: BlockRow[] = [];
   private depth = 0;
 
   /**
@@ -518,6 +524,10 @@ export class MemoryStore implements Store {
       invites: structuredClone(this.invites),
       listings: structuredClone(this.listings),
       sink: this.sink,
+      profiles: structuredClone(this.profiles),
+      friendRequests: structuredClone(this.friendRequests),
+      friends: structuredClone(this.friends),
+      blocks: structuredClone(this.blocks),
     };
     this.depth += 1;
     try {
@@ -532,6 +542,10 @@ export class MemoryStore implements Store {
       this.invites = snap.invites;
       this.listings = snap.listings;
       this.sink = snap.sink;
+      this.profiles = snap.profiles;
+      this.friendRequests = snap.friendRequests;
+      this.friends = snap.friends;
+      this.blocks = snap.blocks;
       throw e;
     } finally {
       this.depth -= 1;
@@ -651,5 +665,62 @@ export class MemoryStore implements Store {
   }
   sinkTotal(): number {
     return this.sink;
+  }
+
+  /* ------------------------------------------- profiles, friends, blocks */
+
+  profileGet(accountId: number): ProfileRow | undefined {
+    const p = this.profiles.find((r) => r.accountId === accountId);
+    return p ? { ...p } : undefined;
+  }
+  profileUpsert(row: ProfileRow): void {
+    const i = this.profiles.findIndex((r) => r.accountId === row.accountId);
+    if (i >= 0) this.profiles[i] = { ...row };
+    else this.profiles.push({ ...row });
+  }
+  friendRequestInsert(row: FriendRequestRow): void {
+    this.friendRequests.push({ ...row });
+  }
+  friendRequestGet(fromId: number, toId: number): FriendRequestRow | undefined {
+    const r = this.friendRequests.find((x) => x.fromId === fromId && x.toId === toId);
+    return r ? { ...r } : undefined;
+  }
+  friendRequestsFrom(accountId: number): FriendRequestRow[] {
+    return this.friendRequests.filter((r) => r.fromId === accountId).map((r) => ({ ...r }));
+  }
+  friendRequestsTo(accountId: number): FriendRequestRow[] {
+    return this.friendRequests.filter((r) => r.toId === accountId).map((r) => ({ ...r }));
+  }
+  friendRequestsDeleteBetween(a: number, b: number): void {
+    this.friendRequests = this.friendRequests.filter((r) => !((r.fromId === a && r.toId === b) || (r.fromId === b && r.toId === a)));
+  }
+  friendInsert(row: FriendRow): void {
+    this.friends.push({ ...row });
+  }
+  friendGet(a: number, b: number): FriendRow | undefined {
+    const f = this.friends.find((x) => x.aId === a && x.bId === b);
+    return f ? { ...f } : undefined;
+  }
+  friendsOf(accountId: number): FriendRow[] {
+    return this.friends.filter((f) => f.aId === accountId || f.bId === accountId).map((f) => ({ ...f }));
+  }
+  friendDelete(a: number, b: number): void {
+    this.friends = this.friends.filter((f) => !(f.aId === a && f.bId === b));
+  }
+  blockInsert(row: BlockRow): void {
+    this.blocks.push({ ...row });
+  }
+  blockGet(blockerId: number, blockedId: number): BlockRow | undefined {
+    const b = this.blocks.find((x) => x.blockerId === blockerId && x.blockedId === blockedId);
+    return b ? { ...b } : undefined;
+  }
+  blocksBy(blockerId: number): BlockRow[] {
+    return this.blocks.filter((b) => b.blockerId === blockerId).map((b) => ({ ...b }));
+  }
+  blocksOf(blockedId: number): BlockRow[] {
+    return this.blocks.filter((b) => b.blockedId === blockedId).map((b) => ({ ...b }));
+  }
+  blockDelete(blockerId: number, blockedId: number): void {
+    this.blocks = this.blocks.filter((b) => !(b.blockerId === blockerId && b.blockedId === blockedId));
   }
 }
