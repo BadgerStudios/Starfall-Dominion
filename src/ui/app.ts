@@ -27,6 +27,7 @@ import { fleetsOf, nextFleetName, renderFleetPanel, selectedFleet, selectionIds 
 import { esc, num } from './format';
 import { icon } from './icons';
 import { morph } from './morph';
+import { GOALS, goalStates, minerAndSite, nextGoal, surveyorAndSite } from './goals';
 import { awaySummary, idleShips, renderNeeds, renderTracker } from './overview';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import { DEFAULT_SHELF, chatChannel, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
@@ -123,7 +124,10 @@ export class Ui {
     tipsSeen: readList('starfall.tips'),
     tracker: false,
     reportsRead: Number.POSITIVE_INFINITY,
+    goalsDone: readList('starfall.goals'),
   };
+  /** Goals already counted this session, so only newly reached ones are announced. */
+  private goalsSeen: Set<string> | null = null;
   /** Which campaign `reportsRead` was loaded for. */
   private reportsKeyLoaded = '';
   /** Control groups: digit -> ship ids, kept on this device. */
@@ -306,6 +310,7 @@ export class Ui {
     this.regions.get('roster')?.classList.toggle('open', ui.sheet === 'roster');
     this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
     if (!ui.title) {
+      this.trackGoals();
       this.trackReports();
       this.floatGains();
       this.checkAway();
@@ -364,6 +369,30 @@ export class Ui {
         safeSet(key, String(last));
         this.invalidate();
       }, 4000);
+    }
+  }
+
+  /** Tick goals as they are reached and announce each one with the next. */
+  private trackGoals(): void {
+    const state = this.host.state();
+    const rows = goalStates(state, this.ui.goalsDone);
+    const reached = rows.filter((r) => r.p >= 1).map((r) => r.goal.id);
+    if (this.goalsSeen === null) {
+      // The first look at a campaign: what is already done is not news.
+      this.goalsSeen = new Set(reached);
+    }
+    const fresh = reached.filter((id) => !this.goalsSeen!.has(id) && !this.ui.goalsDone.includes(id));
+    for (const id of reached) this.goalsSeen.add(id);
+    const add = reached.filter((id) => !this.ui.goalsDone.includes(id));
+    if (add.length) {
+      this.ui.goalsDone = [...this.ui.goalsDone, ...add];
+      safeSet('starfall.goals', JSON.stringify(this.ui.goalsDone));
+    }
+    if (fresh.length) {
+      const goal = GOALS.find((g) => g.id === fresh[0]);
+      const next = nextGoal(state, this.ui.goalsDone);
+      this.toast(`Goal done: ${goal?.title ?? ''}.${next ? ` Next: ${next.title}.` : ' Every goal in the handbook is done.'}`, 'good');
+      play('confirm');
     }
   }
 
@@ -1534,6 +1563,28 @@ export class Ui {
       case 'lens': {
         const k = v as 'yields' | 'danger' | 'routes' | 'players';
         this.host.setLens(k, !this.host.lenses()[k]);
+        break;
+      }
+      case 'goal-mine':
+      case 'goal-survey': {
+        const state = this.host.state();
+        const pick = act === 'goal-mine' ? minerAndSite(state) : surveyorAndSite(state);
+        if (!pick) {
+          this.toast(act === 'goal-mine' ? 'No miner free, or no charted site with ore left.' : 'No unsurveyed site charted yet. Contracts and travel chart new ones.', 'warn');
+          break;
+        }
+        ui.drawer = null;
+        this.pickShip(pick.ship);
+        this.pickNode(pick.node);
+        this.host.focusNode(pick.node);
+        this.toast(
+          act === 'goal-mine'
+            ? v === 'run'
+              ? `Hold ${nodeName(pick.node)} and choose Mining run here, or use the button in the selection panel once the ship is there.`
+              : `Confirm the course to ${nodeName(pick.node)}, then choose Extract when the ship arrives.`
+            : `Confirm the course to ${nodeName(pick.node)}, then choose Survey site when the ship arrives.`,
+          'info',
+        );
         break;
       }
       case 'next-idle':

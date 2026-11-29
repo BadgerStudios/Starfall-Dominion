@@ -34,6 +34,7 @@ import { DAMAGE_NAME, RANGE_NAME, RESOURCE_NAME, bar, clock, costChips, duration
 import { artLayer, shipLayer } from './art';
 import { emblemGlyph } from './emblems';
 import { icon } from './icons';
+import { nextGoal } from './goals';
 import { lastHour, needs } from './overview';
 import type { Host, UiState } from './state';
 
@@ -644,10 +645,10 @@ export function renderHint(host: Host, ui: UiState): string {
   const toggle = active
     ? `<button class="hint-list${ui.tracker ? ' on' : ''}" data-act="tracker" aria-expanded="${ui.tracker}" title="Every objective of every contract under way">${icon('contracts', 16)}<b>${active}</b></button>`
     : '';
-  return hintBody(host) + toggle;
+  return hintBody(host, ui.goalsDone) + toggle;
 }
 
-function hintBody(host: Host): string {
+function hintBody(host: Host, goalsDone: readonly string[]): string {
   const state = host.state();
   const claim = MISSIONS.find((m) => state.missions[m.id]?.phase === 'objectives_complete');
   if (claim) {
@@ -710,6 +711,10 @@ function hintBody(host: Host): string {
   if (locked?.stationPrereq) {
     return `<b>${esc(locked.name)}</b><span>Locked until the station meets its requirements. See Contracts.</span>
       <button data-act="drawer" data-v="contracts">Open contracts</button>`;
+  }
+  const goal = nextGoal(state, goalsDone);
+  if (goal) {
+    return `<b>Next goal</b><span>${esc(goal.title)}</span><button data-act="${goal.go.act}" data-v="${esc(goal.go.v)}">Go</button>`;
   }
   return '<b>Standing by</b><span>No contracts outstanding.</span>';
 }

@@ -4492,3 +4492,19 @@ table.bids td.act { width: 1%; }
 .report-stats .bad b { color: var(--rust); }
 .report .row-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 900px) { .report-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Handbook goals. */
+.goal-bar, .goal-progress { height: 6px; margin: 4px 0 14px; background: rgba(255, 255, 255, 0.06); border-radius: 3px; overflow: hidden; }
+.goal-bar i, .goal-progress i { display: block; height: 100%; background: linear-gradient(90deg, var(--brass), var(--brass-bright)); }
+.goal-progress { margin: 6px 0 2px; max-width: 260px; }
+.goals { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.goal { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: rgba(255, 255, 255, 0.025); border: 1px solid var(--rule); border-radius: 3px; }
+.goal > div { flex: 1; min-width: 0; }
+.goal p { margin: 3px 0 0; color: var(--dim); font-size: 13.5px; line-height: 1.4; }
+.goal small { color: var(--dim); font: 600 12px var(--ui); }
+.goal-ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--rule-strong); color: var(--brass); font: 700 16px var(--ui); }
+.goal.next { border-color: rgba(201, 163, 92, 0.6); background: rgba(201, 163, 92, 0.07); }
+.goal.next .goal-ico { border-color: var(--brass); box-shadow: 0 0 12px rgba(201, 163, 92, 0.35); }
+.goal.done { opacity: 0.6; }
+.goal.done .goal-ico { color: var(--verdigris); border-color: rgba(134, 201, 162, 0.5); }
+.goal-done { color: var(--verdigris); font: 600 12px var(--ui); letter-spacing: 0.08em; text-transform: uppercase; }

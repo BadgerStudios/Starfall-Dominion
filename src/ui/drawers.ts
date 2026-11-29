@@ -119,6 +119,7 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
 export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string }[]>> = {
   overview: [
     { id: 'now', label: 'Now' },
+    { id: 'goals', label: 'Goals' },
     { id: 'reports', label: 'Reports' },
     { id: 'stats', label: 'Statistics' },
     { id: 'codex', label: 'Codex' },

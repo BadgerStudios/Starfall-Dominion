@@ -37,6 +37,7 @@ import type { GameState, LedgerEntry, ShipInstance } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
 import { RESOURCE_NAME, clock, duration, esc, num } from './format';
 import { icon } from './icons';
+import { renderGoals } from './goals';
 import { currentObjective, nodeName, shipStatus } from './panels';
 import type { Host, UiState } from './state';
 
@@ -651,6 +652,8 @@ export function renderOverview(host: Host, ui: UiState, tab: string): string {
   switch (tab) {
     case 'reports':
       return reportsTab(host, ui);
+    case 'goals':
+      return renderGoals(host, ui);
     case 'stats':
       return statsTab(host, ui);
     case 'codex':
@@ -707,7 +710,7 @@ export function awaySummary(state: GameState, since: number): string | null {
 /* ------------------------------------------------------- first-visit tips */
 
 const TIPS: Record<string, string> = {
-  overview: 'Everything in one place: what needs you, everything under way with its countdown, and every ship. Reports keeps every battle; Statistics shows where credits and goods come from; the Codex explains every good, hull, module, place and term.',
+  overview: 'Everything in one place: what needs you, everything under way with its countdown, and every ship. Goals walks you through each part of the game with a Go button; Reports keeps every battle; Statistics shows where credits and goods come from; the Codex explains every good, hull, module, place and term.',
   fleet: 'Your ships and fleets. Make a fleet to move and fight several ships with one order; the flagship leads and the formation sets how they fight.',
   contracts: 'The story and side work. Accept a contract, follow its objectives (the bar at the bottom of the map always shows the next one), then settle it here for the reward.',
   activities: 'Side work at known sites: salvage, towing, archives, bounties. Each needs an idle ship at the site and pays credits or goods.',

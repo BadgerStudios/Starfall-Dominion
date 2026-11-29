@@ -82,6 +82,8 @@ export interface UiState {
   tracker: boolean;
   /** Highest battle report id that has been on screen, for this campaign. */
   reportsRead: number;
+  /** Handbook goals reached on this device. */
+  goalsDone: string[];
 }
 
 /** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */
