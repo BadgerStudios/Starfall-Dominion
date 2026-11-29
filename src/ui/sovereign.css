@@ -1494,3 +1494,112 @@ button.primary:disabled {
   top: calc(var(--top) + 254px);
   max-height: calc(100% - var(--top) - 400px);
 }
+
+/* Phones: the Next plaque sits at the top as before, the tickets above the
+   bottom bar, and the six destinations share the bar evenly. */
+@media (max-width: 900px) {
+  #hint,
+  #app.commanding #hint {
+    top: calc(var(--top) + 56px);
+    bottom: auto;
+    left: 8px;
+    right: 8px;
+    min-height: 0;
+    max-width: none;
+    transform: none;
+    padding: 8px 14px 8px 20px;
+    gap: 10px;
+  }
+
+  #hint b {
+    font-size: 13px;
+  }
+
+  #hint span {
+    font-size: 12.5px;
+  }
+
+  #needs {
+    top: auto;
+    bottom: 128px;
+  }
+
+  #rail > button.dest {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  .dest-name {
+    font-size: 8.5px;
+    letter-spacing: 0.08em;
+  }
+
+  #command {
+    bottom: 62px;
+    height: 110px;
+  }
+
+  #app:not(.commanding) #command {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  #rail {
+    width: auto;
+    left: 0;
+    right: 0;
+    height: 64px;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    padding: 4px 2px;
+  }
+
+  #rail .spacer {
+    display: none;
+  }
+
+  #rail > button.dest {
+    min-height: 56px;
+    justify-content: center;
+  }
+
+  #hint,
+  #app.commanding #hint {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-auto-flow: row;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 1px;
+  }
+
+  #hint > b {
+    grid-column: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #hint > span {
+    grid-column: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #hint > button {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 11px;
+    letter-spacing: 0.1em;
+  }
+
+  #hint > button.hint-list {
+    grid-row: 1 / span 2;
+  }
+}
