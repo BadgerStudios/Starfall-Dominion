@@ -143,6 +143,9 @@ export type ShipJob =
   | { kind: 'engaged'; node: string; resolvesAt: number; round: number; formation?: Formation }
   | { kind: 'activity'; node: string; activityId: string; startedAt: number; completesAt: number };
 
+/** One queued leg: a location by id, or a point in open space. */
+export type Waypoint = { to: string } | { at: Point };
+
 export interface ShipInstance {
   id: number;
   hull: string;
@@ -168,6 +171,11 @@ export interface ShipInstance {
    * worked out, hostiles hold it, or the ship is given another order.
    */
   run?: { node: string };
+  /**
+   * Waypoints still to fly after the current leg, in order (shift-queued
+   * orders). Each is a charted location or a point in open space.
+   */
+  queue?: Waypoint[];
 }
 
 export interface StationModuleState {
@@ -341,6 +349,12 @@ export type Command =
   | { type: 'set_run'; shipId: number; node: string }
   /** End a ship's mining run; it finishes what it is doing and waits. */
   | { type: 'clear_run'; shipId: number }
+  /** Add a location to the end of a ship's course (shift-queue). Leaves at once if not under way. */
+  | { type: 'queue_travel'; shipId: number; to: string }
+  /** Add a point in open space to the end of a ship's course. */
+  | { type: 'queue_move'; shipId: number; x: number; y: number; z: number }
+  /** Drop the queued legs; the current leg is flown out. */
+  | { type: 'clear_queue'; shipId: number }
   | { type: 'build_ship'; hullId: string }
   | { type: 'fit_module'; shipId: number; slot: SlotId; moduleId: string }
   | { type: 'unfit_module'; shipId: number; slot: SlotId }

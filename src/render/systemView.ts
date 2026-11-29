@@ -954,7 +954,10 @@ export class SystemView {
 
       if (ship.job.kind === 'travelling') {
         const end = ship.job.toAt ? toVec(ship.job.toAt) : nodeVec(ship.job.to);
-        view.route.geometry.setFromPoints([pos, end.clone().add(new THREE.Vector3(0, 3, 0))]);
+        // The current leg, then every queued leg after it.
+        const course = [pos, end.clone().add(new THREE.Vector3(0, 3, 0))];
+        for (const w of ship.queue ?? []) course.push(('to' in w ? nodeVec(w.to) : toVec(w.at)).add(new THREE.Vector3(0, 3, 0)));
+        view.route.geometry.setFromPoints(course);
         view.route.visible = this.lenses.routes || focus.selectedShip === ship.id;
         view.dest.visible = ship.job.to === SPACE;
         if (view.dest.visible) {

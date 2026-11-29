@@ -122,6 +122,14 @@ export function sanitizeCommand(raw: unknown): Command | null {
       return isInt(c['shipId']) && isId(c['node'], NODE_BY_ID) ? { type: 'set_run', shipId: c['shipId'], node: c['node'] } : null;
     case 'clear_run':
       return isInt(c['shipId']) ? { type: 'clear_run', shipId: c['shipId'] } : null;
+    case 'queue_travel':
+      return isInt(c['shipId']) && isId(c['to'], NODE_BY_ID) ? { type: 'queue_travel', shipId: c['shipId'], to: c['to'] } : null;
+    case 'queue_move':
+      return isInt(c['shipId']) && isCoord(c['x']) && isCoord(c['y']) && isCoord(c['z'])
+        ? { type: 'queue_move', shipId: c['shipId'], x: c['x'], y: c['y'], z: c['z'] }
+        : null;
+    case 'clear_queue':
+      return isInt(c['shipId']) ? { type: 'clear_queue', shipId: c['shipId'] } : null;
     case 'order_engage': {
       if (!isInt(c['shipId'])) return null;
       if (c['formation'] === undefined) return { type: 'order_engage', shipId: c['shipId'] };

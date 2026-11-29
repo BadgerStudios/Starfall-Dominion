@@ -396,10 +396,18 @@ function runCard(ship: ShipInstance): string {
     <button data-act="clear-run" data-v="${ship.id}">Stop the run</button></div>`;
 }
 
+/** The legs queued after the current one, with the way to drop them. */
+function queueCard(ship: ShipInstance): string {
+  if (!ship.queue?.length || ship.job.kind !== 'travelling') return '';
+  const legs = [ship.job.to === SPACE ? 'open space' : nodeName(ship.job.to), ...ship.queue.map((w) => ('to' in w ? nodeName(w.to) : 'open space'))];
+  return `<div class="course-card"><b>Course</b><ol>${legs.map((l, i) => `<li class="${i === 0 ? 'now' : ''}">${esc(l)}</li>`).join('')}</ol>
+    <button class="small" data-act="clear-queue" data-v="${ship.id}">Clear the queued legs</button></div>`;
+}
+
 function shipActions(state: GameState, ship: ShipInstance): string {
   if (ship.job.kind === 'travelling') {
     // Under way: the ship is between places, so only course orders apply.
-    return `<div class="actions col">${runCard(ship)}<button class="primary" data-act="stop" data-v="${ship.id}">All stop</button>${courseList(state, ship)}</div>`;
+    return `<div class="actions col">${runCard(ship)}${queueCard(ship)}<button class="primary" data-act="stop" data-v="${ship.id}">All stop</button>${courseList(state, ship)}</div>`;
   }
   const def = NODE_BY_ID[ship.node];
   const live = state.nodes[ship.node];

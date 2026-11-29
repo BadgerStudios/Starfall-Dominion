@@ -121,6 +121,9 @@ function nodeItems(state: GameState, ui: UiState, id: string): string[] {
       item('plan', 'Plan course…', { v: id }, 'Distance, transit and what waits there'),
     );
   }
+  if (movers.some((s) => s.job.kind === 'travelling')) {
+    out.push(item('queue-node', 'Add to course', { v: id }, 'After the current leg · Shift-tap'));
+  }
   const miners = selectedMovers(state, ui).filter((s) => shipStats(s).mining > 0 && s.run?.node !== id);
   if (miners.length && id !== state.station.node && nodeYieldResource(state, id) && !hostileAt(state, id)) {
     out.push(
@@ -159,6 +162,7 @@ function spaceItems(state: GameState, ui: UiState, point: Point): string[] {
         ? item('fleet-move-point', `Move ${fleet.fleet.name} here`, { ...at, fleet: fleet.id }, `${movers.length} ${movers.length === 1 ? 'ship' : 'ships'}, ${duration(slowest)}`, 'go')
         : item('move-point', movers.length > 1 ? `Send ${movers.length} ships here` : 'Move here', at, duration(slowest), 'go'),
     );
+    if (movers.some((s) => s.job.kind === 'travelling')) out.push(item('queue-point', 'Add to course', at, 'After the current leg · Shift-tap'));
   }
   out.push(item('focus-point', 'Centre camera here', at, '', 'aside'));
   return out;

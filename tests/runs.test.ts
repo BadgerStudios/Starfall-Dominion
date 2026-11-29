@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeCommand } from '../server/world';
-import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
+import { CURRENT_SCHEMA, advance, createGame, dispatch, migrate } from '../src/sim/engine';
 import { hashState } from '../src/sim/hash';
 import { ledgerBalanced } from '../src/sim/ledger';
 import type { GameState, ShipInstance, SimEvent } from '../src/sim/types';
@@ -94,6 +94,6 @@ describe('mining runs', () => {
     const old = JSON.parse(JSON.stringify(createGame(7))) as GameState;
     old.schema = 10;
     expect(migrate(old)).toBe(true);
-    expect(old.schema).toBe(11);
+    expect(old.schema).toBe(CURRENT_SCHEMA);
   });
 });

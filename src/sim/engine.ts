@@ -113,8 +113,7 @@ import type {
   SimEvent,
   SlotId,
   StepResult,
-  TransferKind,
-} from './types';
+  TransferKind, Waypoint } from './types';
 import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
@@ -127,7 +126,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 11;
+const SCHEMA = 12;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -221,6 +220,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 11 -> 12: queued waypoints (an optional field on ships). Nothing to convert.
  * 10 -> 11: mining runs (an optional field on ships). Nothing to convert.
  * 9 -> 10: named fleets.
  * 8 -> 9: shelf reclamation, incursions, buying stock, level 5 facilities.
@@ -239,6 +239,7 @@ export function migrate(state: GameState): boolean {
   if (state.schema === 8) migrate8to9(state);
   if (state.schema === 9) migrate9to10(state);
   if (state.schema === 10) state.schema = 11;
+  if (state.schema === 11) state.schema = 12;
   if (state.schema !== SCHEMA) return false;
   state.contentVersion = CONTENT_VERSION;
   return true;
@@ -765,6 +766,9 @@ export function dispatch(state: GameState, cmd: Command): SimEvent[] {
 
 /** Orders that take a ship off its mining run when they succeed. */
 const ENDS_RUN: ReadonlySet<Command['type']> = new Set([
+  'queue_travel',
+  'queue_move',
+  'set_run',
   'order_travel',
   'order_move',
   'assign_mining',
@@ -775,16 +779,45 @@ const ENDS_RUN: ReadonlySet<Command['type']> = new Set([
   'recover_wreck',
 ]);
 
+/** Most waypoints a ship will hold. */
+export const QUEUE_MAX = 8;
+
 function apply(state: GameState, cmd: Command): SimEvent[] {
+  // A direct order replaces any queued course; queuing adds to it.
+  const ship = ENDS_RUN.has(cmd.type) && 'shipId' in cmd ? findShip(state, cmd.shipId) : undefined;
+  const queued = ship?.queue;
+  if (ship && cmd.type !== 'queue_travel' && cmd.type !== 'queue_move') delete ship.queue;
   const events = applyOrder(state, cmd);
-  if (ENDS_RUN.has(cmd.type) && 'shipId' in cmd && !events.some((e) => e.type === 'rejected')) {
-    const ship = findShip(state, cmd.shipId);
-    if (ship?.run) {
-      delete ship.run;
-      log(state, `${ship.name} leaves its mining run for direct orders.`);
-    }
+  const refused = events.some((e) => e.type === 'rejected');
+  if (ship && refused && queued) ship.queue = queued;
+  if (ship && !refused && ship.run && cmd.type !== 'set_run') {
+    delete ship.run;
+    log(state, `${ship.name} leaves its mining run for direct orders.`);
   }
   return events;
+}
+
+/** Fly the next queued leg, if there is one. */
+function nextWaypoint(state: GameState, ship: ShipInstance): SimEvent[] {
+  const next = ship.queue?.shift();
+  if (ship.queue && ship.queue.length === 0) delete ship.queue;
+  if (!next) return [];
+  if ('to' in next) {
+    if (next.to === ship.node) return nextWaypoint(state, ship);
+    return depart(state, ship, next.to);
+  }
+  return depart(state, ship, SPACE, next.at);
+}
+
+/** Queue a leg, or fly it now when the ship is not under way. */
+function queueLeg(state: GameState, ship: ShipInstance, leg: Waypoint): SimEvent[] {
+  if (ship.job.kind !== 'travelling') {
+    if ('to' in leg) return depart(state, ship, leg.to);
+    return depart(state, ship, SPACE, leg.at);
+  }
+  ship.queue = [...(ship.queue ?? []), leg];
+  log(state, `${ship.name} adds ${'to' in leg ? (NODE_BY_ID[leg.to]?.name ?? leg.to) : 'a point in open space'} to its course.`);
+  return [];
 }
 
 /** Begin extraction at the site the ship is on. The caller has checked it can. */
@@ -929,6 +962,38 @@ function applyOrder(state: GameState, cmd: Command): SimEvent[] {
       // Mining already at the site carries on; anything else starts the loop.
       if (ship.job.kind === 'mining' && ship.job.node === cmd.node) return [];
       return continueRun(state, ship);
+    }
+
+    case 'queue_travel': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'engaged') return reject('ship_busy', 'Cannot break off a committed engagement.');
+      if (!NODE_BY_ID[cmd.to]) return reject('no_node', 'No such location.');
+      if (!state.nodes[cmd.to]?.discovered) return reject('undiscovered', 'Location not on your charts.');
+      if ((ship.queue?.length ?? 0) >= QUEUE_MAX) return reject('queue_full', `A course holds at most ${QUEUE_MAX} waypoints.`);
+      const last = ship.queue?.at(-1) ?? (ship.job.kind === 'travelling' ? (ship.job.to === SPACE ? null : { to: ship.job.to }) : ship.node === SPACE ? null : { to: ship.node });
+      if (last && 'to' in last && last.to === cmd.to) return reject('already_there', 'The course already ends there.');
+      return queueLeg(state, ship, { to: cmd.to });
+    }
+
+    case 'queue_move': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (ship.job.kind === 'engaged') return reject('ship_busy', 'Cannot break off a committed engagement.');
+      const at = { x: cmd.x, y: cmd.y, z: cmd.z };
+      if (!inBounds(at)) return reject('out_of_bounds', 'That point is beyond the charted Shelf.');
+      if ((ship.queue?.length ?? 0) >= QUEUE_MAX) return reject('queue_full', `A course holds at most ${QUEUE_MAX} waypoints.`);
+      if (ship.job.kind !== 'travelling' && pointDistance(shipPoint(ship, state.time), at) === 0) return reject('already_there', 'Ship is already holding there.');
+      return queueLeg(state, ship, { at });
+    }
+
+    case 'clear_queue': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (!ship.queue?.length) return reject('no_queue', `${ship.name} has no queued course.`);
+      delete ship.queue;
+      log(state, `${ship.name} drops its queued course and flies out the current leg.`);
+      return [];
     }
 
     case 'clear_run': {
@@ -1595,6 +1660,7 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         ship.node = SPACE;
         ship.at = { ...at };
         ship.job = { kind: 'idle' };
+        if (ship.queue?.length) return [{ type: 'ship_arrived', shipId: ship.id, node: SPACE }, ...nextWaypoint(state, ship)];
         log(state, `${ship.name} holds position in open space.`);
         return [{ type: 'ship_arrived', shipId: ship.id, node: SPACE }];
       }
@@ -1616,7 +1682,8 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       }
       if (!NODE_BY_ID[job.node]?.surveyable) events.push(...revealWrecks(state, job.node));
       events.push(...signal(state, { kind: 'travel', node: job.node }));
-      if (ship.run) events.push(...continueRun(state, ship));
+      if (ship.queue?.length) events.push(...nextWaypoint(state, ship));
+      else if (ship.run) events.push(...continueRun(state, ship));
       return events;
     }
 

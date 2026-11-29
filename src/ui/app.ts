@@ -963,11 +963,17 @@ export class Ui {
         this.pickShip(target.id, additive);
         break;
       case 'node':
-        if (movers.length && !additive && this.orderToNode(target.id)) break;
+        // Shift-tap adds the place to the selection's course.
+        if (movers.length && additive) {
+          this.queueTo({ to: target.id });
+          break;
+        }
+        if (movers.length && this.orderToNode(target.id)) break;
         this.pickNode(target.id);
         break;
       case 'space':
-        if (movers.length) this.orderToPoint(target.point);
+        if (movers.length && additive) this.queueTo({ at: target.point });
+        else if (movers.length) this.orderToPoint(target.point);
         else this.pickNothing();
         break;
       case 'none':
@@ -1071,6 +1077,30 @@ export class Ui {
       this.ui.pending = null;
       this.host.mark(point);
       play('confirm');
+    }
+  }
+
+  /** Add a leg to the course of every selected ship (shift-queue). */
+  private queueTo(leg: { to: string } | { at: Point }): void {
+    const state = this.host.state();
+    const movers = selectedMovers(state, this.ui);
+    let sent = 0;
+    let why = '';
+    movers.forEach((ship, i) => {
+      const events =
+        'to' in leg
+          ? this.send({ type: 'queue_travel', shipId: ship.id, to: leg.to })
+          : this.send({ type: 'queue_move', shipId: ship.id, ...spreadPoint(leg.at, i) });
+      const r = events.find((e) => e.type === 'rejected');
+      if (!r) sent += 1;
+      else if (r.type === 'rejected') why = r.message;
+    });
+    if (sent) {
+      this.ui.pending = null;
+      this.host.mark('to' in leg ? nodePoint(leg.to) : leg.at);
+      play('confirm');
+    } else if (why) {
+      this.toast(why, 'warn');
     }
   }
 
@@ -1261,6 +1291,7 @@ export class Ui {
           ${row('<kbd>Tap</kbd> a place or open space', 'send the selection there (a fleet goes as one)')}
           ${row('<kbd>Hold</kbd> or right-click', 'every order that applies to the thing under the finger')}
           ${row('<kbd>Drag</kbd> · <kbd>Scroll</kbd>', 'turn the camera · zoom from the whole Shelf down to a hull')}
+          ${row('<kbd>Shift</kbd>-tap a place or open space', 'add it to the course: ships fly each leg in turn (up to eight)')}
           ${row('<kbd>S</kbd>', 'all stop for the selection')}
         </table>
         <h4>Keys</h4>
@@ -1825,6 +1856,17 @@ export class Ui {
         ui.ctx = null;
         break;
       }
+      case 'queue-node':
+        this.queueTo({ to: v });
+        ui.ctx = null;
+        break;
+      case 'queue-point':
+        this.queueTo({ at: { x: Number(target.dataset['x']), y: Number(target.dataset['y']), z: Number(target.dataset['z']) } });
+        ui.ctx = null;
+        break;
+      case 'clear-queue':
+        this.send({ type: 'clear_queue', shipId: Number(v) });
+        break;
       case 'clear-run':
         this.send({ type: 'clear_run', shipId: Number(v) });
         ui.ctx = null;

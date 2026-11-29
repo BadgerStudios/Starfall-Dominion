@@ -187,7 +187,7 @@ export function renderFleetPanel(host: Host, ui: UiState): string {
     </div>
     ${groups}${unassigned}
     ${queue ? `<div class="rows">${queue}</div>` : ''}
-    <div class="howto"><p><kbd>Tap</kbd> select · tap the map to send</p><p><kbd>Hold</kbd> or right-click for orders</p><p><kbd>Shift</kbd> add to group · <kbd>S</kbd> all stop · <kbd>F</kbd> fleet table</p></div>`;
+    <div class="howto"><p><kbd>Tap</kbd> select · tap the map to send</p><p><kbd>Hold</kbd> or right-click for orders</p><p><kbd>Shift</kbd>-tap a ship: add to group · a place: add to course</p><p><kbd>S</kbd> all stop · <kbd>.</kbd> next idle · <kbd>F</kbd> fleet table</p></div>`;
 }
 
 /* ------------------------------------------------------------------- screen */
