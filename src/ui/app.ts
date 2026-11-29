@@ -2409,6 +2409,24 @@ export class Ui {
         this.social(social.leave(), (r) => this.toast(r.dissolved ? `${name} is dissolved.` : `You left ${name}.`, 'info'));
         break;
       }
+      case 'help-ask':
+        this.social(social.askHelp(Number(v)), () => {
+          this.toast('Asked your alliance for help. Each ally who taps Help takes a minute or more off.', 'good');
+          play('confirm');
+        });
+        break;
+      case 'help-give':
+        this.social(social.giveHelp(Number(v)), (r) => {
+          this.toast(`Helped ${r.helped} with ${r.what}.`, 'good');
+          play('confirm');
+        });
+        break;
+      case 'help-all':
+        this.social(social.helpAll(), (r) => {
+          this.toast(r.count ? `Helped ${r.count} ${r.count === 1 ? 'request' : 'requests'}.` : 'Nothing left to help right now.', r.count ? 'good' : 'info');
+          if (r.count) play('confirm');
+        });
+        break;
       case 'alliance-donate': {
         const amount = toInt(shelf.donate);
         if (!amount) break;

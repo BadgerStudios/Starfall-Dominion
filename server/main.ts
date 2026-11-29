@@ -28,7 +28,7 @@ import type { GameState } from '../src/sim/types';
 import { Profiles } from './profiles';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow } from './profiles';
 import { Social } from './social';
-import type { AllianceRow, ChatRow, GoodKind, InviteRow, ListingRow, MemberRow, OrderRow, TradeRow } from './social';
+import type { AllianceRow, ChatRow, GoodKind, HelpRow, InviteRow, ListingRow, MemberRow, OrderRow, TradeRow } from './social';
 import { World } from './world';
 import type { Account, AuditRow, Result, Store } from './world';
 
@@ -157,6 +157,17 @@ class SqliteStore implements Store {
         price INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS trades_good ON trades(kind, item_id, at);
+      CREATE TABLE IF NOT EXISTS alliance_help (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        alliance_id INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        job_id INTEGER NOT NULL,
+        what TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        helpers TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS alliance_help_open ON alliance_help(alliance_id, status);
       CREATE TABLE IF NOT EXISTS alliance_week (
         alliance_id INTEGER NOT NULL,
         week INTEGER NOT NULL,
@@ -503,6 +514,41 @@ class SqliteStore implements Store {
   }
   tradeInsert(row: Omit<TradeRow, 'id'>): void {
     this.db.prepare('INSERT INTO trades (at, kind, item_id, amount, price) VALUES (?, ?, ?, ?, ?)').run(row.at, row.kind, row.itemId, row.amount, row.price);
+  }
+  private helpRow(r: Record<string, unknown>): HelpRow {
+    let helpers: number[] = [];
+    try {
+      const raw = JSON.parse(String(r['helpers'] ?? '[]')) as unknown;
+      if (Array.isArray(raw)) helpers = raw.filter((n): n is number => Number.isInteger(n));
+    } catch {
+      helpers = [];
+    }
+    return {
+      id: Number(r['id']),
+      allianceId: Number(r['alliance_id']),
+      accountId: Number(r['account_id']),
+      jobId: Number(r['job_id']),
+      what: String(r['what']),
+      createdAt: Number(r['created_at']),
+      helpers,
+      status: String(r['status']) as HelpRow['status'],
+    };
+  }
+  helpInsert(row: Omit<HelpRow, 'id'>): HelpRow {
+    const info = this.db
+      .prepare('INSERT INTO alliance_help (alliance_id, account_id, job_id, what, created_at, helpers, status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(row.allianceId, row.accountId, row.jobId, row.what, row.createdAt, JSON.stringify(row.helpers), row.status);
+    return { ...row, id: Number(info.lastInsertRowid) };
+  }
+  helpById(id: number): HelpRow | undefined {
+    const r = this.db.prepare('SELECT * FROM alliance_help WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? this.helpRow(r) : undefined;
+  }
+  helpUpdate(row: HelpRow): void {
+    this.db.prepare('UPDATE alliance_help SET helpers = ?, status = ? WHERE id = ?').run(JSON.stringify(row.helpers), row.status, row.id);
+  }
+  helpsOpen(allianceId: number): HelpRow[] {
+    return (this.db.prepare("SELECT * FROM alliance_help WHERE alliance_id = ? AND status = 'open' ORDER BY id").all(allianceId) as Record<string, unknown>[]).map((r) => this.helpRow(r));
   }
   weekBaseline(allianceId: number, week: number, accountId: number): number | undefined {
     const r = this.db.prepare('SELECT baseline FROM alliance_week WHERE alliance_id = ? AND week = ? AND account_id = ?').get(allianceId, week, accountId) as
@@ -870,6 +916,12 @@ const handler: RequestListener = (req, res) => {
           return reply(res, social.setRole(token, body['name'], body['role']));
         case 'alliance/donate':
           return reply(res, social.donate(token, body['amount']));
+        case 'alliance/help-ask':
+          return reply(res, social.askHelp(token, body['jobId']));
+        case 'alliance/help':
+          return reply(res, social.giveHelp(token, body['requestId']));
+        case 'alliance/help-all':
+          return reply(res, social.helpAll(token));
         case 'alliance/payout':
           return reply(res, social.payout(token, body['name'], body['amount']));
         case 'market/create':

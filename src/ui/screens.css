@@ -4555,3 +4555,13 @@ table.bids td.act { width: 1%; }
 #roster.dragging, #inspector.dragging { opacity: 0.9; cursor: grabbing; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7); }
 @media (min-width: 901px) { #roster, #inspector { resize: horizontal; min-width: 280px; max-width: 640px; } }
 @media (max-width: 900px) { .panel-grip { display: none; } }
+
+/* Alliance help. */
+.help-panel { margin-bottom: 16px; }
+.help-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.help-row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: rgba(255, 255, 255, 0.025); border: 1px solid var(--rule); border-radius: 3px; }
+.help-row > div { flex: 1; min-width: 0; }
+.help-row b { display: block; font: 600 14px var(--ui); }
+.help-row span { color: var(--dim); font-size: 13px; }
+.help-row.mine { border-style: dashed; }
+.help-count { font: 600 12px var(--ui); font-style: normal; color: var(--brass-bright); }

@@ -377,6 +377,23 @@ export class SocialClient {
     return this.allianceAction('role', { name, role });
   }
 
+  askHelp(jobId: number): Promise<SocialResult<{ what: string }>> {
+    return this.allianceAction('help-ask', { jobId });
+  }
+
+  giveHelp(requestId: number): Promise<SocialResult<{ helped: string; what: string }>> {
+    return this.allianceAction('help', { requestId });
+  }
+
+  helpAll(): Promise<SocialResult<{ count: number }>> {
+    return this.allianceAction('help-all', {});
+  }
+
+  /** Requests from allies the player can still help. */
+  helpWanted(): number {
+    return this.alliance?.help.filter((h) => !h.mine && !h.helped).length ?? 0;
+  }
+
   donate(amount: number): Promise<SocialResult<{ treasury: number }>> {
     return this.allianceAction('donate', { amount });
   }
@@ -622,6 +639,8 @@ export class SocialClient {
     // once, so the player's own tag can be drawn before the Shelf is opened.
     if (due('presence', PRESENCE_POLL_MS)) void this.refreshPresence();
     if (!this.fetchedAt.has('alliance')) void this.refreshAlliance();
+    // In an alliance, keep its help requests and weekly goal fresh even with the Shelf closed.
+    else if (this.alliance && !focus.open && due('alliance', 60_000)) void this.refreshAlliance();
 
     if (focus.open) {
       // Switching to a tab reads it afresh; the interval then takes over.

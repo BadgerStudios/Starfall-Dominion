@@ -212,6 +212,27 @@ function addReport(state: GameState, r: Omit<BattleReport, 'id'>): void {
   if (state.reports.length > REPORTS_KEPT) state.reports.splice(0, state.reports.length - REPORTS_KEPT);
 }
 
+/** Timed jobs an ally may help along: building and making things at Tallow. */
+export const HELPABLE_JOBS: ReadonlySet<Job['kind']> = new Set(['station_upgrade', 'ship_built', 'refine_done', 'parts_done', 'wreck_restored']);
+
+/** A short name for a timed job, for logs and help requests. */
+export function jobLabel(_state: GameState, job: Job): string {
+  switch (job.kind) {
+    case 'station_upgrade':
+      return `the ${STATION_MODULE_BY_KEY[job.moduleKey ?? '']?.name ?? 'facility'} upgrade`;
+    case 'ship_built':
+      return `the ${HULL_BY_ID[job.hullId ?? '']?.className ?? 'hull'} on the slip`;
+    case 'refine_done':
+      return `refining ${job.refined ?? 'stock'}`;
+    case 'parts_done':
+      return 'the hull components';
+    case 'wreck_restored':
+      return `restoring ${WRECK_BY_ID[job.wreckId ?? '']?.name ?? 'a wreck'}`;
+    default:
+      return 'the job';
+  }
+}
+
 function findShip(state: GameState, id: number): ShipInstance | undefined {
   return state.ships.find((s) => s.id === id);
 }
@@ -1447,6 +1468,19 @@ function applyOrder(state: GameState, cmd: Command): SimEvent[] {
       state.flags.push(`hull:${picked}`);
       log(state, `Research yields the ${HULL_BY_ID[picked]?.className ?? picked} blueprint.`, 'good');
       return [{ type: 'blueprint_acquired', hullId: picked }];
+    }
+
+    case 'help_speedup': {
+      const job = state.jobs.find((j) => j.id === cmd.jobId);
+      if (!job || !HELPABLE_JOBS.has(job.kind)) return reject('no_job', 'That job is already done.');
+      if (!Number.isInteger(cmd.pct) || !Number.isInteger(cmd.minSeconds) || cmd.pct < 0 || cmd.minSeconds < 0) return reject('bad_help', 'Bad help.');
+      const left = job.dueAt - state.time;
+      if (left <= 1) return reject('no_job', 'That job is already done.');
+      const cut = Math.min(left - 1, Math.max(cmd.minSeconds, Math.floor((left * cmd.pct) / 100)));
+      job.dueAt -= cut;
+      state.jobs.sort((a, b) => a.dueAt - b.dueAt || a.id - b.id);
+      log(state, `An ally's help takes ${Math.round(cut / 60)} min off ${jobLabel(state, job)}.`, 'good');
+      return [];
     }
 
     case 'transfer_in':

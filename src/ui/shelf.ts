@@ -390,7 +390,22 @@ function renderMember(host: Host, ui: UiState, view: AllianceView): string {
         .join('')}</ol>
     </section>`;
 
-  return `${weekPanel}<div class="ally">
+  const helpRows = view.help.length
+    ? view.help
+        .map(
+          (h) => `<li class="help-row${h.mine ? ' mine' : ''}"><div><b>${esc(h.from)}${h.mine ? ' (you)' : ''}</b><span>${esc(h.what)}</span></div>
+            <i class="help-count" title="${h.helps} of ${h.max} helps">${h.helps}/${h.max}</i>
+            ${h.mine ? '<span class="fine">waiting</span>' : h.helped ? '<span class="chip good">Helped</span>' : `<button class="primary small" data-act="help-give" data-v="${h.id}">Help</button>`}</li>`,
+        )
+        .join('')
+    : '<li class="fine">No one is waiting. Ask for help on any build or refining timer from Overview, Now: each ally can take a minute or more off it.</li>';
+  const canHelp = view.help.filter((h) => !h.mine && !h.helped).length;
+  const helpPanel = `<section class="panel help-panel">
+      <header class="panel-head"><h3>Help each other</h3>${canHelp ? `<button class="primary" data-act="help-all">Help all ${canHelp}</button>` : ''}</header>
+      <ul class="help-list">${helpRows}</ul>
+    </section>`;
+
+  return `${helpPanel}${weekPanel}<div class="ally">
     <div class="place-banner ally-head">${artLayer('locations', 'countinghouse', 'hero-art')}<div class="hero-shade"></div>
       <div class="hero-text"><p class="kicker">Alliance · ${view.members.length} member${view.members.length === 1 ? '' : 's'}</p>
         <h2>${esc(view.name)} <span class="tag big">[${esc(view.tag)}]</span></h2>

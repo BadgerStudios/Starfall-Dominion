@@ -290,6 +290,20 @@ export function renderNeeds(host: Host, ui: UiState): string {
       sig: `alliance:${social.invites.length}`,
     });
   }
+  const wanted = social.helpWanted();
+  if (wanted) {
+    all.unshift({
+      id: 'help',
+      tone: 'go',
+      icon: 'shelf',
+      label: 'Help allies',
+      count: wanted,
+      why: `${wanted} ${wanted === 1 ? 'ally is' : 'allies are'} waiting on a timer. One tap helps them all; each help takes a minute or more off.`,
+      act: 'help-all',
+      v: '',
+      sig: String(wanted),
+    });
+  }
   const list = all.filter((n) => ui.snoozed[n.id] !== n.sig);
   if (!list.length) return '';
   const shown = list.slice(0, 6);
@@ -308,6 +322,8 @@ export function renderNeeds(host: Host, ui: UiState): string {
 
 interface Row {
   at: number;
+  /** Set for timers an alliance may help with. */
+  helpJob?: number;
   icon: string;
   what: string;
   where: string;
@@ -325,20 +341,20 @@ function happening(state: GameState): Row[] {
     switch (job.kind) {
       case 'station_upgrade': {
         const def = STATION_MODULE_BY_KEY[job.moduleKey ?? ''];
-        rows.push({ at: job.dueAt, icon: 'station', what: `${def?.name ?? 'Facility'} to level ${(state.station.modules[job.moduleKey ?? '']?.level ?? 0) + 1}`, where: 'Tallow Station', act: 'open-tab', v: 'station:facilities', verb: 'Open' });
+        rows.push({ at: job.dueAt, icon: 'station', what: `${def?.name ?? 'Facility'} to level ${(state.station.modules[job.moduleKey ?? '']?.level ?? 0) + 1}`, where: 'Tallow Station', act: 'open-tab', v: 'station:facilities', verb: 'Open', helpJob: job.id });
         break;
       }
       case 'ship_built':
-        rows.push({ at: job.dueAt, icon: 'shipyard', what: `${HULL_BY_ID[job.hullId ?? '']?.name ?? 'Hull'} on the slip`, where: 'Shipyard', act: 'drawer', v: 'shipyard', verb: 'Open' });
+        rows.push({ at: job.dueAt, icon: 'shipyard', what: `${HULL_BY_ID[job.hullId ?? '']?.name ?? 'Hull'} on the slip`, where: 'Shipyard', act: 'drawer', v: 'shipyard', verb: 'Open', helpJob: job.id });
         break;
       case 'wreck_restored':
-        rows.push({ at: job.dueAt, icon: 'shipyard', what: `Restoring ${WRECK_BY_ID[job.wreckId ?? '']?.name ?? 'a wreck'}`, where: 'Shipyard', act: 'open-tab', v: 'shipyard:wrecks', verb: 'Open' });
+        rows.push({ at: job.dueAt, icon: 'shipyard', what: `Restoring ${WRECK_BY_ID[job.wreckId ?? '']?.name ?? 'a wreck'}`, where: 'Shipyard', act: 'open-tab', v: 'shipyard:wrecks', verb: 'Open', helpJob: job.id });
         break;
       case 'refine_done':
-        rows.push({ at: job.dueAt, icon: 'refit', what: `Refining ${job.count ?? ''} ${job.refined ?? ''}`.trim(), where: 'Refinery', act: 'open-tab', v: 'station:production', verb: 'Open' });
+        rows.push({ at: job.dueAt, icon: 'refit', what: `Refining ${job.count ?? ''} ${job.refined ?? ''}`.trim(), where: 'Refinery', act: 'open-tab', v: 'station:production', verb: 'Open', helpJob: job.id });
         break;
       case 'parts_done':
-        rows.push({ at: job.dueAt, icon: 'refit', what: `Fabricating ${job.count ?? ''} hull components`, where: 'Fabricator', act: 'open-tab', v: 'station:production', verb: 'Open' });
+        rows.push({ at: job.dueAt, icon: 'refit', what: `Fabricating ${job.count ?? ''} hull components`, where: 'Fabricator', act: 'open-tab', v: 'station:production', verb: 'Open', helpJob: job.id });
         break;
       case 'reclaim_done':
         rows.push({ at: job.dueAt, icon: 'station', what: `Reclaiming ${nodeName(job.node ?? '')}`, where: nodeName(job.node ?? ''), act: 'focus-node', v: job.node, verb: 'Show' });
@@ -386,11 +402,12 @@ function nowTab(host: Host, ui: UiState): string {
     : '<li class="empty">Nothing needs you. Every ship has orders and nothing is waiting.</li>';
 
   const jobs = happening(state);
+  const inAlliance = host.online().signedIn && host.social.alliance !== null;
   const jobRows = jobs.length
     ? jobs
         .map(
           (r) => `<tr><td>${icon(r.icon, 16)}</td><td>${esc(r.what)}</td><td class="dim">${esc(r.where)}</td><td class="num">${duration(Math.max(0, r.at - state.time))}</td>
-            <td>${r.act ? `<button class="small" data-act="${r.act}" data-v="${esc(r.v ?? '')}">${r.verb ?? 'Go'}</button>` : ''}</td></tr>`,
+            <td>${inAlliance && r.helpJob && r.at - state.time > 120 ? `<button class="small quiet" data-act="help-ask" data-v="${r.helpJob}" title="Allies can each take a minute or more off this">Ask alliance</button>` : ''}${r.act ? `<button class="small" data-act="${r.act}" data-v="${esc(r.v ?? '')}">${r.verb ?? 'Go'}</button>` : ''}</td></tr>`,
         )
         .join('')
     : '<tr><td colspan="5" class="none">Nothing under way: no builds, refining, travel or work in progress.</td></tr>';

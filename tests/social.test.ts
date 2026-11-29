@@ -13,6 +13,7 @@ import {
   MARKET_FEE_PCT,
   ORDERS_PER_ACCOUNT,
   Social,
+  HELP_MAX,
   WEEK_TIERS,
   deliveredUnits,
 } from '../server/social';
@@ -395,6 +396,48 @@ describe('alliances', () => {
 });
 
 /* --------------------------------------------------------------- market */
+
+describe('alliance help', () => {
+  it('shortens an ally timer once per helper, never your own, and closes when done', () => {
+    const { social, world, clock } = setup();
+    const a = join(world, 'Builder');
+    const b = join(world, 'Helper');
+    const c = join(world, 'Outsider');
+    ok(social.createAlliance(a, 'Yard Hands', 'YARD'));
+    ok(social.invite(a, 'helper'));
+    ok(social.accept(b, ok(social.alliance(a)).alliance!.id));
+
+    const up = world.command(a, { type: 'upgrade_station', moduleKey: 'warehouse' });
+    expect(up.ok).toBe(true);
+    const job = stateOf(world, a).jobs.find((j) => j.kind === 'station_upgrade')!;
+    expect(job).toBeTruthy();
+    expect(status(social.askHelp(a, 999_999))).toBe(404);
+    expect(status(social.askHelp(c, job.id))).toBe(403);
+    const req = ok(social.askHelp(a, job.id));
+    expect(req.what).toContain('Warehouse');
+    expect(status(social.askHelp(a, job.id))).toBe(409);
+    expect(ok(social.alliance(b)).alliance!.help.map((h) => h.id)).toEqual([req.id]);
+
+    expect(status(social.giveHelp(a, req.id))).toBe(400);
+    expect(status(social.giveHelp(c, req.id))).toBe(403);
+    const before = stateOf(world, a).jobs.find((j) => j.id === job.id)!.dueAt;
+    ok(social.giveHelp(b, req.id));
+    const after = stateOf(world, a).jobs.find((j) => j.id === job.id)!.dueAt;
+    expect(after).toBeLessThan(before);
+    expect(before - after).toBeGreaterThanOrEqual(60);
+    expect(status(social.giveHelp(b, req.id))).toBe(409);
+    expect(ok(social.alliance(b)).alliance!.help[0]).toMatchObject({ helps: 1, max: HELP_MAX, helped: true, mine: false });
+    expect(ok(social.helpAll(b)).count).toBe(0);
+
+    // Once the job is done the request closes on its own.
+    clock.now += 24 * 3600_000;
+    expect(ok(social.alliance(a)).alliance!.help).toEqual([]);
+  });
+
+  it('is never accepted from a client', () => {
+    expect(sanitizeCommand({ type: 'help_speedup', jobId: 1, pct: 100, minSeconds: 999999 })).toBeNull();
+  });
+});
 
 describe('weekly alliance goal', () => {
   it('counts ore delivered since each member was first seen this week, and resets the next week', () => {

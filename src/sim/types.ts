@@ -431,6 +431,11 @@ export type Command =
    * when kind is 'module' and is otherwise absent.
    */
   | { type: 'transfer_in'; kind: TransferKind; id?: string; amount: number }
+  /**
+   * Server-issued: an ally's help shortens one timed job by `pct` percent of
+   * what is left, at least `minSeconds`. Never accepted from a client.
+   */
+  | { type: 'help_speedup'; jobId: number; pct: number; minSeconds: number }
   | { type: 'transfer_out'; kind: TransferKind; id?: string; amount: number };
 
 export type SimEvent =

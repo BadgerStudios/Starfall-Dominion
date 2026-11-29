@@ -29,6 +29,7 @@ import type { Account, Clock, Result, Store, World } from './world';
 
 /* ------------------------------------------------------------------- rows */
 
+import { HELPABLE_JOBS, jobLabel } from '../src/sim/engine';
 export interface ChatRow {
   id: number;
   channel: string;
@@ -113,6 +114,25 @@ export interface TradeRow {
   price: number;
 }
 
+/** A member's request for help on one timed job, and who has helped. */
+export interface HelpRow {
+  id: number;
+  allianceId: number;
+  accountId: number;
+  jobId: number;
+  what: string;
+  createdAt: number;
+  helpers: number[];
+  status: 'open' | 'done';
+}
+
+/** Most helps one request takes, each cutting 3% of what is left (at least a minute). */
+export const HELP_MAX = 10;
+export const HELP_PCT = 3;
+export const HELP_MIN_SECONDS = 60;
+/** Most open requests a member may have at once. */
+export const HELP_OPEN_MAX = 5;
+
 /** Persistence the shared layer needs. `Store` in world.ts extends it. */
 export interface SocialStore {
   /** Run `fn` atomically: everything it writes is kept or none of it is. */
@@ -162,6 +182,10 @@ export interface SocialStore {
   ordersOpen(): OrderRow[];
   ordersByBuyer(accountId: number): OrderRow[];
   tradeInsert(row: Omit<TradeRow, 'id'>): void;
+  helpInsert(row: Omit<HelpRow, 'id'>): HelpRow;
+  helpById(id: number): HelpRow | undefined;
+  helpUpdate(row: HelpRow): void;
+  helpsOpen(allianceId: number): HelpRow[];
   /** A member's delivered-units total when the alliance's week began for them. */
   weekBaseline(allianceId: number, week: number, accountId: number): number | undefined;
   setWeekBaseline(allianceId: number, week: number, accountId: number, units: number): void;
@@ -273,6 +297,20 @@ export interface AllianceView {
   pending: string[];
   /** The shared weekly goal: ore delivered to Tallow by every member since the week began. */
   week: WeekView;
+  /** Members' timers waiting for help. */
+  help: HelpView[];
+}
+
+export interface HelpView {
+  id: number;
+  from: string;
+  what: string;
+  helps: number;
+  max: number;
+  /** The viewer asked for this one. */
+  mine: boolean;
+  /** The viewer has already helped it. */
+  helped: boolean;
 }
 
 export interface WeekView {
@@ -599,7 +637,88 @@ export class Social {
         .sort((a, b) => a.joinedAt - b.joinedAt),
       pending: officer ? this.store.invitesOf(alliance.id).map((i) => this.nameOf(i.accountId)) : [],
       week: this.week(alliance),
+      help: this.store.helpsOpen(alliance.id).map((h) => ({
+        id: h.id,
+        from: this.nameOf(h.accountId),
+        what: h.what,
+        helps: h.helpers.length,
+        max: HELP_MAX,
+        mine: h.accountId === member.accountId,
+        helped: h.helpers.includes(member.accountId),
+      })),
     };
+  }
+
+  /* ---------------------------------------------------------- alliance help */
+
+  /** Close requests whose job has finished or left the campaign. */
+  private pruneHelp(allianceId: number): void {
+    for (const h of this.store.helpsOpen(allianceId)) {
+      const s = this.world.peek(h.accountId);
+      const live = s?.jobs.find((j) => j.id === h.jobId);
+      const now = this.world.projectedTime(h.accountId) ?? 0;
+      if (!live || live.dueAt <= now || h.helpers.length >= HELP_MAX || !this.store.memberByAccount(h.accountId) || this.store.memberByAccount(h.accountId)?.allianceId !== allianceId) {
+        this.store.helpUpdate({ ...h, status: 'done' });
+      }
+    }
+  }
+
+  /** Ask the alliance to help one timed job along. */
+  askHelp(token: unknown, jobId: unknown): Result<HelpView> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const account = auth.value;
+    if (!isInt(jobId, 1, 2 ** 31)) return fail(400, 'Which job?');
+    const own = this.membership(account.id);
+    if (!own) return fail(403, 'Join an alliance first.');
+    const state = this.world.peek(account.id);
+    const job = state?.jobs.find((j) => j.id === jobId);
+    if (!state || !job || !HELPABLE_JOBS.has(job.kind) || job.dueAt <= state.time) return fail(404, 'That job is not one allies can help with, or it is done.');
+    this.pruneHelp(own.alliance.id);
+    const open = this.store.helpsOpen(own.alliance.id).filter((h) => h.accountId === account.id);
+    if (open.some((h) => h.jobId === jobId)) return fail(409, 'You have already asked for help with that.');
+    if (open.length >= HELP_OPEN_MAX) return fail(409, `At most ${HELP_OPEN_MAX} requests at once.`);
+    const row = this.store.helpInsert({ allianceId: own.alliance.id, accountId: account.id, jobId, what: jobLabel(state, job), createdAt: this.clock(), helpers: [], status: 'open' });
+    this.store.audit({ at: this.clock(), accountId: account.id, type: 'help_ask', accepted: true, detail: `${row.id}:${jobId}` });
+    return { ok: true, value: { id: row.id, from: account.name, what: row.what, helps: 0, max: HELP_MAX, mine: true, helped: false } };
+  }
+
+  /** Help one request: it shortens the asker's job at once. */
+  giveHelp(token: unknown, requestId: unknown): Result<{ helped: string; what: string }> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const account = auth.value;
+    if (!isInt(requestId, 1, 2 ** 31)) return fail(400, 'Which request?');
+    const own = this.membership(account.id);
+    if (!own) return fail(403, 'Join an alliance first.');
+    const h = this.store.helpById(requestId);
+    if (!h || h.status !== 'open' || h.allianceId !== own.alliance.id) return fail(404, 'That request is closed.');
+    if (h.accountId === account.id) return fail(400, 'Allies help you; you cannot help yourself.');
+    if (h.helpers.includes(account.id)) return fail(409, 'You have already helped with that.');
+    const r = this.world.serverCommand(h.accountId, { type: 'help_speedup', jobId: h.jobId, pct: HELP_PCT, minSeconds: HELP_MIN_SECONDS });
+    if (!r.ok) {
+      this.store.helpUpdate({ ...h, status: 'done' });
+      return fail(410, 'That job finished before your help arrived.');
+    }
+    const helpers = [...h.helpers, account.id];
+    this.store.helpUpdate({ ...h, helpers, status: helpers.length >= HELP_MAX ? 'done' : 'open' });
+    this.store.audit({ at: this.clock(), accountId: account.id, type: 'help_give', accepted: true, detail: String(h.id) });
+    return { ok: true, value: { helped: this.nameOf(h.accountId), what: h.what } };
+  }
+
+  /** One tap: help every open request the player can. */
+  helpAll(token: unknown): Result<{ count: number }> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const own = this.membership(auth.value.id);
+    if (!own) return fail(403, 'Join an alliance first.');
+    this.pruneHelp(own.alliance.id);
+    let count = 0;
+    for (const h of this.store.helpsOpen(own.alliance.id)) {
+      if (h.accountId === auth.value.id || h.helpers.includes(auth.value.id)) continue;
+      if (this.giveHelp(token, h.id).ok) count += 1;
+    }
+    return { ok: true, value: { count } };
   }
 
   /** The caller's alliance, if any, and the invitations waiting for them. */
@@ -612,6 +731,7 @@ export class Social {
       const a = this.store.allianceById(i.allianceId);
       if (a) invites.push({ allianceId: a.id, name: a.name, tag: a.tag, from: this.nameOf(i.invitedBy), members: this.store.membersOf(a.id).length });
     }
+    if (own) this.pruneHelp(own.alliance.id);
     return { ok: true, value: { alliance: own ? this.view(own.alliance, own.member) : null, invites } };
   }
 

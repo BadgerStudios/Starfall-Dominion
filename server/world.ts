@@ -17,7 +17,7 @@ import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
 import { FORMATIONS, RESOURCES, SLOTS } from '../src/sim/types';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow, ProfileStore } from './profiles';
-import type { AllianceRow, ChatRow, GoodKind, InviteRow, ListingRow, MemberRow, OrderRow, SocialStore, TradeRow } from './social';
+import type { AllianceRow, ChatRow, GoodKind, HelpRow, InviteRow, ListingRow, MemberRow, OrderRow, SocialStore, TradeRow } from './social';
 
 export interface Account {
   id: number;
@@ -381,6 +381,28 @@ export class World {
     return { ok: true, value: [...live.events, ...events] };
   }
 
+  /** A stored campaign's clock as it would read now, without running it forward. */
+  projectedTime(accountId: number): number | undefined {
+    const account = this.store.accountById(accountId);
+    const state = this.load(accountId);
+    if (!account || !state) return undefined;
+    return state.time + Math.min(MAX_OFFLINE_SECONDS, Math.max(0, Math.floor((this.clock() - account.lastSeen) / 1000)));
+  }
+
+  /** Run a server-issued command (help from an ally) on a campaign, brought to the present first. */
+  serverCommand(accountId: number, cmd: Extract<Command, { type: 'help_speedup' }>): Result<SimEvent[]> {
+    const account = this.store.accountById(accountId);
+    if (!account) return fail(404, 'No such player.');
+    const live = this.present(account);
+    if (!live) return fail(500, 'Campaign not found.');
+    const events = dispatch(live.state, cmd);
+    const rejected = events.find((e) => e.type === 'rejected');
+    this.store.saveState(account.id, live.state);
+    this.store.audit({ at: this.clock(), accountId: account.id, type: cmd.type, accepted: !rejected, detail: String(cmd.jobId) });
+    if (rejected && rejected.type === 'rejected') return fail(409, rejected.message);
+    return { ok: true, value: events };
+  }
+
   private allow(accountId: number, count = 1): boolean {
     const now = this.clock();
     const bucket = this.buckets.get(accountId) ?? { tokens: RATE_BURST, at: now };
@@ -548,6 +570,7 @@ export class MemoryStore implements Store {
   private orders: OrderRow[] = [];
   private trades: TradeRow[] = [];
   private weekBases = new Map<string, number>();
+  private helps: HelpRow[] = [];
   private sink = 0;
   private profiles: ProfileRow[] = [];
   private friendRequests: FriendRequestRow[] = [];
@@ -574,6 +597,7 @@ export class MemoryStore implements Store {
       orders: structuredClone(this.orders),
       trades: structuredClone(this.trades),
       weekBases: new Map(this.weekBases),
+      helps: structuredClone(this.helps),
       sink: this.sink,
       profiles: structuredClone(this.profiles),
       friendRequests: structuredClone(this.friendRequests),
@@ -595,6 +619,7 @@ export class MemoryStore implements Store {
       this.orders = snap.orders;
       this.trades = snap.trades;
       this.weekBases = snap.weekBases;
+      this.helps = snap.helps;
       this.sink = snap.sink;
       this.profiles = snap.profiles;
       this.friendRequests = snap.friendRequests;
@@ -753,6 +778,22 @@ export class MemoryStore implements Store {
   }
   weekBaseline(allianceId: number, week: number, accountId: number): number | undefined {
     return this.weekBases.get(`${allianceId}:${week}:${accountId}`);
+  }
+  helpInsert(row: Omit<HelpRow, 'id'>): HelpRow {
+    const full = { ...row, id: (this.helps[this.helps.length - 1]?.id ?? 0) + 1 };
+    this.helps.push(full);
+    return structuredClone(full);
+  }
+  helpById(id: number): HelpRow | undefined {
+    const h = this.helps.find((r) => r.id === id);
+    return h ? structuredClone(h) : undefined;
+  }
+  helpUpdate(row: HelpRow): void {
+    const i = this.helps.findIndex((h) => h.id === row.id);
+    if (i >= 0) this.helps[i] = structuredClone(row);
+  }
+  helpsOpen(allianceId: number): HelpRow[] {
+    return this.helps.filter((h) => h.allianceId === allianceId && h.status === 'open').map((h) => structuredClone(h));
   }
   setWeekBaseline(allianceId: number, week: number, accountId: number, units: number): void {
     this.weekBases.set(`${allianceId}:${week}:${accountId}`, units);
