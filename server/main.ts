@@ -51,6 +51,18 @@ const SIGNUPS = Math.floor(Number(process.env['SIGNUPS_PER_HOUR'] ?? 0)) || unde
 const TRUST_PROXY = process.env['TRUST_PROXY'] === '1';
 const TLS_CERT = process.env['TLS_CERT'] ?? '';
 const TLS_KEY = process.env['TLS_KEY'] ?? '';
+/**
+ * A second listener on 127.0.0.1 only, for the server control panel on this
+ * machine. Requests on it are trusted for /admin without a token. Never route
+ * a tunnel or proxy at it; it is bound to loopback so nothing else can reach it.
+ */
+const ADMIN_PORT = Math.floor(Number(process.env['ADMIN_PORT'] ?? 0)) || 0;
+const STARTED = Date.now();
+
+/** One timestamped line on the console, which the control panel shows live. */
+function logLine(tag: string, text: string): void {
+  console.log(`${new Date().toISOString()} [${tag}] ${text}`);
+}
 const MAX_BODY = 4096;
 
 /* ------------------------------------------------------------ sqlite store */
@@ -768,7 +780,10 @@ function bearer(req: IncomingMessage): string {
   return header.startsWith('Bearer ') ? header.slice(7) : '';
 }
 
+const LOCAL_ADMIN = Symbol('localAdmin');
+
 function isAdmin(req: IncomingMessage): boolean {
+  if ((req as IncomingMessage & { [LOCAL_ADMIN]?: boolean })[LOCAL_ADMIN] === true) return true;
   if (!ADMIN_TOKEN) return false;
   const given = Buffer.from(bearer(req));
   const want = Buffer.from(ADMIN_TOKEN);
@@ -925,7 +940,9 @@ const handler: RequestListener = (req, res) => {
     if (req.method === 'POST' && (path === '/api/register' || path === '/api/login')) {
       const body = await readJson(req);
       if (!body) return send(res, 400, { error: 'Bad request.' });
-      return reply(res, path === '/api/register' ? world.register(body['name'], body['password'], address) : world.login(body['name'], body['password']));
+      const result = path === '/api/register' ? world.register(body['name'], body['password'], address) : world.login(body['name'], body['password']);
+      logLine(path === '/api/register' ? 'signup' : 'login', `${String(body['name'] ?? '').slice(0, 20)} ${result.ok ? 'ok' : `refused (${result.error})`}`);
+      return reply(res, result);
     }
     if (req.method === 'GET' && path === '/api/state') return reply(res, world.state(bearer(req)));
     if (req.method === 'POST' && path === '/api/command') {
@@ -1031,15 +1048,60 @@ const handler: RequestListener = (req, res) => {
       const raw = await readRaw(req);
       if (raw === null) return send(res, 400, { error: 'Bad request.' });
       const sig = req.headers['stripe-signature'];
-      return reply(res, shop.webhook(raw, Array.isArray(sig) ? (sig[0] ?? '') : (sig ?? '')));
+      const hooked = shop.webhook(raw, Array.isArray(sig) ? (sig[0] ?? '') : (sig ?? ''));
+      logLine('payment', hooked.ok ? hooked.value.handled : `refused: ${hooked.error}`);
+      return reply(res, hooked);
     }
 
     if (path.startsWith('/admin/')) {
       if (!isAdmin(req)) return send(res, 404, { error: 'Not found.' });
       if (req.method === 'GET' && path === '/admin/payments') return send(res, 200, shop.recent(Number(url.searchParams.get('limit') ?? 50)));
+      if (req.method === 'GET' && path === '/admin/stats') {
+        const accounts = store.allAccounts();
+        const now = Date.now();
+        const mem = process.memoryUsage();
+        return send(res, 200, {
+          uptime: Math.floor((now - STARTED) / 1000),
+          rssMb: Math.round(mem.rss / 1048576),
+          heapMb: Math.round(mem.heapUsed / 1048576),
+          accounts: accounts.length,
+          cap: MAX_ACCOUNTS,
+          online: accounts.filter((a) => now - a.lastSeen < 3 * 60_000).map((a) => a.name),
+          banned: accounts.filter((a) => (a as { banned?: boolean }).banned).length,
+          payments: shop.enabled(),
+          node: process.version,
+        });
+      }
+      if (req.method === 'GET' && path === '/admin/chat') {
+        const ch = url.searchParams.get('channel') ?? 'shelf';
+        return send(res, 200, store.chatSince(ch, Math.max(0, Number(url.searchParams.get('since') ?? 0)), 200));
+      }
+      if (req.method === 'GET' && path === '/admin/reports') {
+        return send(
+          res,
+          200,
+          world
+            .auditTail(500)
+            .filter((r) => r.type === 'report')
+            .map((r) => {
+              const [id, name, ...why] = r.detail.split(':');
+              return { at: r.at, by: store.accountById(r.accountId)?.name ?? `#${r.accountId}`, targetId: Number(id), target: name, reason: why.join(':') };
+            }),
+        );
+      }
+      if (req.method === 'POST' && path === '/admin/announce') {
+        const body = await readJson(req);
+        const text = String(body?.['text'] ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 240);
+        if (!text) return send(res, 400, { error: 'Say something.' });
+        const row = store.chatInsert({ channel: 'shelf', at: Date.now(), accountId: 0, name: 'tallow control', text });
+        logLine('admin', `announcement: ${text}`);
+        return send(res, 200, { id: row.id });
+      }
       if (req.method === 'POST' && path === '/admin/grant') {
         const body = await readJson(req);
-        return reply(res, shop.adminGrant(Number(body?.['accountId']), String(body?.['productId'] ?? ''), String(body?.['note'] ?? '')));
+        const granted = shop.adminGrant(Number(body?.['accountId']), String(body?.['productId'] ?? ''), String(body?.['note'] ?? ''));
+        logLine('admin', `grant ${String(body?.['productId'] ?? '')} to #${Number(body?.['accountId'])} ${granted.ok ? 'ok' : granted.error}`);
+        return reply(res, granted);
       }
       if (req.method === 'GET' && path === '/admin/players') return send(res, 200, world.players());
       if (req.method === 'GET' && path === '/admin/economy') return send(res, 200, world.economy());
@@ -1047,11 +1109,15 @@ const handler: RequestListener = (req, res) => {
       if (req.method === 'POST' && (path === '/admin/ban' || path === '/admin/unban')) {
         const body = await readJson(req);
         const id = Number(body?.['accountId']);
-        return send(res, world.setBanned(id, path === '/admin/ban') ? 200 : 404, { ok: true });
+        const done = world.setBanned(id, path === '/admin/ban');
+        logLine('admin', `${path === '/admin/ban' ? 'ban' : 'unban'} #${id} ${done ? 'ok' : 'no such account'}`);
+        return send(res, done ? 200 : 404, { ok: true });
       }
       if (req.method === 'POST' && path === '/admin/mute') {
         const body = await readJson(req);
-        return send(res, social.mute(Number(body?.['accountId']), Number(body?.['minutes'] ?? 60)) ? 200 : 404, { ok: true });
+        const done = social.mute(Number(body?.['accountId']), Number(body?.['minutes'] ?? 60));
+        logLine('admin', `mute #${Number(body?.['accountId'])} for ${Number(body?.['minutes'] ?? 60)} min ${done ? 'ok' : 'refused'}`);
+        return send(res, done ? 200 : 404, { ok: true });
       }
       if (req.method === 'GET' && path === '/admin/alliances') return send(res, 200, social.alliancesAdmin());
       if (req.method === 'GET' && path === '/admin/conservation') return send(res, 200, social.conservation());
@@ -1060,7 +1126,10 @@ const handler: RequestListener = (req, res) => {
 
     if ((req.method === 'GET' || req.method === 'HEAD') && !path.startsWith('/api/') && serveStatic(req, res, path)) return;
     return send(res, 404, { error: 'Not found.' });
-  })().catch(() => send(res, 500, { error: 'Server error.' }));
+  })().catch((e: unknown) => {
+    logLine('error', `${req.method} ${req.url ?? ''}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    send(res, 500, { error: 'Server error.' });
+  });
 };
 
 const tls = TLS_CERT !== '' && TLS_KEY !== '';
@@ -1068,9 +1137,24 @@ const server = tls
   ? createTlsServer({ cert: readFileSync(TLS_CERT), key: readFileSync(TLS_KEY) }, handler)
   : createServer(handler);
 
+if (ADMIN_PORT > 0) {
+  createServer((req, res) => {
+    (req as IncomingMessage & { [LOCAL_ADMIN]?: boolean })[LOCAL_ADMIN] = true;
+    handler(req, res);
+  }).listen(ADMIN_PORT, '127.0.0.1', () => logLine('start', `control panel port 127.0.0.1:${ADMIN_PORT}`));
+}
+
+// A status line every minute for the control panel's feed.
+setInterval(() => {
+  const accounts = store.allAccounts();
+  const now = Date.now();
+  const online = accounts.filter((a) => now - a.lastSeen < 3 * 60_000).length;
+  logLine('status', `online ${online}, accounts ${accounts.length}, memory ${Math.round(process.memoryUsage().rss / 1048576)} MB`);
+}, 60_000).unref();
+
 server.listen(PORT, () => {
   console.log(
-    `Starfall server on :${PORT} (${tls ? 'HTTPS' : 'plain HTTP'}), data ${DATA_FILE}, admin ${ADMIN_TOKEN ? 'on' : 'off'}, ` +
+    `${new Date().toISOString()} [start] Starfall server on :${PORT} (${tls ? 'HTTPS' : 'plain HTTP'}), data ${DATA_FILE}, admin ${ADMIN_TOKEN ? 'on' : 'off'}, ` +
       `client ${clientHtml ? 'served' : 'not found'}, accounts ${MAX_ACCOUNTS > 0 ? `capped at ${MAX_ACCOUNTS}` : 'uncapped'}, proxy headers ${TRUST_PROXY ? 'trusted' : 'ignored'}`,
   );
 });

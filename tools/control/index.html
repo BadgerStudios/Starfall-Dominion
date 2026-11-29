@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+<title>Starfall Server Control</title>
+<style>
+  :root {
+    --void: #04060a; --ink: #0b121a; --ink2: #111b25; --rule: rgba(236, 228, 210, 0.11); --rule2: rgba(236, 228, 210, 0.24);
+    --text: #ece4d2; --dim: #aaa594; --faint: #757265; --brass: #c9a35c; --brass2: #ecca86; --signal: #6fd6e6; --rust: #e3714e; --green: #86c9a2;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--void); color: var(--text); font: 14px/1.45 'Segoe UI', system-ui, sans-serif; }
+  button { font: 600 13px 'Segoe UI', system-ui, sans-serif; color: var(--text); background: var(--ink2); border: 1px solid var(--rule2); border-radius: 4px; padding: 7px 12px; cursor: pointer; }
+  button:hover { border-color: var(--brass); }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.go { background: #1d3a2a; border-color: var(--green); }
+  button.stop { background: #3a1d17; border-color: var(--rust); }
+  button.warn { border-color: var(--brass); color: var(--brass2); }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  input, select, textarea { font: 14px 'Segoe UI', system-ui, sans-serif; color: var(--text); background: #070b10; border: 1px solid var(--rule2); border-radius: 4px; padding: 6px 9px; }
+  .app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 16px; border-bottom: 1px solid var(--rule); background: linear-gradient(180deg, #0f1720, #080c12); }
+  header h1 { margin: 0 8px 0 0; font: 400 20px Georgia, serif; color: var(--brass2); letter-spacing: 0.02em; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--rule2); font-weight: 600; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
+  .ok .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .bad .dot { background: var(--rust); box-shadow: 0 0 8px var(--rust); }
+  .meta { color: var(--dim); font-size: 13px; }
+  .meta b { color: var(--text); }
+  .spacer { flex: 1; }
+  .controls { display: flex; gap: 6px; flex-wrap: wrap; }
+  main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(420px, 1fr); min-height: 0; }
+  .console { display: grid; grid-template-rows: auto 1fr; min-height: 0; border-right: 1px solid var(--rule); }
+  .console-bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--rule); }
+  .console-bar input { flex: 1; }
+  #log { margin: 0; padding: 10px 12px; overflow-y: auto; font: 12.5px/1.5 Consolas, 'Cascadia Mono', monospace; white-space: pre-wrap; word-break: break-word; }
+  #log .l { color: var(--dim); }
+  #log .t-error { color: var(--rust); }
+  #log .t-admin, #log .t-watchdog { color: var(--brass2); }
+  #log .t-payment { color: var(--green); }
+  #log .t-login, #log .t-signup { color: var(--signal); }
+  #log .t-start, #log .t-panel, #log .t-public { color: var(--text); }
+  #log .t-status { color: var(--faint); }
+  .side { display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+  nav { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--dim); padding: 8px 10px; }
+  nav button.on { color: var(--brass2); border-bottom-color: var(--brass); }
+  .pane { overflow-y: auto; padding: 14px 16px; }
+  .note { padding: 10px 12px; border: 1px solid var(--rule2); border-left: 3px solid var(--brass); border-radius: 4px; color: var(--dim); background: rgba(201, 163, 92, 0.06); margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--faint); font-weight: 600; font-size: 12px; padding: 6px; border-bottom: 1px solid var(--rule2); position: sticky; top: 0; background: var(--void); }
+  td { padding: 6px; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td .acts { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tag { padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; }
+  .tag.on { background: rgba(134, 201, 162, 0.18); color: var(--green); }
+  .tag.ban { background: rgba(227, 113, 78, 0.2); color: var(--rust); }
+  .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+  .grid2 { display: grid; grid-template-columns: 160px 1fr; gap: 8px 12px; align-items: center; }
+  h3 { margin: 16px 0 8px; font: 600 14px 'Segoe UI'; color: var(--brass2); }
+  .chat .who { color: var(--signal); font-weight: 600; margin-right: 8px; }
+  .chat .when { color: var(--faint); font-size: 12px; margin-right: 8px; }
+  .chat div { padding: 3px 0; border-bottom: 1px solid var(--rule); }
+  .good { color: var(--green); } .badc { color: var(--rust); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Starfall Server Control</h1>
+    <span id="state" class="pill"><i class="dot"></i><span>Checking…</span></span>
+    <span id="public" class="pill"><i class="dot"></i><span>Public address</span></span>
+    <span class="meta" id="meta"></span>
+    <span class="spacer"></span>
+    <div class="controls">
+      <button class="go" id="b-start">Start</button>
+      <button class="stop" id="b-stop">Stop</button>
+      <button id="b-restart">Restart</button>
+      <button class="warn" id="b-take" hidden title="Restart the Starfall server that was started outside the panel, under the panel">Take over</button>
+      <button id="b-backup">Back up now</button>
+      <button class="warn" id="b-deploy" title="Back up, copy the newest build from the working copy, restart">Deploy latest build</button>
+      <button id="b-game">Open game</button>
+      <label class="meta"><input type="checkbox" id="watchdog" /> Watchdog: restart if it goes down</label>
+      <label class="meta"><input type="checkbox" id="autostart" /> Start with the panel</label>
+    </div>
+  </header>
+  <main>
+    <section class="console">
+      <div class="console-bar">
+        <input id="filter" placeholder="Filter the console (e.g. error, admin, login, a player's name)" />
+        <label class="meta"><input type="checkbox" id="follow" checked /> Follow</label>
+        <button class="small" id="b-clear">Clear view</button>
+        <button class="small" id="b-logs">Log folder</button>
+      </div>
+      <pre id="log"></pre>
+    </section>
+    <section class="side">
+      <nav id="tabs">
+        <button data-tab="players" class="on">Players</button>
+        <button data-tab="reports">Reports</button>
+        <button data-tab="chat">Chat</button>
+        <button data-tab="economy">Economy</button>
+        <button data-tab="payments">Payments</button>
+        <button data-tab="audit">Audit</button>
+        <button data-tab="settings">Settings</button>
+      </nav>
+      <div class="pane" id="pane"></div>
+    </section>
+  </main>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const ago = (ms) => { const s = Math.floor((Date.now() - ms) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`; };
+const dur = (s) => (s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`);
+let tab = 'players';
+let last = null;
+const lines = [];
+
+/* ------------------------------------------------------------- console */
+function lineHtml(l) {
+  const m = /\[([a-z]+)\]/.exec(l);
+  return `<div class="l t-${m ? m[1] : 'x'}">${esc(l)}</div>`;
+}
+function paintLog() {
+  const f = $('#filter').value.trim().toLowerCase();
+  const shown = f ? lines.filter((l) => l.toLowerCase().includes(f)) : lines;
+  $('#log').innerHTML = shown.slice(-2000).map(lineHtml).join('');
+  if ($('#follow').checked) $('#log').scrollTop = $('#log').scrollHeight;
+}
+window.control.onLog((more) => {
+  lines.push(...more);
+  if (lines.length > 5000) lines.splice(0, lines.length - 5000);
+  const f = $('#filter').value.trim().toLowerCase();
+  const add = (f ? more.filter((l) => l.toLowerCase().includes(f)) : more).map(lineHtml).join('');
+  if (add) $('#log').insertAdjacentHTML('beforeend', add);
+  if ($('#follow').checked) $('#log').scrollTop = $('#log').scrollHeight;
+});
+$('#filter').addEventListener('input', paintLog);
+$('#b-clear').onclick = () => { lines.length = 0; paintLog(); };
+$('#b-logs').onclick = () => window.control.open('logs');
+
+/* -------------------------------------------------------------- status */
+async function refresh() {
+  const s = await window.control.status();
+  last = s;
+  const st = $('#state');
+  st.className = `pill ${s.running ? 'ok' : 'bad'}`;
+  st.querySelector('span').textContent = s.running ? (s.owned ? 'Running' : 'Running outside the panel') : s.wantedDown ? 'Stopped' : 'Down';
+  const pub = $('#public');
+  pub.className = `pill ${s.publicOk === true ? 'ok' : s.publicOk === false ? 'bad' : ''}`;
+  pub.querySelector('span').textContent = s.publicOk === null ? 'Public: checking' : s.publicOk ? 'Public address up' : 'Public address down';
+  const t = s.stats;
+  $('#meta').innerHTML = t
+    ? `PID <b>${s.pid}</b> · up <b>${dur(t.uptime)}</b> · online <b>${t.online.length}</b> · accounts <b>${t.accounts}${t.cap ? ` / ${t.cap}` : ''}</b> · memory <b>${t.rssMb} MB</b> · payments <b>${t.payments ? 'on' : 'off'}</b>`
+    : s.foreignStarfall
+      ? `A Starfall server (process <b>${s.pid}</b>) is running outside the panel. Press <b>Take over</b> to restart it under the panel for the live console and admin tools.`
+      : s.blocked
+        ? `<span class="badc">Port ${s.config.port} is held by another program (process ${s.pid}). The panel will not touch it; change the game port in Settings.</span>`
+        : s.running ? `PID <b>${s.pid}</b>` : 'Not running';
+  $('#b-start').disabled = s.running || s.blocked;
+  $('#b-stop').disabled = !s.owned;
+  $('#b-restart').disabled = !s.owned && s.running;
+  $('#b-take').hidden = !s.foreignStarfall;
+  $('#watchdog').checked = s.watchdog;
+  $('#autostart').checked = s.config.autoStart !== false;
+}
+setInterval(refresh, 3000);
+refresh();
+
+async function busy(btn, fn) {
+  const b = $(btn);
+  const label = b.textContent;
+  document.querySelectorAll('header button').forEach((x) => (x.disabled = true));
+  b.textContent = `${label}…`;
+  try { await fn(); } finally { b.textContent = label; await refresh(); document.querySelectorAll('header button').forEach((x) => (x.disabled = false)); await refresh(); paintTab(); }
+}
+$('#b-start').onclick = () => busy('#b-start', () => window.control.start());
+$('#b-stop').onclick = () => { if (confirm('Stop the game server? Players are disconnected until it starts again.')) busy('#b-stop', () => window.control.stop()); };
+$('#b-restart').onclick = () => busy('#b-restart', () => window.control.restart());
+$('#b-take').onclick = () => { if (confirm('Restart the running Starfall server under the panel? Players are disconnected for a few seconds.')) busy('#b-take', () => window.control.takeover()); };
+$('#b-backup').onclick = () => busy('#b-backup', () => window.control.backup());
+$('#b-deploy').onclick = () => { if (confirm('Deploy the newest build? This backs up the database, stops the server for a few seconds, copies the build and starts it again.')) busy('#b-deploy', () => window.control.deploy()); };
+$('#b-game').onclick = () => window.control.open('game');
+$('#watchdog').onchange = (e) => window.control.watchdog(e.target.checked);
+$('#autostart').onchange = (e) => window.control.autostart(e.target.checked);
+
+/* ---------------------------------------------------------------- tabs */
+document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b)); paintTab(); }));
+const admin = (method, route, body) => window.control.admin(method, route, body);
+const needAdmin = (r) => r.status === 0 ? '<div class="note">The admin tools talk to the server started by this panel. Press Restart to run the server under the panel, then they work.</div>' : '';
+const PRODUCTS = ['PACK-100', 'PACK-550', 'PACK-1150', 'PACK-2400', 'PACK-6500', 'OFFER-STARTER', 'OFFER-COMMANDER'];
+
+async function paintTab() {
+  const pane = $('#pane');
+  if (tab === 'players') {
+    const [p, s] = await Promise.all([admin('GET', '/admin/players'), admin('GET', '/admin/stats')]);
+    if (p.status !== 200) return void (pane.innerHTML = needAdmin(p) || `<div class="note">${esc(p.json?.error)}</div>`);
+    const online = new Set(s.json?.online ?? []);
+    const rows = p.json.sort((a, b) => Number(online.has(b.name)) - Number(online.has(a.name)) || a.name.localeCompare(b.name));
+    pane.innerHTML = `<div class="row"><input id="psearch" placeholder="Find a player" style="flex:1" /><span class="meta">${online.size} online · ${rows.length} accounts</span></div>
+      <table><thead><tr><th>Player</th><th>#</th><th class="n">Credits</th><th class="n">Ships</th><th>Ledger</th><th>Actions</th></tr></thead><tbody>${rows
+        .map((r) => `<tr data-name="${esc(r.name)}"><td>${esc(r.name)} ${online.has(r.name) ? '<span class="tag on">online</span>' : ''} ${r.banned ? '<span class="tag ban">banned</span>' : ''}</td><td>${r.id}</td><td class="n">${r.credits.toLocaleString()}</td><td class="n">${r.ships}</td><td>${r.balanced ? '<span class="good">ok</span>' : '<span class="badc">check</span>'}</td>
+          <td><div class="acts">${r.banned ? `<button class="small" data-a="unban" data-id="${r.id}">Unban</button>` : `<button class="small" data-a="ban" data-id="${r.id}">Ban</button>`}
+          <button class="small" data-a="mute" data-m="60" data-id="${r.id}">Mute 1h</button><button class="small" data-a="mute" data-m="1440" data-id="${r.id}">24h</button><button class="small" data-a="mute" data-m="0" data-id="${r.id}">Unmute</button>
+          <select data-grant="${r.id}"><option value="">Grant…</option>${PRODUCTS.map((x) => `<option>${x}</option>`).join('')}</select></div></td></tr>`)
+        .join('')}</tbody></table>`;
+    $('#psearch').oninput = (e) => { const q = e.target.value.toLowerCase(); pane.querySelectorAll('tbody tr').forEach((tr) => (tr.style.display = tr.dataset.name.includes(q) ? '' : 'none')); };
+    pane.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = async () => {
+      const id = Number(b.dataset.id);
+      if (b.dataset.a === 'ban' && !confirm('Ban this player? They cannot sign in until unbanned.')) return;
+      if (b.dataset.a === 'mute') await admin('POST', '/admin/mute', { accountId: id, minutes: Number(b.dataset.m) });
+      else await admin('POST', `/admin/${b.dataset.a}`, { accountId: id });
+      paintTab();
+    }));
+    pane.querySelectorAll('select[data-grant]').forEach((sel) => (sel.onchange = async () => {
+      if (!sel.value) return;
+      if (!confirm(`Grant ${sel.value} to player #${sel.dataset.grant}? It is recorded like a payment.`)) { sel.value = ''; return; }
+      const r = await admin('POST', '/admin/grant', { accountId: Number(sel.dataset.grant), productId: sel.value, note: 'panel' });
+      alert(r.status === 200 ? 'Granted.' : `Refused: ${r.json?.error}`);
+      sel.value = '';
+    }));
+  } else if (tab === 'reports') {
+    const r = await admin('GET', '/admin/reports');
+    if (r.status !== 200) return void (pane.innerHTML = needAdmin(r));
+    pane.innerHTML = r.json.length
+      ? `<table><thead><tr><th>When</th><th>Reported</th><th>By</th><th>Reason</th><th></th></tr></thead><tbody>${r.json.slice().reverse()
+          .map((x) => `<tr><td>${ago(x.at)}</td><td><b>${esc(x.target)}</b> #${x.targetId}</td><td>${esc(x.by)}</td><td>${esc(x.reason)}</td><td><div class="acts"><button class="small" data-mute="${x.targetId}">Mute 24h</button><button class="small" data-ban="${x.targetId}">Ban</button></div></td></tr>`).join('')}</tbody></table>`
+      : '<div class="note">No reports. Players report from any profile card in the game.</div>';
+    pane.querySelectorAll('[data-mute]').forEach((b) => (b.onclick = async () => { await admin('POST', '/admin/mute', { accountId: Number(b.dataset.mute), minutes: 1440 }); b.textContent = 'Muted'; }));
+    pane.querySelectorAll('[data-ban]').forEach((b) => (b.onclick = async () => { if (confirm('Ban this player?')) { await admin('POST', '/admin/ban', { accountId: Number(b.dataset.ban) }); b.textContent = 'Banned'; } }));
+  } else if (tab === 'chat') {
+    const r = await admin('GET', '/admin/chat?channel=shelf');
+    if (r.status !== 200) return void (pane.innerHTML = needAdmin(r));
+    pane.innerHTML = `<h3>Announce to everyone</h3><div class="row"><input id="ann" maxlength="240" placeholder="Shown in Shelf chat as Tallow Control" style="flex:1" /><button class="warn" id="b-ann">Announce</button></div>
+      <h3>Shelf chat, newest last</h3><div class="chat">${r.json.slice(-200).map((m) => `<div><span class="when">${new Date(m.at).toLocaleTimeString()}</span><span class="who">${esc(m.name)}</span>${esc(m.text)}</div>`).join('') || '<div class="meta">Quiet.</div>'}</div>`;
+    $('#b-ann').onclick = async () => { const text = $('#ann').value.trim(); if (!text) return; await admin('POST', '/admin/announce', { text }); paintTab(); };
+  } else if (tab === 'economy') {
+    const [e, c] = await Promise.all([admin('GET', '/admin/economy'), admin('GET', '/admin/conservation')]);
+    if (e.status !== 200) return void (pane.innerHTML = needAdmin(e));
+    pane.innerHTML = `<div class="note">${c.json?.ok ? '<b class="good">Conservation holds:</b> every good moved between players is accounted for.' : '<b class="badc">Conservation check failed.</b> Something was created or lost between players: see the lines below.'}</div>
+      <table><thead><tr><th>Account</th><th>Cause</th><th class="n">Created</th><th class="n">Destroyed</th></tr></thead><tbody>${e.json.map((r) => `<tr><td>${esc(r.account)}</td><td>${esc(r.reason)}</td><td class="n">${r.created.toLocaleString()}</td><td class="n">${r.destroyed.toLocaleString()}</td></tr>`).join('')}</tbody></table>
+      ${c.json?.lines ? `<h3>Cross-player goods</h3><table><thead><tr><th>Good</th><th class="n">Sent out by campaigns</th><th class="n">Held by the shared world</th></tr></thead><tbody>${c.json.lines.map((l) => `<tr><td>${esc(l.kind)}</td><td class="n">${l.campaigns}</td><td class="n ${l.campaigns === l.held ? '' : 'badc'}">${l.held}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  } else if (tab === 'payments') {
+    const [p, s] = await Promise.all([admin('GET', '/admin/payments?limit=200'), admin('GET', '/admin/stats')]);
+    if (p.status !== 200) return void (pane.innerHTML = needAdmin(p));
+    pane.innerHTML = `<div class="note">Payments are <b>${s.json?.payments ? 'connected' : 'not connected'}</b>. ${s.json?.payments ? '' : 'Checkout tells players payments are not connected and charges nothing. To connect them, the server needs STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in its environment, and a Stripe webhook pointed at /api/store/webhook.'}</div>
+      ${p.json.length ? `<table><thead><tr><th>When</th><th>Player</th><th>Product</th><th>Status</th><th>Reference</th></tr></thead><tbody>${p.json.map((x) => `<tr><td>${ago(x.at)}</td><td>#${x.accountId}</td><td>${esc(x.product)}</td><td>${esc(x.status)}</td><td>${esc(x.ref)}</td></tr>`).join('')}</tbody></table>` : '<div class="meta">No payments or grants yet.</div>'}`;
+  } else if (tab === 'audit') {
+    const a = await admin('GET', '/admin/audit?limit=300');
+    if (a.status !== 200) return void (pane.innerHTML = needAdmin(a));
+    pane.innerHTML = `<table><thead><tr><th>When</th><th>#</th><th>What</th><th>OK</th><th>Detail</th></tr></thead><tbody>${a.json.map((x) => `<tr><td>${ago(x.at)}</td><td>${x.accountId}</td><td>${esc(x.type)}</td><td>${x.accepted ? '✓' : '<span class="badc">✗</span>'}</td><td>${esc(x.detail)}</td></tr>`).join('')}</tbody></table>`;
+  } else if (tab === 'settings') {
+    const c = last?.config ?? {};
+    pane.innerHTML = `<div class="grid2">
+      <label>Live server folder</label><input id="s-live" value="${esc(c.liveDir)}" />
+      <label>Working copy (for Deploy)</label><input id="s-src" value="${esc(c.sourceDir)}" />
+      <label>Game port</label><input id="s-port" value="${esc(c.port)}" />
+      <label>Panel admin port</label><input id="s-aport" value="${esc(c.adminPort)}" />
+      <label>Account cap</label><input id="s-cap" value="${esc(c.maxAccounts)}" />
+      <label>Public address</label><input id="s-url" value="${esc(c.publicUrl)}" />
+      </div><div class="row"><button class="warn" id="b-save">Save settings</button><button id="b-backups">Backups folder</button><button id="b-data">Data folder</button><button id="b-local">Open local game</button></div>
+      <div class="note">The admin port listens on this computer only (127.0.0.1); never point the tunnel at it. Port and cap changes apply on the next restart.</div>`;
+    $('#b-save').onclick = async () => { await window.control.config({ liveDir: $('#s-live').value, sourceDir: $('#s-src').value, port: $('#s-port').value, adminPort: $('#s-aport').value, maxAccounts: $('#s-cap').value, publicUrl: $('#s-url').value }); refresh(); };
+    $('#b-backups').onclick = () => window.control.open('backups');
+    $('#b-data').onclick = () => window.control.open('data');
+    $('#b-local').onclick = () => window.control.open('local');
+  }
+}
+paintTab();
+setInterval(() => { if (['players', 'chat', 'reports'].includes(tab) && document.activeElement?.tagName !== 'INPUT' && document.activeElement?.tagName !== 'SELECT') paintTab(); }, 15000);
+</script>
+</body>
+</html>

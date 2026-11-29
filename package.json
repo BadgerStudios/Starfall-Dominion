@@ -13,6 +13,7 @@
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android",
     "desktop": "npm run build && electron desktop/main.cjs",
+    "control": "electron tools/control/main.cjs",
     "server:build": "esbuild server/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=server/dist/server.mjs",
     "server": "npm run build && npm run server:build && node server/dist/server.mjs",
     "loadtest": "npm run server:build && node scripts/loadtest.mjs"
