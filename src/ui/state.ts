@@ -2,7 +2,7 @@ import type { PickTarget } from '../render/systemView';
 import type { Command, GameState, Point, SimEvent, SlotId } from '../sim/types';
 import type { ArtGroup } from './art';
 
-export type DrawerId = 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger';
+export type DrawerId = 'fleet' | 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger';
 
 export interface ModalSpec {
   title: string;
@@ -50,6 +50,14 @@ export interface UiState {
   mission: string | null;
   /** Refit: slot whose components the inventory is filtered to. */
   refitSlot: SlotId | null;
+  /** Fleet shown in the Fleet screen's detail pane. */
+  fleet: number | null;
+  /** Fleet groups collapsed in the Fleet panel; 0 is the unassigned group. */
+  folded: number[];
+  /** Fleet whose name is being edited inline, if any. */
+  renaming: number | null;
+  /** Ship whose "Assign to" picker is open on the Ships tab. */
+  assignPick: number | null;
 }
 
 export interface SceneCursor {

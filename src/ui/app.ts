@@ -17,15 +17,16 @@ import {
 } from '../content';
 import type { SceneLine } from '../content/types';
 import type { PickTarget } from '../render/systemView';
-import { inBounds, nodePoint, shipPoint, trustCount } from '../sim/rules';
+import { fleetById, nodePoint, shipPoint, spreadPoint, trustCount } from '../sim/rules';
 import type { Command, Point, ResourceId, SimEvent, SlotId } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
 import { renderContext, selectedMovers } from './context';
 import { artLayer, missionPlace, portraitLayer } from './art';
 import { SCREENS, renderDrawer, rewardList } from './drawers';
+import { fleetsOf, nextFleetName, renderFleetPanel, selectedFleet, selectionIds } from './fleets';
 import { esc, num } from './format';
 import { morph } from './morph';
-import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderRoster, renderTicker, renderTopbar } from './panels';
+import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import type { DrawerId, Host, ModalSpec, UiState } from './state';
 
 type RegionId =
@@ -42,9 +43,6 @@ type RegionId =
   | 'title';
 
 const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'title'];
-
-/** Spacing between ships of a group sent to one point in open space. */
-const GROUP_SPREAD = 7;
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -77,6 +75,10 @@ export class Ui {
     tabs: {},
     mission: null,
     refitSlot: null,
+    fleet: null,
+    folded: [],
+    renaming: null,
+    assignPick: null,
   };
 
   private readonly regions = new Map<RegionId, HTMLElement>();
@@ -151,7 +153,7 @@ export class Ui {
     this.paint('topbar', renderTopbar(host));
     this.paint('rail', renderRail(host, ui));
     this.paint('title', ui.title ? this.titleHtml() : '');
-    this.paint('roster', renderRoster(host, ui));
+    this.paint('roster', renderFleetPanel(host, ui));
     this.paint('inspector', renderInspector(host, ui));
     this.paint('hint', renderHint(host));
     this.paint('ticker', renderTicker(host));
@@ -528,6 +530,18 @@ export class Ui {
           this.toast(`Bought ${num(e.amount)} ${e.resource} for ${num(e.credits)} credits.`, 'info');
           play('confirm');
           break;
+        case 'fleet_ordered': {
+          const fleet = fleetById(state, e.fleetId);
+          if (e.skipped > 0 && fleet) {
+            const verb = e.order === 'move' ? 'moved' : e.order === 'stop' ? 'stopped' : e.order === 'engage' ? 'committed' : 'stood down';
+            this.toast(`${fleet.name}: ${e.sent} ${verb}, ${e.skipped} ${e.skipped === 1 ? 'was' : 'were'} not able to.`, 'info');
+          }
+          break;
+        }
+        case 'fleet_changed':
+          if (e.change === 'disbanded' && this.ui.fleet === e.fleetId) this.ui.fleet = null;
+          if (e.change === 'disbanded' && this.ui.renaming === e.fleetId) this.ui.renaming = null;
+          break;
         case 'reclaim_started':
           this.toast(`${nodeName(e.node)}: crews land for reclamation stage ${e.stage}.`, 'good');
           play('confirm');
@@ -692,9 +706,16 @@ export class Ui {
     const movers = only !== undefined ? state.ships.filter((s) => s.id === only) : groupFor(state, this.ui, to);
     if (!movers.length) return false;
     let sent = 0;
-    for (const ship of movers) {
-      const events = this.send({ type: 'order_travel', shipId: ship.id, to });
-      if (!events.some((e) => e.type === 'rejected')) sent += 1;
+    // A whole fleet selected goes as one order; the rules fan it out.
+    const fleet = only === undefined ? selectedFleet(state, this.ui) : null;
+    if (fleet) {
+      const events = this.send({ type: 'fleet_move', fleetId: fleet.id, to });
+      if (!events.some((e) => e.type === 'rejected')) sent = movers.length;
+    } else {
+      for (const ship of movers) {
+        const events = this.send({ type: 'order_travel', shipId: ship.id, to });
+        if (!events.some((e) => e.type === 'rejected')) sent += 1;
+      }
     }
     if (sent) {
       this.ui.pending = null;
@@ -705,20 +726,20 @@ export class Ui {
   }
 
   /** Send the selection into open space, spreading a group around the point. */
-  private orderToPoint(point: Point): void {
-    const movers = selectedMovers(this.host.state(), this.ui);
+  private orderToPoint(point: Point, fleetId?: number): void {
+    const state = this.host.state();
     let sent = 0;
-    movers.forEach((ship, i) => {
-      const ring = i === 0 ? 0 : GROUP_SPREAD * Math.ceil(i / 6);
-      const angle = (i * Math.PI) / 3;
-      const spot = {
-        x: point.x + Math.round(Math.cos(angle) * ring),
-        y: point.y,
-        z: point.z + Math.round(Math.sin(angle) * ring),
-      };
-      const events = this.send({ type: 'order_move', shipId: ship.id, ...(inBounds(spot) ? spot : point) });
-      if (!events.some((e) => e.type === 'rejected')) sent += 1;
-    });
+    const fleet = fleetId !== undefined ? fleetById(state, fleetId) : selectedFleet(state, this.ui)?.fleet;
+    const id = fleetId ?? selectedFleet(state, this.ui)?.id;
+    if (fleet && id !== undefined) {
+      const events = this.send({ type: 'fleet_move_point', fleetId: id, ...point });
+      if (!events.some((e) => e.type === 'rejected')) sent = fleet.ships.length;
+    } else {
+      selectedMovers(state, this.ui).forEach((ship, i) => {
+        const events = this.send({ type: 'order_move', shipId: ship.id, ...spreadPoint(point, i) });
+        if (!events.some((e) => e.type === 'rejected')) sent += 1;
+      });
+    }
     if (sent) {
       this.ui.pending = null;
       this.host.mark(point);
@@ -729,6 +750,11 @@ export class Ui {
   /** Halt the selection, or one ship, where it is now. */
   private allStop(only?: number): void {
     const state = this.host.state();
+    const fleet = only === undefined ? selectedFleet(state, this.ui) : null;
+    if (fleet) {
+      if (fleet.fleet.ships.some((id) => state.ships.find((s) => s.id === id)?.job.kind === 'travelling')) this.send({ type: 'fleet_stop', fleetId: fleet.id });
+      return;
+    }
     const ships = only !== undefined ? state.ships.filter((s) => s.id === only) : selectedMovers(state, this.ui);
     for (const ship of ships) {
       // An order to the point the ship has reached brings it to a halt there.
@@ -770,6 +796,80 @@ export class Ui {
     }
     this.ui.sheet = 'inspector';
     play('click');
+    this.invalidate();
+  }
+
+  /** Select a whole fleet: the flagship as primary, the rest as its group. */
+  pickFleet(id: number): void {
+    const fleet = fleetById(this.host.state(), id);
+    if (!fleet) return;
+    const primary = fleet.flagship ?? fleet.ships[0] ?? null;
+    if (primary === null) return;
+    this.ui.selectedShip = primary;
+    this.ui.group = fleet.ships.filter((s) => s !== primary);
+    this.ui.selectedNode = null;
+    this.ui.pending = null;
+    this.ui.fleet = id;
+    this.ui.sheet = 'inspector';
+    play('click');
+    this.invalidate();
+  }
+
+  /** Form a fleet from some ships, then open its name for editing. */
+  private formFleet(shipIds: number[]): void {
+    if (!shipIds.length) return;
+    const events = this.send({ type: 'fleet_create', name: nextFleetName(this.host.state()), shipIds });
+    const made = events.find((e) => e.type === 'fleet_changed' && e.change === 'created');
+    if (made?.type === 'fleet_changed') {
+      this.ui.fleet = made.fleetId;
+      this.ui.renaming = made.fleetId;
+      this.ui.assignPick = null;
+      this.ui.folded = this.ui.folded.filter((f) => f !== made.fleetId);
+      this.pickFleet(made.fleetId);
+      this.focusRename();
+      play('confirm');
+    }
+  }
+
+  /** Put the caret in the open rename field once it has been painted. */
+  private focusRename(): void {
+    window.setTimeout(() => {
+      this.render(true);
+      const el = this.root.querySelector<HTMLInputElement>('.rename input');
+      if (el && document.activeElement !== el) {
+        el.focus();
+        el.select();
+      }
+    }, 0);
+  }
+
+  private commitRename(fleetId: number, raw: string): void {
+    const fleet = fleetById(this.host.state(), fleetId);
+    const name = raw.trim();
+    if (fleet && name && name !== fleet.name) {
+      const events = this.send({ type: 'fleet_rename', fleetId, name });
+      if (events.some((e) => e.type === 'rejected')) return;
+    }
+    this.ui.renaming = null;
+    this.invalidate();
+  }
+
+  /** The "Add to fleet" dialog for one ship. */
+  private fleetPickModal(shipId: number): void {
+    const state = this.host.state();
+    const ship = state.ships.find((s) => s.id === shipId);
+    if (!ship) return;
+    const choices = fleetsOf(state)
+      .filter((f) => !f.fleet.ships.includes(shipId))
+      .map((f) => `<button data-act="fleet-assign" data-v="${f.id}" data-s="${shipId}"><b>${esc(f.fleet.name)}</b> <span class="fine">${f.fleet.ships.length} ${f.fleet.ships.length === 1 ? 'ship' : 'ships'}</span></button>`)
+      .join('');
+    this.ui.modal = {
+      kicker: ship.name,
+      title: 'Add to fleet',
+      body: `<div class="pause-list">${choices}<button class="${choices ? '' : 'primary'}" data-act="fleet-new-with" data-s="${shipId}">New fleet with this ship</button></div>
+        <p class="fine">A ship sails with one fleet at a time; joining another moves it. A fleet left with no ships is struck off.</p>`,
+      dismiss: 'Cancel',
+    };
     this.invalidate();
   }
 
@@ -830,7 +930,23 @@ export class Ui {
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement) {
+      // The inline fleet rename field: Enter saves, Escape leaves the name alone.
+      const fleetId = Number(e.target.dataset['fleet']);
+      if (e.target.dataset['fleet'] !== undefined && Number.isInteger(fleetId)) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          this.commitRename(fleetId, e.target.value);
+          this.render(true);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          this.ui.renaming = null;
+          this.invalidate();
+          this.render(true);
+        }
+      }
+      return;
+    }
     if (this.ui.scene) {
       if ((e.key === 'Enter' || e.key === ' ') && this.ui.scene.phase !== 'choice') {
         e.preventDefault();
@@ -1005,6 +1121,96 @@ export class Ui {
         break;
       case 'sheet':
         ui.sheet = ui.sheet === v ? null : (v as 'roster' | 'inspector');
+        break;
+      case 'fleet-select':
+        this.pickFleet(Number(v));
+        break;
+      case 'fleet-detail':
+        ui.fleet = Number(v);
+        ui.drawer = 'fleet';
+        ui.tabs = { ...ui.tabs, fleet: 'fleets' };
+        break;
+      case 'fleet-fold': {
+        const id = Number(v);
+        ui.folded = ui.folded.includes(id) ? ui.folded.filter((f) => f !== id) : [...ui.folded, id];
+        break;
+      }
+      case 'fleet-new':
+        this.formFleet(selectionIds(ui));
+        break;
+      case 'fleet-new-with':
+        ui.modal = null;
+        this.formFleet([Number(target.dataset['s'])]);
+        break;
+      case 'fleet-pick':
+        this.fleetPickModal(shipId);
+        break;
+      case 'fleet-assign': {
+        ui.modal = null;
+        ui.assignPick = null;
+        const events = this.send({ type: 'fleet_assign', fleetId: Number(v), shipId: Number(target.dataset['s']) });
+        if (!events.some((ev) => ev.type === 'rejected')) play('confirm');
+        break;
+      }
+      case 'fleet-assign-pick':
+        ui.assignPick = v ? Number(v) : null;
+        break;
+      case 'fleet-remove':
+        ui.assignPick = null;
+        this.send({ type: 'fleet_remove', shipId });
+        break;
+      case 'fleet-flagship': {
+        const s = Number(target.dataset['s']);
+        if (Number.isInteger(s)) this.send({ type: 'fleet_flagship', fleetId: Number(v), shipId: s });
+        break;
+      }
+      case 'fleet-formation': {
+        const formation = FORMATIONS.find((f) => f === target.dataset['f']);
+        if (formation) this.send({ type: 'fleet_formation', fleetId: Number(v), formation });
+        break;
+      }
+      case 'fleet-disband':
+        if (ui.fleet === Number(v)) ui.fleet = null;
+        this.send({ type: 'fleet_disband', fleetId: Number(v) });
+        break;
+      case 'fleet-rename-start':
+        ui.renaming = Number(v);
+        this.focusRename();
+        break;
+      case 'fleet-rename': {
+        const input = target.closest('.rename')?.querySelector<HTMLInputElement>('input');
+        this.commitRename(Number(v), input?.value ?? '');
+        break;
+      }
+      case 'fleet-rename-cancel':
+        ui.renaming = null;
+        break;
+      case 'fleet-go': {
+        const fleetId = Number(target.dataset['fleet']);
+        const fleet = fleetById(this.host.state(), fleetId);
+        if (fleet && NODE_BY_ID[v]) {
+          const events = this.send({ type: 'fleet_move', fleetId, to: v });
+          if (!events.some((ev) => ev.type === 'rejected')) {
+            ui.pending = null;
+            this.host.mark(nodePoint(v));
+            play('confirm');
+          }
+        }
+        break;
+      }
+      case 'fleet-move-point':
+        this.orderToPoint({ x: Number(target.dataset['x']), y: Number(target.dataset['y']), z: Number(target.dataset['z']) }, Number(target.dataset['fleet']));
+        break;
+      case 'fleet-stop':
+        this.send({ type: 'fleet_stop', fleetId: Number(v) });
+        break;
+      case 'fleet-engage': {
+        const events = this.send({ type: 'fleet_engage', fleetId: Number(v) });
+        if (!events.some((ev) => ev.type === 'rejected')) play('engage');
+        break;
+      }
+      case 'fleet-recall':
+        this.send({ type: 'fleet_recall', fleetId: Number(v) });
         break;
       case 'select-ship':
         this.pickShip(shipId, e.shiftKey || e.ctrlKey || e.metaKey);

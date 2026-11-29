@@ -96,6 +96,10 @@ const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInt
 const isCoord = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 1000;
 const isId = (v: unknown, table: Readonly<Record<string, unknown>>): v is string =>
   typeof v === 'string' && v.length <= 40 && Object.prototype.hasOwnProperty.call(table, v);
+/** A player-written name on the wire. Short; the rules clean and bound it further. */
+const isName = (v: unknown): v is string => typeof v === 'string' && v.length <= 80;
+/** Ships one fleet_create may name. */
+const FLEET_SHIPS_MAX = 64;
 
 /**
  * Rebuild a command from untrusted input, keeping only the fields each order
@@ -175,6 +179,35 @@ export function sanitizeCommand(raw: unknown): Command | null {
     case 'research_blueprint':
       return typeof c['manufacturer'] === 'string' && c['manufacturer'].length <= 40
         ? { type: 'research_blueprint', manufacturer: c['manufacturer'] }
+        : null;
+    case 'fleet_create': {
+      // The rules trim, strip and bound the name; the wire form only has to be a short string.
+      const ids = c['shipIds'];
+      return isName(c['name']) && Array.isArray(ids) && ids.length >= 1 && ids.length <= FLEET_SHIPS_MAX && ids.every((id) => isInt(id))
+        ? { type: 'fleet_create', name: c['name'], shipIds: ids.map((id) => id as number) }
+        : null;
+    }
+    case 'fleet_rename':
+      return isInt(c['fleetId']) && isName(c['name']) ? { type: 'fleet_rename', fleetId: c['fleetId'], name: c['name'] } : null;
+    case 'fleet_assign':
+    case 'fleet_flagship':
+      return isInt(c['fleetId']) && isInt(c['shipId']) ? { type: c['type'], fleetId: c['fleetId'], shipId: c['shipId'] } : null;
+    case 'fleet_remove':
+      return isInt(c['shipId']) ? { type: 'fleet_remove', shipId: c['shipId'] } : null;
+    case 'fleet_formation': {
+      const formation = FORMATIONS.find((f) => f === c['formation']);
+      return isInt(c['fleetId']) && formation ? { type: 'fleet_formation', fleetId: c['fleetId'], formation } : null;
+    }
+    case 'fleet_disband':
+    case 'fleet_stop':
+    case 'fleet_engage':
+    case 'fleet_recall':
+      return isInt(c['fleetId']) ? { type: c['type'], fleetId: c['fleetId'] } : null;
+    case 'fleet_move':
+      return isInt(c['fleetId']) && isId(c['to'], NODE_BY_ID) ? { type: 'fleet_move', fleetId: c['fleetId'], to: c['to'] } : null;
+    case 'fleet_move_point':
+      return isInt(c['fleetId']) && isCoord(c['x']) && isCoord(c['y']) && isCoord(c['z'])
+        ? { type: 'fleet_move_point', fleetId: c['fleetId'], x: c['x'], y: c['y'], z: c['z'] }
         : null;
     default:
       return null;

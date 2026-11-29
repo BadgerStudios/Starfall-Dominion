@@ -17,6 +17,11 @@ const PATHS: Record<string, string> = {
     '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/><path d="M13 7.5h3.5a3.5 3.5 0 013.5 3.5M11 16.5H7.5A3.5 3.5 0 014 13"/>',
   ledger:
     '<path d="M5 4.5h11.5a2.5 2.5 0 012.5 2.5v12.5H7.5A2.5 2.5 0 015 17z"/><path d="M5 17a2.5 2.5 0 012.5-2.5H19"/><path d="M9 8h6M9 11h4"/>',
+  fleet:
+    '<path d="M12 3.5l2.6 5.5v5l-2.6 1.6-2.6-1.6v-5z"/><path d="M5.5 10l2 4v3.5l-2 1.2-2-1.2V14z"/><path d="M18.5 10l2 4v3.5l-2 1.2-2-1.2V14z"/><path d="M9.4 12.5L7.5 14M14.6 12.5l1.9 1.5"/>',
+  flag: '<path d="M6 21V4"/><path d="M6 4.5h11l-2.5 3.5 2.5 3.5H6z" fill="currentColor"/>',
+  'chev-right': '<path d="M9 6l6 6-6 6"/>',
+  'chev-down': '<path d="M6 9l6 6 6-6"/>',
   menu: '<path d="M4 7h10M18 7h2M4 12h3M11 12h9M4 17h12M20 17h0"/><circle cx="16" cy="7" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="18" cy="17" r="1.8"/>',
   pause: '<path d="M8.5 5.5v13M15.5 5.5v13" stroke-width="2.4"/>',
   play: '<path d="M8 5.5l10 6.5-10 6.5z" fill="currentColor"/>',

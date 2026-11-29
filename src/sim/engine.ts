@@ -38,6 +38,15 @@ import {
   MINE_INTERVAL_SECONDS,
   activityBlockers,
   buildSeconds,
+  cleanFleetName,
+  fleetById,
+  fleetIds,
+  fleetLeadAt,
+  fleetOf,
+  fleetShips,
+  spreadPoint,
+  FLEET_NAME_MAX,
+  MAX_FLEETS,
   buyBlockers,
   buyCost,
   incursionSites,
@@ -94,6 +103,8 @@ import {
 import type {
   Command,
   FactionId,
+  FleetOrder,
+  FleetState,
   GameState,
   Job,
   Point,
@@ -116,7 +127,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 9;
+const SCHEMA = 10;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -210,6 +221,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 9 -> 10: named fleets.
  * 8 -> 9: shelf reclamation, incursions, buying stock, level 5 facilities.
  * 7 -> 8: ships may hold in open space.
  * 6 -> 7: refined materials, the Fabricator, hull components on the ledger,
@@ -224,9 +236,16 @@ export function migrate(state: GameState): boolean {
   // 7 -> 8: ships may hold in open space (`at`, SPACE). Nothing to convert.
   if (state.schema === 7) state.schema = 8;
   if (state.schema === 8) migrate8to9(state);
+  if (state.schema === 9) migrate9to10(state);
   if (state.schema !== SCHEMA) return false;
   state.contentVersion = CONTENT_VERSION;
   return true;
+}
+
+function migrate9to10(state: GameState): void {
+  state.fleets ??= {};
+  pruneFleets(state);
+  state.schema = 10;
 }
 
 function migrate8to9(state: GameState): void {
@@ -309,6 +328,7 @@ export function createGame(seed = 20261128): GameState {
     research: 0,
     drones: [],
     reclamation: Object.fromEntries(RECLAMATION_SITES.map((s) => [s.node, { stage: 0, job: null }])),
+    fleets: {},
   };
 
   // Starting grant, posted through the ledger so the conservation invariant
@@ -588,6 +608,87 @@ function grantRewards(state: GameState, def: MissionDef): SimEvent[] {
   return events;
 }
 
+/* ----------------------------------------------------------------- fleets */
+
+/**
+ * Drop ships that no longer exist from every fleet, move a flagship that has
+ * gone onto the first remaining member, and disband fleets left empty. Runs
+ * after every accepted order, so a fleet can never name a ship that is gone.
+ */
+function pruneFleets(state: GameState): SimEvent[] {
+  const events: SimEvent[] = [];
+  const alive = new Set(state.ships.map((s) => s.id));
+  for (const id of fleetIds(state)) {
+    const fleet = fleetById(state, id);
+    if (!fleet) continue;
+    fleet.ships = fleet.ships.filter((s) => alive.has(s)).sort((a, b) => a - b);
+    if (fleet.ships.length === 0) {
+      delete state.fleets[String(id)];
+      log(state, `${fleet.name} has no ships left and is struck from the register.`, 'info');
+      events.push({ type: 'fleet_changed', fleetId: id, change: 'disbanded' });
+      continue;
+    }
+    if (fleet.flagship === null || !fleet.ships.includes(fleet.flagship)) fleet.flagship = fleet.ships[0] ?? null;
+  }
+  return events;
+}
+
+/** Take a ship out of whatever fleet holds it. Returns the events of any disbanding that follows. */
+function leaveFleet(state: GameState, shipId: number): SimEvent[] {
+  const home = fleetOf(state, shipId);
+  if (!home) return [];
+  home.fleet.ships = home.fleet.ships.filter((s) => s !== shipId);
+  const events: SimEvent[] = [{ type: 'fleet_changed', fleetId: home.id, change: 'removed', shipId }];
+  if (home.fleet.ships.length === 0) {
+    delete state.fleets[String(home.id)];
+    log(state, `${home.fleet.name} has no ships left and is struck from the register.`, 'info');
+    events.push({ type: 'fleet_changed', fleetId: home.id, change: 'disbanded' });
+  } else if (home.fleet.flagship === shipId) {
+    home.fleet.flagship = home.fleet.ships[0] ?? null;
+    events.push({ type: 'fleet_changed', fleetId: home.id, change: 'flagship', ...(home.fleet.flagship !== null ? { shipId: home.fleet.flagship } : {}) });
+  }
+  return events;
+}
+
+/**
+ * Run a per-ship order for each member of a fleet. Members the order does not
+ * apply to are skipped rather than failing the whole fleet: their refusals are
+ * dropped, and the fleet order is refused only when no member took it, so an
+ * accepted fleet order always changed something and a refused one never did.
+ */
+function fleetOrder(
+  state: GameState,
+  fleetId: number,
+  fleet: FleetState,
+  order: FleetOrder,
+  orders: (ship: ShipInstance, index: number) => Command | null,
+): SimEvent[] {
+  const members = fleetShips(state, fleet);
+  const events: SimEvent[] = [];
+  let sent = 0;
+  let skipped = 0;
+  let lastRefusal = '';
+  members.forEach((ship, index) => {
+    const cmd = orders(ship, index);
+    if (!cmd) {
+      skipped += 1;
+      return;
+    }
+    const result = apply(state, cmd);
+    const refused = result.find((e) => e.type === 'rejected');
+    if (refused) {
+      skipped += 1;
+      if (refused.type === 'rejected') lastRefusal = refused.message;
+      return;
+    }
+    sent += 1;
+    events.push(...result);
+  });
+  if (sent === 0) return reject('fleet_idle', lastRefusal || `No ship in ${fleet.name} can take that order right now.`);
+  events.unshift({ type: 'fleet_ordered', fleetId, order, sent, skipped });
+  return events;
+}
+
 /* -------------------------------------------------------------- transfers */
 
 const TRANSFER_LABEL: Record<TransferKind, string> = {
@@ -654,6 +755,7 @@ export function dispatch(state: GameState, cmd: Command): SimEvent[] {
   const events = apply(state, cmd);
   if (!events.some((e) => e.type === 'rejected')) {
     state.revision += 1;
+    events.push(...pruneFleets(state));
     events.push(...refreshMissionAvailability(state));
   }
   return events;
@@ -1170,6 +1272,140 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
     case 'transfer_in':
     case 'transfer_out':
       return transfer(state, cmd);
+
+    case 'fleet_create': {
+      if (typeof cmd.name !== 'string') return reject('bad_name', 'A fleet needs a name.');
+      const name = cleanFleetName(cmd.name);
+      if (!name) return reject('bad_name', `Fleet names are 1 to ${FLEET_NAME_MAX} characters.`);
+      if (!Array.isArray(cmd.shipIds) || cmd.shipIds.length === 0) return reject('no_ships', 'A fleet needs at least one ship.');
+      const ids = [...new Set(cmd.shipIds)];
+      if (ids.length !== cmd.shipIds.length) return reject('duplicate_ship', 'A ship was named twice.');
+      if (ids.some((id) => !findShip(state, id))) return reject('no_ship', 'No such ship.');
+      if (fleetIds(state).length >= MAX_FLEETS) return reject('too_many_fleets', `The register holds at most ${MAX_FLEETS} fleets.`);
+      const events: SimEvent[] = [];
+      for (const id of ids) events.push(...leaveFleet(state, id));
+      const fleetId = state.nextId++;
+      const fleet: FleetState = { name, flagship: ids[0] ?? null, ships: [...ids].sort((a, b) => a - b), formation: 'line' };
+      state.fleets[String(fleetId)] = fleet;
+      log(state, `${name} formed: ${fleet.ships.length} ${fleet.ships.length === 1 ? 'ship' : 'ships'}, ${findShip(state, fleet.flagship ?? -1)?.name ?? 'no'} flagship.`, 'good');
+      events.push({ type: 'fleet_changed', fleetId, change: 'created' });
+      return events;
+    }
+
+    case 'fleet_rename': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      if (typeof cmd.name !== 'string') return reject('bad_name', 'A fleet needs a name.');
+      const name = cleanFleetName(cmd.name);
+      if (!name) return reject('bad_name', `Fleet names are 1 to ${FLEET_NAME_MAX} characters.`);
+      if (name === fleet.name) return reject('same_name', 'That is already its name.');
+      log(state, `${fleet.name} renamed ${name}.`);
+      fleet.name = name;
+      return [{ type: 'fleet_changed', fleetId: cmd.fleetId, change: 'renamed' }];
+    }
+
+    case 'fleet_assign': {
+      const fleet = fleetById(state, cmd.fleetId);
+      const ship = findShip(state, cmd.shipId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (fleet.ships.includes(ship.id)) return reject('already_member', `${ship.name} is already in ${fleet.name}.`);
+      const events = leaveFleet(state, ship.id);
+      // Leaving may have disbanded the very fleet we are joining only if it was the same one, which the check above rules out.
+      fleet.ships = [...fleet.ships, ship.id].sort((a, b) => a - b);
+      if (fleet.flagship === null) fleet.flagship = ship.id;
+      log(state, `${ship.name} joins ${fleet.name}.`);
+      events.push({ type: 'fleet_changed', fleetId: cmd.fleetId, change: 'assigned', shipId: ship.id });
+      return events;
+    }
+
+    case 'fleet_remove': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      const home = fleetOf(state, ship.id);
+      if (!home) return reject('not_in_fleet', `${ship.name} is not in a fleet.`);
+      log(state, `${ship.name} leaves ${home.fleet.name}.`);
+      return leaveFleet(state, ship.id);
+    }
+
+    case 'fleet_flagship': {
+      const fleet = fleetById(state, cmd.fleetId);
+      const ship = findShip(state, cmd.shipId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      if (!ship || !fleet.ships.includes(ship.id)) return reject('not_member', 'The flagship must be a ship of the fleet.');
+      if (fleet.flagship === ship.id) return reject('already_flagship', `${ship.name} already flies the flag.`);
+      fleet.flagship = ship.id;
+      log(state, `${ship.name} takes the flag of ${fleet.name}.`);
+      return [{ type: 'fleet_changed', fleetId: cmd.fleetId, change: 'flagship', shipId: ship.id }];
+    }
+
+    case 'fleet_formation': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      if (!FORMATIONS.includes(cmd.formation)) return reject('bad_formation', 'No such formation.');
+      if (fleet.formation === cmd.formation) return reject('same_formation', 'The fleet already fights in that formation.');
+      fleet.formation = cmd.formation;
+      log(state, `${fleet.name} will fight in ${FORMATION_DEFS[cmd.formation].name.toLowerCase()} formation.`);
+      return [{ type: 'fleet_changed', fleetId: cmd.fleetId, change: 'formation' }];
+    }
+
+    case 'fleet_disband': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      delete state.fleets[String(cmd.fleetId)];
+      log(state, `${fleet.name} disbanded. Its ships stand as independents.`);
+      return [{ type: 'fleet_changed', fleetId: cmd.fleetId, change: 'disbanded' }];
+    }
+
+    case 'fleet_move': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      if (!NODE_BY_ID[cmd.to]) return reject('no_node', 'No such location.');
+      if (!state.nodes[cmd.to]?.discovered) return reject('undiscovered', 'Location not on your charts.');
+      return fleetOrder(state, cmd.fleetId, fleet, 'move', (ship) => ({ type: 'order_travel', shipId: ship.id, to: cmd.to }));
+    }
+
+    case 'fleet_move_point': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      const target = { x: cmd.x, y: cmd.y, z: cmd.z };
+      if (!inBounds(target)) return reject('out_of_bounds', 'That point is beyond the charted Shelf.');
+      return fleetOrder(state, cmd.fleetId, fleet, 'move', (ship, index) => ({ type: 'order_move', shipId: ship.id, ...spreadPoint(target, index) }));
+    }
+
+    case 'fleet_stop': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      // An order to the point a ship has reached brings it to a halt there.
+      return fleetOrder(state, cmd.fleetId, fleet, 'stop', (ship) =>
+        ship.job.kind === 'travelling' ? { type: 'order_move', shipId: ship.id, ...shipPoint(ship, state.time) } : null,
+      );
+    }
+
+    case 'fleet_engage': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      // One ship leads at each hostile site the fleet has idle ships at; the
+      // other idle members there stand with it as its screen, which is how
+      // the fight counts them. Every member committing on its own would throw
+      // away the escort and tender bonuses and take the full fire N times. A
+      // site where a member is already fighting has its lead.
+      const members = fleetShips(state, fleet);
+      const fighting = new Set(members.filter((s) => s.job.kind === 'engaged').map((s) => s.node));
+      const sites = [...new Set(members.map((s) => s.node))].filter((node) => node !== SPACE && !fighting.has(node) && hostileAt(state, node)).sort();
+      const leads = new Set(sites.map((node) => fleetLeadAt(state, fleet, node)?.id ?? -1));
+      return fleetOrder(state, cmd.fleetId, fleet, 'engage', (ship) =>
+        leads.has(ship.id) ? { type: 'order_engage', shipId: ship.id, formation: fleet.formation } : null,
+      );
+    }
+
+    case 'fleet_recall': {
+      const fleet = fleetById(state, cmd.fleetId);
+      if (!fleet) return reject('no_fleet', 'No such fleet.');
+      return fleetOrder(state, cmd.fleetId, fleet, 'recall', (ship) =>
+        ship.job.kind === 'mining' || ship.job.kind === 'surveying' || ship.job.kind === 'activity' ? { type: 'recall', shipId: ship.id } : null,
+      );
+    }
 
     case 'choose': {
       const def = CHOICE_BY_ID[cmd.choiceId];

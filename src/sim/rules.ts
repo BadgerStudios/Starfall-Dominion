@@ -30,7 +30,7 @@ import {
 import type { ReclamationStageDef } from '../content/reclamation';
 import type { ActivityDef, Battery, Cost, DoctrineDef, MissionDef, StatId } from '../content/types';
 import { canAfford, stationPowerIf, storageCap } from './ledger';
-import type { DamageType, Formation, GameState, HostileForce, Point, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
+import type { DamageType, FleetState, Formation, GameState, HostileForce, Point, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
 import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
@@ -167,12 +167,119 @@ export function shipPoint(ship: ShipInstance, time: number): Point {
   return nodePoint(ship.node);
 }
 
+/**
+ * Spacing between ships of a group sent to one point in open space, and the
+ * spot the `index`-th ship takes around that point: the first takes the point
+ * itself, the next six a ring of hexagon corners around it, the next six a
+ * ring twice as wide, and so on. Integer offsets, so the client and the
+ * server put every ship on exactly the same spot.
+ */
+export const GROUP_SPREAD = 7;
+
+const HEX_RING: readonly [number, number][] = [
+  [7, 0],
+  [4, 6],
+  [-4, 6],
+  [-7, 0],
+  [-4, -6],
+  [4, -6],
+];
+
+export function spreadPoint(point: Point, index: number): Point {
+  if (index <= 0) return { x: point.x, y: point.y, z: point.z };
+  const ring = Math.ceil(index / 6);
+  const [dx, dz] = HEX_RING[index % 6] ?? [0, 0];
+  const spot = { x: point.x + dx * ring, y: point.y, z: point.z + dz * ring };
+  return inBounds(spot) ? spot : { x: point.x, y: point.y, z: point.z };
+}
+
 /** Integer seconds of transit. Minimum 10s so adjacent hops stay readable. */
 export function travelSeconds(ship: ShipInstance, from: string | Point, to: string | Point): number {
   const speed = Math.max(1, shipStats(ship).speed);
   const a = typeof from === 'string' ? nodePoint(from) : from;
   const b = typeof to === 'string' ? nodePoint(to) : to;
   return Math.max(10, Math.ceil((pointDistance(a, b) * 120) / speed));
+}
+
+/* ------------------------------------------------------------------ fleets */
+
+export const FLEET_NAME_MAX = 24;
+/** Fleets a campaign may hold at once. */
+export const MAX_FLEETS = 12;
+
+/**
+ * A fleet name as the rules store it: control characters stripped, outer
+ * whitespace trimmed, runs of spaces collapsed. Returns '' for a name that is
+ * empty or too long once cleaned, which the caller refuses.
+ */
+export function cleanFleetName(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  const name = raw.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  return name.length >= 1 && name.length <= FLEET_NAME_MAX ? name : '';
+}
+
+/** Fleet ids in ascending order, for stable iteration. */
+export function fleetIds(state: GameState): number[] {
+  return Object.keys(state.fleets ?? {})
+    .map((k) => Number(k))
+    .filter((n) => Number.isInteger(n))
+    .sort((a, b) => a - b);
+}
+
+export function fleetById(state: GameState, fleetId: number): FleetState | undefined {
+  return state.fleets?.[String(fleetId)];
+}
+
+/** The fleet a ship belongs to, if any. */
+export function fleetOf(state: GameState, shipId: number): { id: number; fleet: FleetState } | null {
+  for (const id of fleetIds(state)) {
+    const fleet = fleetById(state, id);
+    if (fleet?.ships.includes(shipId)) return { id, fleet };
+  }
+  return null;
+}
+
+/** Member ships in id order, skipping ids that no longer exist. */
+export function fleetShips(state: GameState, fleet: FleetState): ShipInstance[] {
+  return fleet.ships.map((id) => state.ships.find((s) => s.id === id)).filter((s): s is ShipInstance => s !== undefined);
+}
+
+/** Ships in no fleet, in id order. */
+export function unassignedShips(state: GameState): ShipInstance[] {
+  const taken = new Set<number>();
+  for (const id of fleetIds(state)) for (const s of fleetById(state, id)?.ships ?? []) taken.add(s);
+  return state.ships.filter((s) => !taken.has(s.id)).sort((a, b) => a.id - b.id);
+}
+
+/**
+ * The ship that leads a fleet into a fight at a location: the flagship when it
+ * is idle there, else the lowest-numbered idle member there. Null when no
+ * member is idle at that location.
+ */
+export function fleetLeadAt(state: GameState, fleet: FleetState, node: string): ShipInstance | null {
+  const idle = fleetShips(state, fleet).filter((s) => s.node === node && s.job.kind === 'idle');
+  return idle.find((s) => s.id === fleet.flagship) ?? idle[0] ?? null;
+}
+
+/**
+ * What the whole fleet would bring to an engagement led by its flagship in a
+ * formation: the flagship's effective strength plus half of every other
+ * member's, the same shares `fleetStrength` uses, judged against the doctrine
+ * holding the flagship's location (none if it is clear). A paper figure for
+ * the fleet table; the real fight only counts ships actually on station.
+ */
+export function fleetCombinedStrength(state: GameState, fleet: FleetState, formation: Formation): number {
+  const members = fleetShips(state, fleet);
+  const lead = members.find((s) => s.id === fleet.flagship) ?? members[0];
+  if (!lead) return 0;
+  const band = FORMATION_DEFS[formation].band;
+  const doctrine = lead.node === SPACE ? null : doctrineAt(state, lead.node);
+  let total = effectiveStrength(lead, band, doctrine);
+  for (const other of members) {
+    if (other.id === lead.id) continue;
+    total += Math.floor(effectiveStrength(other, band, doctrine) / 2);
+  }
+  return total;
 }
 
 /* ------------------------------------------------------------------ survey */
