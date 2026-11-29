@@ -3,6 +3,7 @@ import { HULLS, NODES, WRECKS } from '../src/content';
 import { rollInt } from '../src/sim/rng';
 import type { Command } from '../src/sim/types';
 import { RESOURCES } from '../src/sim/types';
+import { Social } from '../server/social';
 import { MemoryStore, RATE_BURST, SIGNUPS_PER_HOUR, World, ledgerBalanced, sanitizeCommand } from '../server/world';
 
 function setup(): { world: World; store: MemoryStore; clock: { now: number } } {
@@ -199,7 +200,7 @@ describe('alpha cap', () => {
 
 describe('load: 200 players over 72 simulated hours', () => {
   it('keeps every ledger balanced and every campaign loadable', () => {
-    const { world, clock } = setup();
+    const { world, store, clock } = setup();
     const PLAYERS = 200;
     const tokens: string[] = [];
     for (let i = 0; i < PLAYERS; i += 1) tokens.push(join(world, `pilot-${i}`, `10.1.${Math.floor(i / 5)}.${i % 5}`));
@@ -246,11 +247,46 @@ describe('load: 200 players over 72 simulated hours', () => {
       }
     }
 
+    // Social phase: everyone chats a little and puts something on the market,
+    // then every tenth player buys from the cheapest listing they can afford.
+    const social = new Social(store, world, () => clock.now);
+    for (let line = 0; line < 3; line += 1) {
+      clock.now += 2000;
+      for (let p = 0; p < PLAYERS; p += 1) {
+        const r = social.post(tokens[p] ?? '', 'shelf', `pilot ${p} reporting, line ${line}`);
+        expect(r.ok).toBe(true);
+      }
+    }
+    let listed = 0;
+    for (let p = 0; p < PLAYERS; p += 1) {
+      // List whatever the player holds most of; after 72 hours of random play some have sold everything.
+      const s = world.state(tokens[p] ?? '');
+      if (!s.ok) throw new Error('no state');
+      const kind = [...RESOURCES].sort((a, b) => s.value.state.stock[b] - s.value.state.stock[a])[0] ?? 'alloy';
+      const have = s.value.state.stock[kind];
+      if (have <= 0) continue;
+      const r = social.createListing(tokens[p] ?? '', kind, undefined, Math.min(have, 1 + pick(20)), 1 + pick(8));
+      expect(r.ok, r.ok ? '' : r.error).toBe(true);
+      listed += 1;
+    }
+    let bought = 0;
+    for (let p = 0; p < PLAYERS; p += 10) {
+      const board = social.listings(tokens[p] ?? '', undefined, undefined);
+      const cheapest = board.ok ? board.value.listings.find((l) => !l.mine) : undefined;
+      if (cheapest && social.buy(tokens[p] ?? '', cheapest.id, 1).ok) bought += 1;
+    }
+    expect(listed).toBeGreaterThan(PLAYERS / 2);
+    expect(bought).toBeGreaterThan(0);
+    const page = social.read(tokens[0] ?? '', 'shelf', 0);
+    expect(page.ok && page.value.messages.length).toBe(100);
+    const conserved = social.conservation();
+    expect(conserved.ok, JSON.stringify(conserved.lines)).toBe(true);
+
     const players = world.players();
     expect(players.length).toBe(PLAYERS);
     for (const p of players) {
       expect(p.balanced, p.name).toBe(true);
-      expect(p.time).toBe(72 * 3600);
+      expect(p.time).toBe(72 * 3600 + 3 * 2); // plus the six seconds of the chat rounds
     }
     for (const token of tokens) {
       const s = world.state(token);
@@ -260,6 +296,6 @@ describe('load: 200 players over 72 simulated hours', () => {
     expect(accepted + rejected).toBe(PLAYERS * 216);
     const economy = world.economy();
     expect(economy.some((e) => e.account === 'credits' && e.created > 0)).toBe(true);
-    console.log(`load test: ${accepted} orders accepted, ${rejected} refused by the rules, ${players.length} campaigns balanced`);
+    console.log(`load test: ${accepted} orders accepted, ${rejected} refused by the rules, ${players.length} campaigns balanced, ${listed} listings, ${bought} sales`);
   }, 120_000);
 });
