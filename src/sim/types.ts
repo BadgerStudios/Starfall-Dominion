@@ -288,11 +288,26 @@ export interface GameState {
   drones: { node: string }[];
   /** Derelict node id -> stages of reclamation finished (0..3) and the job in flight, if any. */
   reclamation: Record<string, ReclamationState>;
+  /** Fleet id (as a string key) -> the named fleet. Ids come from `nextId`. */
+  fleets: Record<string, FleetState>;
 }
 
 export interface ReclamationState {
   stage: number;
   job: number | null;
+}
+
+/**
+ * A named fleet: a standing group of ships with a flagship and the formation
+ * it fights in. Membership is exclusive (a ship is in at most one fleet), a
+ * fleet with no ships left is disbanded, and the flagship is always a member.
+ */
+export interface FleetState {
+  name: string;
+  flagship: number | null;
+  /** Member ship ids, ascending. */
+  ships: number[];
+  formation: Formation;
 }
 
 export interface HostileForce {
@@ -338,6 +353,21 @@ export type Command =
   | { type: 'assign_drone'; node: string }
   | { type: 'recall_drone'; node: string }
   | { type: 'research_blueprint'; manufacturer: string }
+  /* Named fleets. Membership orders change state only; fleet orders are
+     convenience over the per-ship orders above, one per member. */
+  | { type: 'fleet_create'; name: string; shipIds: number[] }
+  | { type: 'fleet_rename'; fleetId: number; name: string }
+  /** Put a ship in a fleet, taking it out of any other. */
+  | { type: 'fleet_assign'; fleetId: number; shipId: number }
+  | { type: 'fleet_remove'; shipId: number }
+  | { type: 'fleet_flagship'; fleetId: number; shipId: number }
+  | { type: 'fleet_formation'; fleetId: number; formation: Formation }
+  | { type: 'fleet_disband'; fleetId: number }
+  | { type: 'fleet_move'; fleetId: number; to: string }
+  | { type: 'fleet_move_point'; fleetId: number; x: number; y: number; z: number }
+  | { type: 'fleet_stop'; fleetId: number }
+  | { type: 'fleet_engage'; fleetId: number }
+  | { type: 'fleet_recall'; fleetId: number }
   /**
    * Server-issued transfers to and from the shared world. Never accepted from
    * a client: `sanitizeCommand` does not know them. `id` names the module
@@ -405,7 +435,13 @@ export type SimEvent =
   | { type: 'wreck_recovered'; shipId: number; wreckId: string }
   | { type: 'wreck_delivered'; shipId: number; wreckId: string }
   | { type: 'transferred'; direction: 'in' | 'out'; kind: TransferKind; id?: string; amount: number }
+  | { type: 'fleet_changed'; fleetId: number; change: FleetChange; shipId?: number }
+  /** A fleet order went out: how many members took it and how many it did not apply to. */
+  | { type: 'fleet_ordered'; fleetId: number; order: FleetOrder; sent: number; skipped: number }
   | { type: 'rejected'; code: string; message: string };
+
+export type FleetChange = 'created' | 'renamed' | 'assigned' | 'removed' | 'flagship' | 'formation' | 'disbanded';
+export type FleetOrder = 'move' | 'stop' | 'engage' | 'recall';
 
 export interface StepResult {
   state: GameState;

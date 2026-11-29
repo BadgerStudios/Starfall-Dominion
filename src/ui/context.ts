@@ -3,6 +3,7 @@ import {
   FORMATION_DEFS,
   SPACE,
   bestFormation,
+  fleetOf,
   hostileAt,
   holdUsed,
   miningYield,
@@ -18,6 +19,7 @@ import {
 } from '../sim/rules';
 import type { GameState, Point, ShipInstance } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
+import { selectedFleet } from './fleets';
 import { RESOURCE_NAME, duration, esc, num } from './format';
 import { etaFrom, shipStatus } from './panels';
 import type { Host, UiState } from './state';
@@ -52,6 +54,9 @@ function shipItems(state: GameState, ui: UiState, ship: ShipInstance): string[] 
   if (ship.job.kind === 'travelling') {
     out.push(item('stop', 'All stop', { v: ship.id }, 'Hold position where it is now'));
   }
+  const home = fleetOf(state, ship.id);
+  out.push(item('fleet-pick', 'Add to fleet…', { v: ship.id }, home ? `Now in ${home.fleet.name}` : 'Or form a new one'));
+  if (home) out.push(item('fleet-remove', `Remove from ${home.fleet.name}`, { v: ship.id }));
 
   const idle = ship.job.kind === 'idle';
   const atNode = ship.job.kind !== 'travelling' && ship.node !== SPACE;
@@ -100,10 +105,13 @@ function shipItems(state: GameState, ui: UiState, ship: ShipInstance): string[] 
 function nodeItems(state: GameState, ui: UiState, id: string): string[] {
   const out: string[] = [];
   const movers = selectedMovers(state, ui).filter((s) => s.node !== id || s.job.kind === 'travelling');
+  const fleet = selectedFleet(state, ui);
   if (movers.length) {
     const slowest = Math.max(...movers.map((s) => etaFrom(state, s, id)));
     out.push(
-      item('go', movers.length > 1 ? `Send ${movers.length} ships here` : 'Move here', { v: id }, duration(slowest), 'go'),
+      fleet
+        ? item('fleet-go', `Move ${fleet.fleet.name} here`, { v: id, fleet: fleet.id }, `${movers.length} ${movers.length === 1 ? 'ship' : 'ships'}, ${duration(slowest)}`, 'go')
+        : item('go', movers.length > 1 ? `Send ${movers.length} ships here` : 'Move here', { v: id }, duration(slowest), 'go'),
       item('plan', 'Plan course…', { v: id }, 'Distance, transit and what waits there'),
     );
   }
@@ -124,9 +132,14 @@ function spaceItems(state: GameState, ui: UiState, point: Point): string[] {
   const out: string[] = [];
   const movers = selectedMovers(state, ui);
   const at = { x: point.x, y: point.y, z: point.z };
+  const fleet = selectedFleet(state, ui);
   if (movers.length) {
     const slowest = Math.max(...movers.map((s) => travelSeconds(s, shipPoint(s, state.time), point)));
-    out.push(item('move-point', movers.length > 1 ? `Send ${movers.length} ships here` : 'Move here', at, duration(slowest), 'go'));
+    out.push(
+      fleet
+        ? item('fleet-move-point', `Move ${fleet.fleet.name} here`, { ...at, fleet: fleet.id }, `${movers.length} ${movers.length === 1 ? 'ship' : 'ships'}, ${duration(slowest)}`, 'go')
+        : item('move-point', movers.length > 1 ? `Send ${movers.length} ships here` : 'Move here', at, duration(slowest), 'go'),
+    );
   }
   out.push(item('focus-point', 'Centre camera here', at, '', 'aside'));
   return out;

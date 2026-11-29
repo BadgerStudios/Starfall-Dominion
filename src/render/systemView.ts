@@ -93,6 +93,8 @@ const WORLD = 60;
 const SITE_SCALE = 10;
 /** Camera distance beyond which hull meshes give way to their markers. */
 const MODEL_LOD = 9000;
+/** Beyond this camera distance ships of a fleet wear the fleet's name, once per cluster, instead of their own. */
+const FLEET_LABEL_LOD = MODEL_LOD;
 
 const GIANT_POS = new THREE.Vector3(-70, -40, -150).multiplyScalar(WORLD);
 const SIGNAL = new THREE.Color(0x6fd6e6);
@@ -831,6 +833,25 @@ export class SystemView {
       });
     }
 
+    // Fleet labels: zoomed out, each cluster of a fleet's ships (same place or
+    // same leg) is named once, on its flagship if it is there, else its lowest hull.
+    const fleetOfShip = new Map<number, { name: string; key: string }>();
+    const clusterLead = new Map<string, number>();
+    for (const [fid, fleet] of Object.entries(state.fleets ?? {})) {
+      for (const id of fleet.ships) {
+        const ship = state.ships.find((s) => s.id === id);
+        if (!ship) continue;
+        const where =
+          ship.job.kind === 'travelling'
+            ? `>${ship.job.to}${ship.job.toAt ? `@${ship.job.toAt.x},${ship.job.toAt.z}` : ''}`
+            : `${ship.node}${ship.at ? `@${ship.at.x},${ship.at.z}` : ''}`;
+        const key = `${fid}|${where}`;
+        fleetOfShip.set(id, { name: fleet.name, key });
+        const lead = clusterLead.get(key);
+        if (lead === undefined || id === fleet.flagship) clusterLead.set(key, id);
+      }
+    }
+
     // Ships.
     const seen = new Set<number>();
     let flashNode: string | null = null;
@@ -875,10 +896,16 @@ export class SystemView {
       const inGroup = isSelected || focus.group.includes(ship.id);
       view.marker.material.color.set(inGroup ? 0x6fd6e6 : 0xece4d2);
       view.label.classList.toggle('selected', isSelected);
-      if (view.label.textContent !== ship.name) view.label.textContent = ship.name;
-      // Ships idling at the anchorage are summarised by the station label.
+      const member = fleetOfShip.get(ship.id);
+      const asFleet = member !== undefined && !isSelected && this.camera.position.distanceTo(pos) > FLEET_LABEL_LOD;
+      const text = asFleet && member ? member.name : ship.name;
+      if (view.label.textContent !== text) view.label.textContent = text;
+      view.label.classList.toggle('fleet', asFleet);
+      // Ships idling at the anchorage are summarised by the station label, and
+      // a fleet's cluster by its lead's label when far out.
       const docked = ship.job.kind === 'idle' && ship.node === state.station.node;
-      if (docked && !isSelected) view.label.style.visibility = 'hidden';
+      const shadowed = asFleet && member !== undefined && clusterLead.get(member.key) !== ship.id;
+      if ((docked && !isSelected) || shadowed) view.label.style.visibility = 'hidden';
       else this.place(view.label, pos, 0, 26);
     }
     for (const [id, view] of this.ships) {

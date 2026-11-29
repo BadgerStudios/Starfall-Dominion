@@ -73,6 +73,7 @@ import type { GameState, ShipInstance, SlotId } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
 import { artLayer, missionGiver, missionPlace, portraitLayer, shipLayer, type ArtGroup } from './art';
 import { DAMAGE_NAME, RANGE_NAME, REFINED_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag } from './format';
+import { fleetHead, renderFleetScreen } from './fleets';
 import { icon } from './icons';
 import { currentObjective, roleLabel, shipStatus } from './panels';
 import { SHELF_TABS, renderShelf, shelfHead } from './shelf';
@@ -102,6 +103,7 @@ const SLOT_LABEL: Record<SlotId, string> = {
 
 /** The seven screens, in rail order, with their keyboard shortcut. */
 export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = [
+  { id: 'fleet', title: 'Fleet', key: 'F' },
   { id: 'contracts', title: 'Contracts', key: 'C' },
   { id: 'activities', title: 'Activities', key: 'A' },
   { id: 'station', title: 'Tallow Station', key: 'T' },
@@ -113,6 +115,10 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
 
 /** Sub-sections of each screen. The first is the default. */
 export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string }[]>> = {
+  fleet: [
+    { id: 'fleets', label: 'Fleets' },
+    { id: 'ships', label: 'Ships' },
+  ],
   station: [
     { id: 'facilities', label: 'Facilities' },
     { id: 'production', label: 'Production' },
@@ -938,6 +944,8 @@ function activitiesHead(state: GameState): string {
 /** Banner art behind each screen's header. */
 function bannerFor(state: GameState, ui: UiState, id: DrawerId): [ArtGroup, string] {
   switch (id) {
+    case 'fleet':
+      return ['facilities', 'shipyard'];
     case 'contracts': {
       const m = pickedMission(state, ui);
       return ['locations', m ? missionPlace(m.id) : 'tallow'];
@@ -965,6 +973,10 @@ export function renderDrawer(host: Host, ui: UiState): string {
   let body = '';
   let head = '';
   switch (id) {
+    case 'fleet':
+      body = renderFleetScreen(host, ui, tab);
+      head = fleetHead(host);
+      break;
     case 'contracts':
       body = renderContracts(state, ui);
       head = contractsHead(state);

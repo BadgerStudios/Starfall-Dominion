@@ -87,6 +87,9 @@ export function hashState(state: GameState): string {
   for (const [key, status] of sortedEntries(state.wrecks)) {
     parts.push(`w:${key}=${status}`);
   }
+  for (const [key, fleet] of sortedEntries(state.fleets ?? {})) {
+    parts.push(`f:${key}=${fleet.name}:${fleet.flagship ?? ''}:${fleet.formation}:${fleet.ships.join(',')}`);
+  }
   for (const ship of state.ships) {
     if (ship.tow) parts.push(`tow:${ship.id}=${ship.tow}`);
   }

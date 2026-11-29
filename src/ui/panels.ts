@@ -206,6 +206,7 @@ export function renderRail(host: Host, ui: UiState): string {
   const unread = host.online().signedIn && ui.drawer !== 'shelf' ? host.social.unread : 0;
   const chatBadge = unread ? `<i class="badge" title="${unread} unread chat ${unread === 1 ? 'line' : 'lines'}">${unread > 99 ? '99+' : unread}</i>` : '';
   return `
+    ${tab('fleet', 'Fleet', 'F')}
     ${tab('contracts', 'Contracts', 'C', badge)}
     ${tab('activities', 'Activities', 'A')}
     ${tab('station', 'Station', 'T')}
@@ -234,40 +235,7 @@ export function registration(ship: ShipInstance): string {
   return `TS-${String(ship.id).padStart(4, '0')}`;
 }
 
-export function renderRoster(host: Host, ui: UiState): string {
-  const state = host.state();
-  const rows = state.ships
-    .map((ship) => {
-      const hull = HULL_BY_ID[ship.hull];
-      const status = shipStatus(state, ship);
-      const stats = shipStats(ship);
-      const hpFrac = stats.maxHp > 0 ? ship.hp / stats.maxHp : 0;
-      return `<button class="ship-row${ui.selectedShip === ship.id ? ' on' : ui.group.includes(ship.id) ? ' grouped' : ''}" data-act="select-ship" data-v="${ship.id}">
-        ${shipLayer(ship.hull, host.thumb(ship.hull), 'thumb')}
-        <span class="row-main">
-          <b>${esc(ship.name)}</b>
-          <span class="row-sub"><i class="rar-dot rar-${hull?.rarity ?? 'common'}"></i>${esc(hull?.className ?? ship.hull)}${ship.tow ? ' · towing' : ''}</span>
-          <span class="row-status ${status.tone}">${esc(status.text)}</span>
-        </span>
-        ${status.progress !== null ? bar(status.progress, status.tone) : ''}
-        <span class="row-hp" title="Hull ${ship.hp} of ${stats.maxHp}">${bar(hpFrac, hpFrac < 0.4 ? 'bad' : 'hp')}</span>
-      </button>`;
-    })
-    .join('');
-
-  const building = state.jobs.filter((j) => j.kind === 'ship_built' || j.kind === 'wreck_restored');
-  const queue = building
-    .map((j) => {
-      return `<div class="ship-row ghost">${shipLayer(j.hullId ?? '', host.thumb(j.hullId ?? ''), 'thumb')}
-        <span class="row-main"><b>${esc(HULL_BY_ID[j.hullId ?? '']?.className ?? 'Hull')}</b>
-        <span class="row-status work">In the slip, ${duration(j.dueAt - state.time)} left</span></span></div>`;
-    })
-    .join('');
-
-  return `<header class="sheet-head"><h2>Fleet</h2><span>${state.ships.length} ${state.ships.length === 1 ? 'hull' : 'hulls'} registered</span></header>
-    <div class="rows">${rows}${queue}</div>
-    <div class="howto"><p><kbd>Tap</kbd> select · tap the map to send</p><p><kbd>Hold</kbd> or right-click for orders</p><p><kbd>Shift</kbd> add to group · <kbd>S</kbd> all stop</p></div>`;
-}
+// The roster is now the Fleet panel: see `renderFleetPanel` in fleets.ts.
 
 /* ---------------------------------------------------------------- inspector */
 

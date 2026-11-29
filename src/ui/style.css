@@ -2525,3 +2525,151 @@ button.place span {
   outline: 2px solid var(--brass-bright);
   outline-offset: 1px;
 }
+
+/* --------------------------------------------------------------------- fleets */
+
+.fleet-tools {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.fleet-group {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 8px;
+  margin-bottom: 10px;
+  background: rgba(236, 228, 210, 0.02);
+}
+
+.fleet-group.on {
+  border-color: rgba(111, 214, 230, 0.55);
+  box-shadow: 0 0 0 1px rgba(111, 214, 230, 0.18);
+}
+
+.fleet-group.unassigned {
+  border-style: dashed;
+}
+
+.fleet-group .rows {
+  margin-bottom: 0;
+}
+
+.fleet-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fleet-head .fold {
+  flex: none;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border-color: transparent;
+  color: var(--dim);
+}
+
+.fleet-head .fleet-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  min-height: 0;
+  letter-spacing: 0;
+}
+
+.fleet-name b {
+  display: block;
+  font: 400 17px/1.2 var(--display);
+  letter-spacing: 0.02em;
+  color: var(--vellum);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-name span {
+  display: block;
+  font: 500 12px/1.3 var(--ui);
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-group.on .fleet-name b,
+button.fleet-name:hover b {
+  color: var(--signal);
+}
+
+.fbadge {
+  flex: none;
+  font: 600 10.5px/1 var(--ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brass);
+  border: 1px solid rgba(201, 163, 92, 0.45);
+  border-radius: 2px;
+  padding: 4px 6px;
+}
+
+.fleet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.fpick button {
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.rename {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.rename input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(214, 178, 110, 0.35);
+  border-radius: 3px;
+  background: rgba(6, 9, 14, 0.9);
+  color: inherit;
+  font: 15px var(--ui);
+}
+
+.rename input:focus-visible {
+  outline: 2px solid var(--brass-bright);
+  outline-offset: 1px;
+}
+
+.flag {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 5px;
+  color: var(--brass-bright);
+}
+
+.flag .icon {
+  display: block;
+}
+
+.map-label.ship.fleet {
+  font: 600 12px var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--brass-bright);
+}

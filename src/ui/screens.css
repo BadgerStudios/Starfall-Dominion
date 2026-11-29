@@ -2738,6 +2738,151 @@ td.bands {
 }
 
 .row-acts {
+/* ------------------------------------------------------------- fleet screen */
+
+.fleet-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.fleet-title h2 {
+  font-size: 26px;
+}
+
+.fleet-title h2 .link {
+  font-size: 13px;
+  vertical-align: middle;
+  margin-left: 8px;
+}
+
+.fleet-title p {
+  margin-top: 4px;
+  font: 500 13.5px var(--ui);
+  color: var(--dim);
+}
+
+.fleet-title .rename {
+  min-width: 320px;
+}
+
+.fleet-cta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fstats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.fstat {
+  display: block;
+  text-align: left;
+  padding: 10px 12px;
+  letter-spacing: 0;
+}
+
+.fstat span {
+  display: block;
+  font: 600 11.5px var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.fstat b {
+  display: block;
+  font: 600 22px/1.2 var(--ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vellum);
+}
+
+.fstat small {
+  display: block;
+  margin-top: 2px;
+  font: 500 12px var(--ui);
+  color: var(--dim);
+}
+
+.fstat.on {
+  border-color: var(--brass-bright);
+  background: rgba(201, 163, 92, 0.12);
+}
+
+.fstat.on b {
+  color: var(--brass-bright);
+}
+
+.stat-grid.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.fleet-orders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.fleet-orders .spacer {
+  flex: 1;
+}
+
+.fleet-table td.st {
+  white-space: normal;
+  max-width: 260px;
+}
+
+.fleet-table td.st.move {
+  color: var(--signal);
+}
+
+.fleet-table td.st.work {
+  color: var(--verdigris);
+}
+
+.fleet-table td.st.fight {
+  color: var(--rust);
+}
+
+.fleet-table td.n {
+  text-align: right;
+}
+
+.fleet-table td.hp .bar {
+  display: block;
+  width: 90px;
+  margin-top: 3px;
+}
+
+.fleet-table td.acts {
+  text-align: right;
+}
+
+.fleet-table td.acts button + button {
+  margin-left: 6px;
+}
+
+.fleet-table tr.on td {
+  background: rgba(111, 214, 230, 0.07);
+}
+
+.fleet-table small.fine {
+  display: block;
+}
+
+.fleet-table .rar-dot {
+  margin-right: 6px;
+}
+
+.assign-pick {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
@@ -2811,4 +2956,21 @@ table.listings tr.lapsed td {
   display: inline-block;
   margin-left: 6px;
   vertical-align: middle;
+}
+  margin-top: 6px;
+}
+
+@media (max-width: 900px) {
+  .fstats,
+  .stat-grid.four {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .fleet-title {
+    flex-direction: column;
+  }
+
+  .fleet-title .rename {
+    min-width: 0;
+  }
 }

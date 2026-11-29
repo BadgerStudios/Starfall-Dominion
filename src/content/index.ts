@@ -14,4 +14,4 @@ export * from './profiles';
  * invalidate a save. Saves record this and refuse to load across a mismatch
  * rather than silently misreading old data.
  */
-export const CONTENT_VERSION = '0.12.0-late-game';
+export const CONTENT_VERSION = '0.12.1-fleets';

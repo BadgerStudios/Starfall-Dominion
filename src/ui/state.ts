@@ -3,7 +3,7 @@ import type { Command, GameState, Point, SimEvent, SlotId } from '../sim/types';
 import type { ArtGroup } from './art';
 import type { GoodKind, SocialClient } from './social';
 
-export type DrawerId = 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf';
+export type DrawerId = 'fleet' | 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf';
 
 export interface ModalSpec {
   title: string;
@@ -53,6 +53,14 @@ export interface UiState {
   refitSlot: SlotId | null;
   /** Shelf screen: filters, drafts and form fields, kept across re-renders. */
   shelf: ShelfState;
+  /** Fleet shown in the Fleet screen's detail pane. */
+  fleet: number | null;
+  /** Fleet groups collapsed in the Fleet panel; 0 is the unassigned group. */
+  folded: number[];
+  /** Fleet whose name is being edited inline, if any. */
+  renaming: number | null;
+  /** Ship whose "Assign to" picker is open on the Ships tab. */
+  assignPick: number | null;
 }
 
 /** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */
