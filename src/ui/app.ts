@@ -27,7 +27,7 @@ import { fleetsOf, nextFleetName, renderFleetPanel, selectedFleet, selectionIds 
 import { esc, num } from './format';
 import { morph } from './morph';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
-import { DEFAULT_SHELF, goodName } from './shelf';
+import { DEFAULT_SHELF, goodName, renderChatBar } from './shelf';
 import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type SocialResult } from './social';
 import type { DrawerId, Host, ModalSpec, ShelfState, UiState } from './state';
 
@@ -50,9 +50,10 @@ type RegionId =
   | 'modal'
   | 'mobilenav'
   | 'ctxmenu'
+  | 'chatbar'
   | 'title';
 
-const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'title'];
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'title'];
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -82,6 +83,7 @@ export class Ui {
     activityReadyOnly: false,
     title: true,
     ctx: null,
+    chatbar: false,
     tabs: {},
     mission: null,
     refitSlot: null,
@@ -197,6 +199,8 @@ export class Ui {
     const tab = TABS['shelf']?.some((t) => t.id === want) ? (want ?? 'chat') : 'chat';
     const allianceChannel = this.host.social.allianceChannel();
     const channel = ui.shelf.channel === 'alliance' && allianceChannel ? allianceChannel : 'shelf';
+    // The slide-out chat counts as the chat tab being open.
+    if (ui.chatbar && ui.drawer !== 'shelf' && !ui.title) return { open: true, tab: 'chat', channel };
     return { open: ui.drawer === 'shelf' && !ui.title, tab, channel };
   }
 
@@ -230,6 +234,8 @@ export class Ui {
     this.paint('drawer', renderDrawer(host, ui));
     this.followChat();
     this.paint('modal', ui.scene ? this.sceneHtml() : ui.modal ? this.modalHtml(ui.modal) : '');
+    this.paint('chatbar', ui.drawer === 'shelf' ? '' : renderChatBar(host, ui));
+    this.regions.get('chatbar')?.classList.toggle('open', ui.chatbar);
     this.paint('ctxmenu', renderContext(host, ui));
     this.placeContext();
     this.paint(
@@ -1066,9 +1072,19 @@ export class Ui {
       }
       return;
     }
+    if (e.key === '/' && !this.ui.modal && !this.ui.drawer) {
+      // Slash opens the chat beside the map and puts the cursor in it.
+      e.preventDefault();
+      this.ui.chatbar = true;
+      this.invalidate();
+      this.render(true);
+      this.root.querySelector<HTMLInputElement>('#chat-input')?.focus();
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.ui.ctx) this.ui.ctx = null;
       else if (this.ui.modal) this.ui.modal = null;
+      else if (this.ui.chatbar && !this.ui.drawer) this.ui.chatbar = false;
       else if (this.ui.drawer) this.ui.drawer = null;
       else if (this.ui.selectedShip !== null || this.ui.selectedNode !== null || this.ui.pending) this.pickNothing();
       else this.openPause();
@@ -1154,6 +1170,14 @@ export class Ui {
         break;
       case 'close-drawer':
         ui.drawer = null;
+        break;
+      case 'chatbar':
+        ui.chatbar = !ui.chatbar;
+        if (ui.chatbar) {
+          this.invalidate();
+          this.render(true);
+          this.root.querySelector<HTMLInputElement>('#chat-input')?.focus();
+        }
         break;
       case 'tab':
         if (ui.drawer) ui.tabs = { ...ui.tabs, [ui.drawer]: v };

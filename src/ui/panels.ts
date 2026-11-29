@@ -640,9 +640,17 @@ export function renderHint(host: Host): string {
 }
 
 export function renderTicker(host: Host): string {
-  return host
+  const log = host
     .state()
     .log.slice(0, 4)
-    .map((e) => `<p class="${e.tone}"><time>${clock(e.at).split(' · ')[1] ?? ''}</time>${esc(e.text)}</p>`)
-    .join('');
+    .map((e) => `<p class="${e.tone}"><time>${clock(e.at).split(' · ')[1] ?? ''}</time>${esc(e.text)}</p>`);
+  // The two newest chat lines ride with the game's own messages, nearest the bottom.
+  const social = host.social;
+  const chat = host.online().signedIn
+    ? [...(social.messages.get('shelf') ?? []), ...(social.messages.get(social.allianceChannel() ?? '') ?? [])]
+        .sort((a, b) => b.at - a.at)
+        .slice(0, 2)
+        .map((m) => `<p class="said"><b>${esc(m.from)}</b>${esc(m.text)}</p>`)
+    : [];
+  return [...chat, ...log].join('');
 }

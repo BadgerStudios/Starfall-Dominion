@@ -45,6 +45,8 @@ export interface UiState {
   title: boolean;
   /** Hold menu on screen: what was held, and where. */
   ctx: { target: PickTarget; x: number; y: number } | null;
+  /** The slide-out chat panel beside the map is open. */
+  chatbar: boolean;
   /** Sub-tab chosen on each screen. */
   tabs: Partial<Record<DrawerId, string>>;
   /** Contract shown in the Contracts detail pane. */

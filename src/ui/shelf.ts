@@ -11,7 +11,7 @@ import { REFINED, RESOURCES } from '../sim/types';
 import { artLayer } from './art';
 import { esc, num } from './format';
 import { icon } from './icons';
-import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, CHAT_MAX_CHARS, GOOD_KINDS, MARKET_FEE_PCT, cleanChat, type AllianceView, type GoodKind, type ListingView, type PlayerView, type Role } from './social';
+import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, CHAT_MAX_CHARS, GOOD_KINDS, MARKET_FEE_PCT, cleanChat, type AllianceView, type ChatMessage, type GoodKind, type ListingView, type PlayerView, type Role } from './social';
 import type { Host, ShelfState, UiState } from './state';
 
 export const SHELF_TABS: readonly { id: string; label: string }[] = [
@@ -112,6 +112,52 @@ function timeLeft(expiresAt: number, now: number): string {
 
 /* ----------------------------------------------------------------- chat */
 
+/** One channel's lines, newest last, as the chat log markup. */
+export function chatLog(lines: readonly ChatMessage[], me: string, emptyText: string): string {
+  return lines.length
+    ? lines
+        .map(
+          (m) =>
+            `<div class="chat-line${m.from === me ? ' own' : ''}" data-id="${m.id}"><b>${esc(m.from)}</b><time>${timeOfDay(m.at)}</time><span>${esc(m.text)}</span></div>`,
+        )
+        .join('')
+    : `<p class="chat-quiet">${esc(emptyText)}</p>`;
+}
+
+/**
+ * The slide-out chat beside the map: the same channels, log and compose box
+ * as the Shelf screen's Chat tab, in a narrow panel with a tab on the screen
+ * edge. Hidden while the Shelf screen itself is open, so there is only ever
+ * one chat input on the page.
+ */
+export function renderChatBar(host: Host, ui: UiState): string {
+  const social = host.social;
+  const on = host.online();
+  const unread = social.unread;
+  const tab = `<button class="chat-tab${ui.chatbar ? ' on' : ''}" data-act="chatbar" aria-expanded="${ui.chatbar}" title="Chat (/)">
+      ${icon('shelf', 18)}<span>Chat</span>${unread && !ui.chatbar ? `<i class="badge">${unread > 99 ? '99+' : unread}</i>` : ''}</button>`;
+  if (!ui.chatbar) return tab;
+  if (!on.signedIn) {
+    return `${tab}<div class="chat-panel"><header><b>Chat</b><button class="link" data-act="chatbar">Close</button></header>
+      <p class="chat-quiet">Chat is part of the Shelf online. ${on.available ? '<button class="link" data-act="online-open">Sign in</button> to talk.' : 'Open the alpha at starfall.badgerstudios.net.'}</p></div>`;
+  }
+  const allianceChannel = social.allianceChannel();
+  const channel = ui.shelf.channel === 'alliance' && allianceChannel ? allianceChannel : 'shelf';
+  const lines = social.messages.get(channel) ?? [];
+  const draft = cleanChat(ui.shelf.draft);
+  const pill = (id: 'shelf' | 'alliance', label: string): string =>
+    `<button class="pill${(id === 'alliance') === (channel !== 'shelf') ? ' on' : ''}" data-act="shelf-channel" data-v="${id}">${esc(label)}</button>`;
+  return `${tab}<div class="chat-panel">
+    <header><b>Chat</b><div class="pills">${pill('shelf', 'Shelf')}${allianceChannel ? pill('alliance', `[${esc(social.alliance?.tag ?? '')}]`) : ''}</div><button class="link" data-act="chatbar">Close</button></header>
+    <div class="chat-log" id="chat-log" data-key="bar-${esc(channel)}">${chatLog(lines, on.name, channel === 'shelf' ? 'Nobody has said anything yet.' : 'Your alliance channel.')}</div>
+    ${social.chatError ? `<p class="fine reason chat-reason">${esc(social.chatError)}</p>` : ''}
+    <div class="chat-compose">
+      <input id="chat-input" type="text" data-field="draft" data-enter="chat-send" maxlength="${CHAT_MAX_CHARS}" autocomplete="off" placeholder="${channel === 'shelf' ? 'Say something to the Shelf' : 'Say something to your alliance'}" value="${esc(ui.shelf.draft)}" aria-label="Chat line" />
+      <button class="primary" data-act="chat-send" data-v="${esc(channel)}" ${draft ? '' : 'disabled'}>Send</button>
+    </div>
+  </div>`;
+}
+
 function renderChat(host: Host, ui: UiState): string {
   const social = host.social;
   const me = host.online().name;
@@ -123,14 +169,7 @@ function renderChat(host: Host, ui: UiState): string {
   const pill = (id: 'shelf' | 'alliance', label: string): string =>
     `<button class="pill${(id === 'alliance') === (channel !== 'shelf') ? ' on' : ''}" data-act="shelf-channel" data-v="${id}">${esc(label)}</button>`;
 
-  const log = lines.length
-    ? lines
-        .map(
-          (m) =>
-            `<div class="chat-line${m.from === me ? ' own' : ''}" data-id="${m.id}"><b>${esc(m.from)}</b><time>${timeOfDay(m.at)}</time><span>${esc(m.text)}</span></div>`,
-        )
-        .join('')
-    : `<p class="chat-quiet">${channel === 'shelf' ? 'Nobody has said anything yet. The whole Shelf reads this channel.' : 'Your alliance channel. Only members read it.'}</p>`;
+  const log = chatLog(lines, me, channel === 'shelf' ? 'Nobody has said anything yet. The whole Shelf reads this channel.' : 'Your alliance channel. Only members read it.');
 
   return `<div class="chat">
     <aside class="chat-side">
