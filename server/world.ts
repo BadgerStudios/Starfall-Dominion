@@ -11,7 +11,7 @@
  * the whole thing runs inside a test with simulated time.
  */
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { HULL_BY_ID, MISSION_BY_ID, MODULE_BY_ID, NODE_BY_ID, RECLAMATION_BY_NODE, STATION_MODULE_BY_KEY, WRECK_BY_ID } from '../src/content';
+import { HULL_BY_ID, MISSION_BY_ID, MODULE_BY_ID, NODE_BY_ID, RECLAMATION_BY_NODE, STATION_MODULE_BY_KEY, WRECK_BY_ID, STORE_ITEM_BY_ID } from '../src/content';
 import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
 import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
@@ -130,6 +130,14 @@ export function sanitizeCommand(raw: unknown): Command | null {
         : null;
     case 'clear_queue':
       return isInt(c['shipId']) ? { type: 'clear_queue', shipId: c['shipId'] } : null;
+    case 'store_buy':
+      return typeof c['itemId'] === 'string' && Object.prototype.hasOwnProperty.call(STORE_ITEM_BY_ID, c['itemId']) ? { type: 'store_buy', itemId: c['itemId'] } : null;
+    case 'use_token':
+      return isInt(c['jobId']) ? { type: 'use_token', jobId: c['jobId'] } : null;
+    case 'equip_cosmetic':
+      return (c['slot'] === 'label' || c['slot'] === 'frame') && typeof c['itemId'] === 'string' && (c['itemId'] === '' || Object.prototype.hasOwnProperty.call(STORE_ITEM_BY_ID, c['itemId']))
+        ? { type: 'equip_cosmetic', slot: c['slot'], itemId: c['itemId'] }
+        : null;
     case 'order_engage': {
       if (!isInt(c['shipId'])) return null;
       if (c['formation'] === undefined) return { type: 'order_engage', shipId: c['shipId'] };

@@ -29,10 +29,10 @@ export const REFINED: readonly RefinedId[] = ['plating', 'ceramic', 'reagent'] a
  * every entry on it mirrors an entry on a real account, so summing it over
  * every campaign on a server proves nothing was created or lost in transit.
  */
-export type LedgerAccount = 'credits' | ResourceId | RefinedId | 'parts' | 'transfer';
+export type LedgerAccount = 'credits' | ResourceId | RefinedId | 'parts' | 'transfer' | 'scrip' | 'token';
 
 /** What a server-issued transfer can carry. Modules are counted in inventory, not on the ledger. */
-export type TransferKind = 'credits' | ResourceId | RefinedId | 'parts' | 'module';
+export type TransferKind = 'credits' | ResourceId | RefinedId | 'parts' | 'module' | 'token';
 
 export const TRANSFER_KINDS: readonly TransferKind[] = [
   'credits',
@@ -44,6 +44,7 @@ export const TRANSFER_KINDS: readonly TransferKind[] = [
   'reagent',
   'parts',
   'module',
+  'token',
 ] as const;
 
 /* ------------------------------------------------------------------ combat */
@@ -337,6 +338,18 @@ export interface GameState {
   fleets: Record<string, FleetState>;
   /** The last 40 battle reports, newest last. */
   reports: BattleReport[];
+  /** Paid currency, bound to the commander. Only the server grants it, after a verified payment. */
+  scrip: number;
+  /** Service tokens: single use, tradable on the Shelf market. */
+  tokens: number;
+  /** Cosmetic store items owned, by id. */
+  cosmetics: string[];
+  /** Cosmetics in use. */
+  equipped: { label?: string; frame?: string };
+  /** One-time offers already bought. */
+  offers: string[];
+  /** Login calendar: days claimed (cumulative, never reset) and the UTC date of the last claim. */
+  login: { days: number; last: string };
 }
 
 export interface ReclamationState {
@@ -436,6 +449,18 @@ export type Command =
    * what is left, at least `minSeconds`. Never accepted from a client.
    */
   | { type: 'help_speedup'; jobId: number; pct: number; minSeconds: number }
+  /** Spend scrip on a store item (a service token or a cosmetic). */
+  | { type: 'store_buy'; itemId: string }
+  /** Spend a service token to finish one timed job now. */
+  | { type: 'use_token'; jobId: number }
+  /** Wear a cosmetic you own, or take it off with an empty id. */
+  | { type: 'equip_cosmetic'; slot: 'label' | 'frame'; itemId: string }
+  /** Server-issued after a verified payment: a scrip pack or a one-time offer. `ref` is the payment id. */
+  | { type: 'grant_purchase'; productId: string; ref: string }
+  /** Server-issued after a refund: take back what the purchase granted, as far as it is still held. */
+  | { type: 'revoke_purchase'; productId: string; ref: string }
+  /** Server-issued on the first sync of a UTC day: the next login calendar reward. */
+  | { type: 'login_reward'; date: string }
   | { type: 'transfer_out'; kind: TransferKind; id?: string; amount: number };
 
 export type SimEvent =

@@ -43,6 +43,7 @@ export function hashState(state: GameState): string {
       .join(',')}`,
   ];
 
+  parts.push(`store:${state.scrip}:${state.tokens}:${[...state.cosmetics].sort().join(',')}:${state.equipped.label ?? ''}:${state.equipped.frame ?? ''}:${[...state.offers].sort().join(',')}:${state.login.days}:${state.login.last}`);
   const lastReport = state.reports.at(-1);
   parts.push(`reports:${state.reports.length}:${lastReport ? `${lastReport.id}/${lastReport.won ? 'w' : 'l'}/${lastReport.dealt}/${lastReport.taken}` : ''}`);
   for (const ship of [...state.ships].sort((a, b) => a.id - b.id)) {

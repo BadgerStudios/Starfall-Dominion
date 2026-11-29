@@ -39,6 +39,8 @@ export function balanceOf(state: GameState, account: LedgerAccount): number {
   if (account === 'credits') return state.credits;
   if (account === 'parts') return state.parts;
   if (account === 'transfer') return transferBalance(state);
+  if (account === 'scrip') return state.scrip;
+  if (account === 'token') return state.tokens;
   return isRaw(account) ? state.stock[account] : state.refined[account];
 }
 
@@ -53,6 +55,8 @@ export const LEDGER_ACCOUNTS: readonly LedgerAccount[] = [
   'reagent',
   'parts',
   'transfer',
+  'scrip',
+  'token',
 ] as const;
 
 /**
@@ -94,6 +98,8 @@ function write(state: GameState, account: LedgerAccount, delta: number, reason: 
   if (delta === 0) return;
   if (account === 'credits') state.credits += delta;
   else if (account === 'parts') state.parts += delta;
+  else if (account === 'scrip') state.scrip += delta;
+  else if (account === 'token') state.tokens += delta;
   else if (isRaw(account)) state.stock[account] += delta;
   else if (account !== 'transfer') state.refined[account] += delta;
   // `transfer` holds nothing: the entry itself is the record.

@@ -21,7 +21,7 @@ export type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, Pr
 
 export const BIO_MAX_CHARS = 280;
 
-export const GOOD_KINDS: readonly GoodKind[] = ['alloy', 'silicate', 'volatile', 'plating', 'ceramic', 'reagent', 'parts', 'module'] as const;
+export const GOOD_KINDS: readonly GoodKind[] = ['alloy', 'silicate', 'volatile', 'plating', 'ceramic', 'reagent', 'parts', 'module', 'token'] as const;
 
 export const CHAT_MAX_CHARS = 240;
 export const MARKET_FEE_PCT = 5;

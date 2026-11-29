@@ -68,7 +68,7 @@ export interface InviteRow {
 /** What may be listed. Never credits, never hulls, never paid currency. */
 export type GoodKind = Exclude<TransferKind, 'credits'>;
 
-export const GOOD_KINDS: readonly GoodKind[] = ['alloy', 'silicate', 'volatile', 'plating', 'ceramic', 'reagent', 'parts', 'module'] as const;
+export const GOOD_KINDS: readonly GoodKind[] = ['alloy', 'silicate', 'volatile', 'plating', 'ceramic', 'reagent', 'parts', 'module', 'token'] as const;
 
 export type ListingStatus = 'open' | 'sold' | 'cancelled' | 'expired';
 

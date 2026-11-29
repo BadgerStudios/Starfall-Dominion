@@ -84,6 +84,7 @@ const KIND_LABEL: Record<GoodKind, string> = {
   reagent: 'Reagent',
   parts: 'Hull components',
   module: 'Modules',
+  token: 'Service tokens',
 };
 
 const ROLE_LABEL: Record<Role, string> = { founder: 'Founder', officer: 'Officer', member: 'Member' };
@@ -100,13 +101,14 @@ export function goodName(kind: GoodKind, itemId: string): string {
 
 function goodIcon(kind: GoodKind, size = 18): string {
   if (RESOURCES.includes(kind as ResourceId)) return icon(kind, size);
-  return icon(kind === 'parts' || kind === 'module' ? 'refit' : 'cargo', size);
+  return icon(kind === 'parts' || kind === 'module' ? 'refit' : kind === 'token' ? 'credits' : 'cargo', size);
 }
 
 /** Units of a good the campaign holds right now. */
 export function held(state: GameState, kind: GoodKind, itemId: string): number {
   if (kind === 'module') return state.inventory[itemId] ?? 0;
   if (kind === 'parts') return state.parts;
+  if (kind === 'token') return state.tokens;
   if (REFINED.includes(kind as RefinedId)) return state.refined[kind as RefinedId];
   return state.stock[kind as ResourceId];
 }
@@ -638,6 +640,7 @@ function sellable(state: GameState): { kind: GoodKind; itemId: string; count: nu
   for (const r of RESOURCES) rows.push({ kind: r, itemId: '', count: state.stock[r], floor: RESOURCE_PRICES[r] ?? 0 });
   for (const r of REFINED) rows.push({ kind: r, itemId: '', count: state.refined[r], floor: 0 });
   rows.push({ kind: 'parts', itemId: '', count: state.parts, floor: 0 });
+  rows.push({ kind: 'token', itemId: '', count: state.tokens, floor: 0 });
   for (const [id, count] of Object.entries(state.inventory)) {
     if (count > 0 && MODULE_BY_ID[id]) rows.push({ kind: 'module', itemId: id, count, floor: 0 });
   }

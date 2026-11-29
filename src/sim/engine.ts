@@ -29,8 +29,7 @@ import {
   STATION_MODULES,
   STATION_MODULE_BY_KEY,
   WRECKS,
-  WRECK_BY_ID,
-} from '../content';
+  WRECK_BY_ID, STORE_ITEM_BY_ID, SCRIP_PACK_BY_ID, OFFER_BY_ID, LOGIN_CALENDAR } from '../content';
 import type { MissionDef } from '../content/types';
 import { balanceOf, canAfford, post, spend, stationPower, storageCap } from './ledger';
 import { rollChance, rollInt } from './rng';
@@ -126,7 +125,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 13;
+const SCHEMA = 14;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -250,6 +249,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 13 -> 14: the store (scrip and service tokens on the ledger, cosmetics, offers, login calendar).
  * 12 -> 13: battle reports (`reports`, empty to start).
  * 11 -> 12: queued waypoints (an optional field on ships). Nothing to convert.
  * 10 -> 11: mining runs (an optional field on ships). Nothing to convert.
@@ -274,6 +274,15 @@ export function migrate(state: GameState): boolean {
   if (state.schema === 12) {
     state.reports ??= [];
     state.schema = 13;
+  }
+  if (state.schema === 13) {
+    state.scrip ??= 0;
+    state.tokens ??= 0;
+    state.cosmetics ??= [];
+    state.equipped ??= {};
+    state.offers ??= [];
+    state.login ??= { days: 0, last: '' };
+    state.schema = 14;
   }
   if (state.schema !== SCHEMA) return false;
   state.contentVersion = CONTENT_VERSION;
@@ -368,6 +377,12 @@ export function createGame(seed = 20261128): GameState {
     reclamation: Object.fromEntries(RECLAMATION_SITES.map((s) => [s.node, { stage: 0, job: null }])),
     fleets: {},
     reports: [],
+    scrip: 0,
+    tokens: 0,
+    cosmetics: [],
+    equipped: {},
+    offers: [],
+    login: { days: 0, last: '' },
   };
 
   // Starting grant, posted through the ledger so the conservation invariant
@@ -740,6 +755,7 @@ const TRANSFER_LABEL: Record<TransferKind, string> = {
   reagent: 'reagent',
   parts: 'hull components',
   module: 'module',
+  token: 'service tokens',
 };
 
 /**
@@ -1468,6 +1484,103 @@ function applyOrder(state: GameState, cmd: Command): SimEvent[] {
       state.flags.push(`hull:${picked}`);
       log(state, `Research yields the ${HULL_BY_ID[picked]?.className ?? picked} blueprint.`, 'good');
       return [{ type: 'blueprint_acquired', hullId: picked }];
+    }
+
+    case 'store_buy': {
+      const item = STORE_ITEM_BY_ID[cmd.itemId];
+      if (!item) return reject('no_item', 'No such item in the store.');
+      if (item.kind !== 'token' && state.cosmetics.includes(item.id)) return reject('owned', 'You already own that.');
+      if (state.scrip < item.scrip) return reject('no_scrip', `Costs ${item.scrip} scrip; you hold ${state.scrip}.`);
+      post(state, 'scrip', -item.scrip, `store:${item.id}`);
+      if (item.kind === 'token') post(state, 'token', 1, `store:${item.id}`);
+      else {
+        state.cosmetics.push(item.id);
+        // A first cosmetic of its kind goes straight on.
+        if (!state.equipped[item.kind]) state.equipped[item.kind] = item.id;
+      }
+      log(state, `Bought ${item.name} for ${item.scrip} scrip.`, 'good');
+      return [];
+    }
+
+    case 'use_token': {
+      const job = state.jobs.find((j) => j.id === cmd.jobId);
+      if (!job || !HELPABLE_JOBS.has(job.kind)) return reject('no_job', 'A token finishes a build, refining, fabrication or restoration timer.');
+      if (state.tokens < 1) return reject('no_token', 'You hold no service tokens.');
+      if (job.dueAt <= state.time) return reject('no_job', 'That job is already done.');
+      post(state, 'token', -1, `token_use:${job.kind}`);
+      job.dueAt = state.time;
+      state.jobs.sort((a, b) => a.dueAt - b.dueAt || a.id - b.id);
+      log(state, `A service token finishes ${jobLabel(state, job)} at once.`, 'good');
+      return [];
+    }
+
+    case 'equip_cosmetic': {
+      if (cmd.slot !== 'label' && cmd.slot !== 'frame') return reject('bad_slot', 'No such cosmetic slot.');
+      if (cmd.itemId === '') {
+        delete state.equipped[cmd.slot];
+        return [];
+      }
+      const item = STORE_ITEM_BY_ID[cmd.itemId];
+      if (!item || item.kind !== cmd.slot) return reject('no_item', 'That does not go there.');
+      if (!state.cosmetics.includes(item.id)) return reject('not_owned', 'Buy it first.');
+      state.equipped[cmd.slot] = item.id;
+      return [];
+    }
+
+    case 'grant_purchase': {
+      const pack = SCRIP_PACK_BY_ID[cmd.productId];
+      const offer = OFFER_BY_ID[cmd.productId];
+      if (!pack && !offer) return reject('no_product', 'No such product.');
+      if (offer && state.offers.includes(offer.id)) return reject('owned', 'That offer was already bought.');
+      const ref = cmd.ref.slice(0, 80);
+      post(state, 'scrip', (pack ?? offer)!.scrip, `purchase:${cmd.productId}:${ref}`);
+      if (offer) {
+        if (offer.tokens) post(state, 'token', offer.tokens, `purchase:${cmd.productId}:${ref}`);
+        for (const id of offer.cosmetics) {
+          if (state.cosmetics.includes(id)) continue;
+          state.cosmetics.push(id);
+          const kind = STORE_ITEM_BY_ID[id]?.kind;
+          if ((kind === 'label' || kind === 'frame') && !state.equipped[kind]) state.equipped[kind] = id;
+        }
+        state.offers.push(offer.id);
+      }
+      log(state, `Purchase received: ${(pack ?? offer)!.name}. Thank you for supporting Starfall.`, 'good');
+      return [];
+    }
+
+    case 'revoke_purchase': {
+      const pack = SCRIP_PACK_BY_ID[cmd.productId];
+      const offer = OFFER_BY_ID[cmd.productId];
+      if (!pack && !offer) return reject('no_product', 'No such product.');
+      const ref = cmd.ref.slice(0, 80);
+      // Take back scrip and tokens as far as they are still held; what was
+      // already spent stays spent and the server flags the account for support.
+      const scrip = Math.min(state.scrip, (pack ?? offer)!.scrip);
+      if (scrip) post(state, 'scrip', -scrip, `refund:${cmd.productId}:${ref}`);
+      if (offer?.tokens) {
+        const tokens = Math.min(state.tokens, offer.tokens);
+        if (tokens) post(state, 'token', -tokens, `refund:${cmd.productId}:${ref}`);
+        state.offers = state.offers.filter((o) => o !== offer.id);
+      }
+      log(state, `A refund was processed for ${(pack ?? offer)!.name}.`, 'warn');
+      return [];
+    }
+
+    case 'login_reward': {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cmd.date)) return reject('bad_date', 'Bad date.');
+      if (state.login.last === cmd.date) return reject('claimed', 'Already claimed today.');
+      const day = LOGIN_CALENDAR[state.login.days % LOGIN_CALENDAR.length];
+      if (!day) return reject('no_reward', 'No reward.');
+      const reason = `login:${state.login.days + 1}`;
+      post(state, 'credits', day.credits, reason);
+      for (const r of RESOURCES) {
+        const n = day[r] ?? 0;
+        if (n) post(state, r, n, reason);
+      }
+      if (day.tokens) post(state, 'token', day.tokens, reason);
+      state.login = { days: state.login.days + 1, last: cmd.date };
+      log(state, `Day ${state.login.days} of the Tallow calendar: ${day.credits} credits${day.tokens ? ` and ${day.tokens} service token` : ''}${day.alloy || day.volatile ? ' and stock' : ''}.`, 'good');
+      return [];
     }
 
     case 'help_speedup': {
