@@ -7,7 +7,7 @@ Blender 5.2 and exported as plain GLB (no Draco) for three.js `GLTFLoader`.
 | --- | --- |
 | `sfd_lib.py` | shared kit: baked plate textures (numpy), PBR materials, primitives (loft, slab, lathe, torus, truss, dish, engine bell, greebles, radiators, turrets, lights), export, Cycles CPU render, RAM guard |
 | `hulls.py` | the 9 player hulls in `src/content/hulls.ts` → `public/models/HULL-*.glb` |
-| `hostiles.py` | `hostile-raider`, `hostile-sentry`, `hostile-gunline` |
+| `hostiles.py` | `hostile-raider`, `hostile-sentry`, `hostile-gunline`, `hostile-wreckers`, `hostile-minelayers` (one per doctrine id in `src/content/world.ts`; the game loads `hostile-<doctrine id>`) |
 | `station.py` | `station-core` + `station-<key>` for every `STATION_MODULES` key |
 | `to_webp.py` | masters PNG → `public/art/ships/<id>.webp` and `<id>-1080.webp` (system Python + Pillow) |
 
@@ -40,7 +40,8 @@ runtime rotation is needed.
   The GLB replaces `buildHull(def)`'s output one for one:
   `model = gltf.scene.clone(); model.scale.setScalar(hullScale(def))`.
 - **Hostiles** are in **world units**, ready to drop in where `ensurePickets()`
-  builds its 4.6-unit dart: the raider is 4.6 long, the sentry 5 and the gunline 8.
+  builds its 4.6-unit dart: the raider is 4.6 long, the sentry 5, the gunline 8, the wreckers about 6.5
+  (open grapple claws included) and the minelayers about 6.9 (stern drop chutes included).
 - **Station pieces** are in **world units**, in the shared frame of
   `buildStation()`. The hub sits on the Y axis at the origin with radius 1.7 and
   height 7.5 (command level 1). The habitat ring has radius 7 at y = −0.4. Each
@@ -93,7 +94,10 @@ normals in the GLB.
   the Sable is the slim hull with the long underslung rail gun, the Glaive the broad hull with three
   coil rings round the bow and lateral drive pods.
 - Lights are brass-amber work lights and small cyan nav lights. Engines glow pale blue-white.
-- Hostile Syndic craft use rust and dark grey with red-orange lights. The sentry is mirror chrome.
+- Hostile Syndic craft use rust and dark grey with red-orange lights. The sentry is mirror chrome. The
+  wreckers are a rust-brown breaking-yard tug with dark grey bolted-on plates, open grapple claws and a
+  cutting head at the bow; the minelayers are drab olive-grey (`#5c6049`) with two flank racks of dark
+  mines whose beacons use `light_red_soft` (pulse them), and `light_red` for the ship's own lights.
 
 **Budgets.** Hulls are 5k to 22k triangles and at most 1.5 MB. Station pieces are at most 20k
 triangles, and hostiles at most 6k except the gunline, which is allowed 8k for its broadside and

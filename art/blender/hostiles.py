@@ -1,11 +1,13 @@
 """
-Hostile craft: hostile-raider, hostile-sentry, hostile-gunline.
+Hostile craft: hostile-raider, hostile-sentry, hostile-gunline, hostile-wreckers, hostile-minelayers.
 
     blender -b -t 6 --python art/blender/hostiles.py -- [--only hostile-raider] [--render none|preview]
 
 Authored at ~1 unit and exported in WORLD units (kit.scale) so they drop in
 1:1 for the picket craft in src/render/systemView.ts ensurePickets() (a 4.6
-unit dart): raider 4.6 long, sentry 5, gunline 8. Bow +Z, up +Y.
+unit dart): raider 4.6 long, sentry 5, gunline 8, wreckers about 6.5, minelayers about 6.9. Bow +Z, up +Y.
+The game loads `hostile-<doctrine id>` from public/models, so the ids here must match
+DOCTRINES in src/content/world.ts.
 """
 import os
 import sys
@@ -19,7 +21,10 @@ importlib.reload(S)
 from mathutils import Vector, Matrix
 
 PI = math.pi
-WORLD_LEN = {"hostile-raider": 4.6, "hostile-sentry": 5.0, "hostile-gunline": 8.0}
+# kit.scale per craft; the wreckers' open claws and the minelayers' stern chutes overhang the unit hull, so
+# their overall lengths come out at about 6.5 and 6.9 world units.
+WORLD_LEN = {"hostile-raider": 4.6, "hostile-sentry": 5.0, "hostile-gunline": 8.0, "hostile-wreckers": 5.3,
+             "hostile-minelayers": 6.5}
 
 
 def red(k, pos, r, mirror=False):
@@ -270,10 +275,154 @@ def build_gunline(k):
     red(k, (0.0, -0.075, 0.62), 0.006)
 
 
-BUILDERS = {"hostile-raider": build_raider, "hostile-sentry": build_sentry, "hostile-gunline": build_gunline}
+# ================================================================= wreckers
+
+def build_wreckers(k):
+    """Breaking-yard tug (close-range kinetic brawler): a squat blunt hull welded up from cut-up sections of
+    other ships, two hydraulic grapple arms with shear-blade claws open at the bow, a cutting head on a top
+    boom, short heavy kinetic cannon under the bow, winch drum and salvage crane aft, oversized twin drive."""
+    L = k.L
+    rng = random.Random(11)
+
+    def red(k_, pos, r, mirror=False):   # cheap 20-tri lights
+        k_.ico(L.light_red, r, pos, 0, "light", mirror)
+    # hull: broad blunt rust-brown box, stepped where two hull sections were joined
+    k.loft(L.paint, [(0.3, 0.1, 0.07, -0.08, 0.4), (0.22, 0.14, 0.1, -0.1, 0.4), (-0.05, 0.15, 0.11, -0.11, 0.4),
+                     (-0.1, 0.13, 0.09, -0.1, 0.4), (-0.3, 0.14, 0.1, -0.1, 0.4), (-0.38, 0.12, 0.08, -0.09, 0.4)])
+    k.ribs(L.accent, -0.32, 0.18, 4, 0.15, 0.11, -0.11, t=0.014, out=0.006)
+    # cut-up hull plates from other ships bolted on as armour, mismatched and at odd angles
+    for i in range(10):
+        z = rng.uniform(-0.3, 0.22)
+        side = rng.choice((1, -1))
+        k.box(rng.choice((L.accent, L.metal, L.paint)), (0.012, rng.uniform(0.04, 0.09), rng.uniform(0.07, 0.14)),
+              (side * (0.15 - abs(z + 0.05) * 0.04), rng.uniform(-0.04, 0.05), z),
+              rot=(rng.uniform(-0.12, 0.12), 0, side * rng.uniform(-0.1, 0.1)), bevel=0.002)
+    for i in range(6):
+        z = rng.uniform(-0.3, 0.12)
+        k.box(rng.choice((L.metal, L.accent)), (rng.uniform(0.05, 0.1), 0.01, rng.uniform(0.06, 0.12)),
+              (rng.uniform(-0.07, 0.07), 0.108, z), rot=(0, rng.uniform(-0.35, 0.35), 0), bevel=0.002)
+    # armoured ram face with a red light strip, and red floodlights either side
+    k.box(L.accent, (0.2, 0.15, 0.02), (0, -0.005, 0.305), bevel=0.004)
+    k.box(L.light_red, (0.08, 0.006, 0.004), (0, 0.045, 0.317), part="light")
+    k.light("red", (0.085, 0.085, 0.27), 0.009, mirror=True)
+    # grapple arms: shoulder, upper arm, elbow, forearm, two shear-blade fingers each, hydraulic rams
+    k.cyl(L.dark, 0.036, 0.036, 0.05, (0.12, -0.01, 0.26), segs=10, axis="x", mirror=True)
+    k.beam(L.metal, (0.13, -0.01, 0.27), (0.2, -0.01, 0.45), 0.034, bevel=0.004, mirror=True)
+    k.cyl(L.dark, 0.028, 0.028, 0.046, (0.2, -0.01, 0.45), segs=10, axis="x", mirror=True)
+    k.beam(L.metal, (0.2, -0.01, 0.45), (0.15, -0.01, 0.6), 0.028, bevel=0.003, mirror=True)
+    for y in (0.03, -0.05):
+        k.beam(L.accent, (0.15, y, 0.6), (0.08, y, 0.665), 0.01, 0.026, bevel=0.002, mirror=True)
+        k.beam(L.dark, (0.08, y, 0.665), (0.045, y, 0.63), 0.008, 0.02, mirror=True)
+    k.rod(L.metal, (0.1, 0.04, 0.3), (0.19, 0.03, 0.43), 0.009, 6, mirror=True)
+    k.rod(L.dark, (0.19, 0.03, 0.43), (0.17, 0.025, 0.52), 0.005, 6, mirror=True)
+    red(k, (0.222, -0.01, 0.45), 0.006, mirror=True)
+    # cutting head on a top boom: hub, toothed disc, guard
+    k.beam(L.metal, (0, 0.1, 0.12), (0, 0.13, 0.42), 0.03, bevel=0.004)
+    k.cyl(L.metal, 0.02, 0.02, 0.04, (0, 0.13, 0.44), segs=8)
+    k.cyl(L.dark, 0.055, 0.055, 0.01, (0, 0.13, 0.465), segs=12)
+    for i in range(8):
+        a = i * PI / 4
+        k.box(L.accent, (0.012, 0.014, 0.008), (math.sin(a) * 0.058, 0.13 + math.cos(a) * 0.058, 0.465),
+              rot=(0, 0, -a), bevel=0.001)
+    k.box(L.accent, (0.07, 0.012, 0.05), (0, 0.19, 0.44), bevel=0.003)
+    # short heavy kinetic cannon under the bow
+    k.box(L.metal, (0.05, 0.05, 0.1), (0.06, -0.07, 0.25), bevel=0.005, mirror=True)
+    k.cyl(L.dark, 0.02, 0.018, 0.2, (0.06, -0.075, 0.37), segs=8, mirror=True, caps=False)
+    k.cyl(L.accent, 0.027, 0.027, 0.03, (0.06, -0.075, 0.45), segs=8, mirror=True)
+    # winch drum on an A-frame, cable forward to the boom, and a salvage crane with a hook
+    k.cyl(L.metal, 0.045, 0.045, 0.18, (0, 0.145, -0.12), segs=10, axis="x")
+    k.cyl(L.accent, 0.056, 0.056, 0.01, (0.09, 0.145, -0.12), segs=10, axis="x", mirror=True)
+    k.box(L.metal, (0.015, 0.07, 0.03), (0.1, 0.12, -0.12), mirror=True)
+    k.rod(L.dark, (0, 0.19, -0.12), (0, 0.15, 0.3), 0.004, 4)
+    k.beam(L.metal, (-0.06, 0.1, -0.22), (-0.09, 0.3, -0.06), 0.024, bevel=0.003)
+    k.rod(L.dark, (-0.09, 0.3, -0.06), (-0.09, 0.22, -0.03), 0.003, 4)
+    k.box(L.accent, (0.012, 0.03, 0.02), (-0.09, 0.205, -0.03), rot=(0.4, 0, 0), bevel=0.002)
+    red(k, (-0.09, 0.31, -0.06), 0.007)
+    red(k, (0.1, 0.16, -0.12), 0.005, mirror=True)
+    # antenna, vents
+    k.rod(L.metal, (0.06, 0.1, -0.3), (0.07, 0.23, -0.3), 0.003, 4)
+    red(k, (0.07, 0.235, -0.3), 0.005)
+    k.greebles((0, 0.11, -0.22), (1, 0, 0), (0, 0, 1), (0, 1, 0), 0.04, 0.05, 4, 0.012, 13)
+    # oversized twin drive on an armoured block, red stern lights
+    k.box(L.metal, (0.26, 0.17, 0.1), (0, 0, -0.42), bevel=0.01)
+    k.box(L.accent, (0.27, 0.02, 0.06), (0, 0.07, -0.42))
+    for x in (0.075,):
+        k.engine(0.065, (x, 0, -0.47), 0.09, mirror=True, collar_mat=L.accent, segs=12)
+    k.engine(0.03, (0, -0.065, -0.47), 0.045, collar_mat=L.accent, segs=10)
+    red(k, (0.14, 0.065, -0.44), 0.007, mirror=True)
+    red(k, (0.155, -0.05, 0.0), 0.007, mirror=True)
+    red(k, (0.0, -0.085, 0.2), 0.006)
+
+
+# =============================================================== minelayers
+
+def build_minelayers(k):
+    """Slow mine-laying platform (long-range explosive): long low drab hull, two flank dispenser racks of
+    mines on lattice frames, an open ordnance bay with twin drop chutes at the stern, a long-range spotter
+    dish on a mast, radiators, slow twin drive."""
+    L = k.L
+
+    def red(k_, pos, r, mirror=False, mat=None):
+        k_.ico(mat or L.light_red, r, pos, 0, "light", mirror)
+    # hull: long, low, flat
+    k.loft(L.paint, [(0.5, 0.02, 0.02, -0.02, 0.4), (0.42, 0.07, 0.045, -0.045, 0.4), (0.2, 0.09, 0.055, -0.055, 0.4),
+                     (-0.25, 0.09, 0.055, -0.055, 0.4), (-0.4, 0.08, 0.05, -0.05, 0.4),
+                     (-0.46, 0.07, 0.045, -0.045, 0.4)])
+    k.box(L.accent, (0.12, 0.01, 0.6), (0, 0.058, -0.02), bevel=0.003)
+    k.box(L.accent, (0.1, 0.01, 0.5), (0, -0.058, -0.05), bevel=0.003)
+    k.ribs(L.accent, -0.35, 0.3, 5, 0.09, 0.055, -0.055, t=0.012, out=0.005)
+    for z, w in ((0.1, 0.07), (-0.12, 0.05), (-0.3, 0.06)):
+        k.box(L.metal, (w, 0.008, 0.06), (0.03 if z > -0.2 else -0.03, 0.065, z), bevel=0.002)
+    # flank dispenser racks: lattice frames standing off the hull on struts, thin guard rails
+    k.truss(L.metal, (0.15, 0.0, 0.32), (0.15, 0.0, -0.3), 0.05, 0.005, mirror=True, bays=6)
+    for z in (0.3, 0.02, -0.28):
+        k.box(L.metal, (0.045, 0.012, 0.02), (0.112, 0.0, z), mirror=True)
+    for y in (0.045, -0.045):
+        k.box(L.accent, (0.006, 0.006, 0.64), (0.2, y, 0.01), mirror=True)
+    # mines racked outboard in two rows: dark spheres, each with one dim red beacon
+    for i in range(8):
+        z = 0.27 - i * 0.078
+        for y in (0.03, -0.03):
+            k.ico(L.dark, 0.017, (0.185, y, z), 0, "hull", True)
+            red(k, (0.201, y + 0.004, z), 0.0045, True, L.light_red_soft)
+    red(k, (0.15, 0.0, 0.335), 0.006, mirror=True)
+    red(k, (0.15, 0.0, -0.315), 0.006, mirror=True)
+    # forward bridge block with a red viewing slit, spotter dish on a mast
+    k.box(L.paint, (0.1, 0.04, 0.1), (0, 0.075, 0.28), bevel=0.004)
+    k.box(L.metal, (0.07, 0.03, 0.07), (0, 0.11, 0.26), bevel=0.003)
+    k.box(L.light_red, (0.05, 0.005, 0.004), (0, 0.112, 0.296), part="light")
+    k.rod(L.metal, (0, 0.125, 0.18), (0, 0.2, 0.18), 0.004, 5)
+    k.dish(L.metal, 0.05, (0, 0.2, 0.18), aim=(0, 0.6, 0.8), depth=0.3, segs=12, rings=2, feed=False)
+    red(k, (0, 0.21, 0.15), 0.005)
+    k.rod(L.metal, (0, 0.058, -0.32), (0, 0.17, -0.32), 0.003, 4)
+    red(k, (0, 0.175, -0.32), 0.006)
+    k.radiator((0.05, 0.065, -0.17), (0.04, 0.004, 0.12), fins=4, mirror=True)
+    # stern: drive block above, open ordnance bay below with two drop chutes and a mine at each mouth
+    k.box(L.metal, (0.16, 0.05, 0.08), (0, 0.04, -0.44), bevel=0.005)
+    k.box(L.accent, (0.14, 0.006, 0.09), (0, -0.002, -0.44))
+    k.box(L.dark, (0.12, 0.045, 0.08), (0, -0.027, -0.445))
+    k.box(L.metal, (0.008, 0.05, 0.08), (0.064, -0.027, -0.445), mirror=True)
+    k.cyl(L.metal, 0.024, 0.024, 0.1, (0.038, -0.027, -0.5), segs=10, mirror=True, caps=False)
+    k.ico(L.dark, 0.017, (0.038, -0.027, -0.54), 0, "hull", True)
+    red(k, (0.038, -0.027, -0.558), 0.0045, True, L.light_red_soft)
+    for x in (0.045,):
+        k.engine(0.04, (x, 0.04, -0.48), 0.06, mirror=True, collar_mat=L.accent, segs=12)
+    red(k, (0.085, 0.05, -0.46), 0.006, mirror=True)
+    red(k, (0.0, 0.025, 0.5), 0.005)
+    red(k, (0.0, -0.06, 0.35), 0.005)
+
+
+BUILDERS = {"hostile-raider": build_raider, "hostile-sentry": build_sentry, "hostile-gunline": build_gunline,
+            "hostile-wreckers": build_wreckers, "hostile-minelayers": build_minelayers}
 
 
 def look(hid):
+    if hid == "hostile-wreckers":
+        return S.Look("common", "Syndic", seed=304, density=0.5 * 6.0, tex=512, paint="#6a4a38", accent="#3d4146",
+                      metal="#2f3337", patch_cols=["#7a5a44", "#4a4c50", "#5c3a2a", "#8a6a4a"], trim=("#8a4a30", 0.5))
+    if hid == "hostile-minelayers":
+        return S.Look("uncommon", "Syndic", seed=305, density=0.5 * 7.0, tex=512, paint="#5c6049", accent="#3f4538",
+                      metal="#2f3331", patch_cols=["#656a53", "#4e5345", "#6a6650"], trim=("#7a5a3a", 0.5))
     if hid == "hostile-sentry":
         return S.Look("rare", "Ketch Drive Works", seed=301, density=0.5 * 5.0, tex=512, paint="#c9cdd2",
                       accent="#3a3f45", metal="#2c3036", engine="#ff8a5a")

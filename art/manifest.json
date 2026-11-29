@@ -392,6 +392,32 @@
     },
     {
       "group": "hostiles",
+      "id": "minelayers",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/hostiles/minelayers.png",
+        "webp": "public/art/hostiles/minelayers.webp",
+        "webp1080": "public/art/hostiles/minelayers-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 806,
+      "prompt": "Three slow heavy mine-laying spacecraft loitering far off at long range in deep space, broad drab olive-grey hulls with long dispenser racks along their flanks and large open ordnance bays at the stern, each dropping a trailing line of dark spherical mines behind it, a sparse scattered field of dozens of dark spherical mines drifting freely in three dimensions through the empty space between the camera and the ships, some large and close in the foreground, some tiny and far away, above and below the eye line at every height, each mine with one dim red-orange beacon light, nothing beneath them, only stars below, the ships well behind the field with faint pale thruster glow, cold and patient, a pale ringed gas giant far behind. Everything floats weightless in open outer space; there is no ground, no floor, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1000246,
+        "1080": 127718
+      }
+    },
+    {
+      "group": "hostiles",
       "id": "raiders",
       "files": {
         "master": "C:/Users/micha/starfall-art/masters/hostiles/raiders.png",
@@ -440,6 +466,32 @@
       "bytes": {
         "4k": 1104956,
         "1080": 131814
+      }
+    },
+    {
+      "group": "hostiles",
+      "id": "wreckers",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/hostiles/wreckers.png",
+        "webp": "public/art/hostiles/wreckers.webp",
+        "webp1080": "public/art/hostiles/wreckers-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 804,
+      "prompt": "A gang of four heavy salvage-yard warships charging toward the camera at point-blank range in deep space, brutal squat tug-like hulls welded together from cut-up sections of other ships, mismatched rust-brown and dark grey armour plates with weld seams and patches, huge open hydraulic grapple claws and shear jaws at their bows, spinning cutting heads throwing sparks, short heavy kinetic cannon, glowing red-orange floodlights and running lights, the nearest one has torn a hull plate loose and drags it on cables, drifting scrap and sparks, dynamic close diagonal composition, a pale ringed gas giant far behind, heavy and menacing. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1253488,
+        "1080": 263608
       }
     },
     {

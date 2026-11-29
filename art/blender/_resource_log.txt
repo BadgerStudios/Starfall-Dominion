@@ -252,3 +252,23 @@
 22:16:40 exported hostile-gunline: 7883 tris, 478 KB
 22:16:41 guard[render hostile-gunline.png] free_ram=15.7GB cpu=17%
 22:16:54 rendered C:\Users\micha\AppData\Local\Temp\claude\9519414f725d5b3e\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\hostile-gunline.png in 13s; free_ram=15.8GB
+03:19:13 hostile-wreckers: 4482 tris
+03:19:14 guard[export hostile-wreckers] free_ram=18.0GB cpu=11%
+03:19:14 exported hostile-wreckers: 4482 tris, 289 KB
+03:19:15 guard[render hostile-wreckers.png] free_ram=18.0GB cpu=17%
+03:19:22 rendered C:\Users\micha\AppData\Local\Temp/claude/9519414f725d5b3e/19a7e492-dbf4-4146-94ad-61611f3771df/scratchpad/preview\hostile-wreckers.png in 7s; free_ram=17.9GB
+03:19:22 hostile-minelayers: 5108 tris
+03:19:23 guard[export hostile-minelayers] free_ram=17.9GB cpu=13%
+03:19:23 exported hostile-minelayers: 5108 tris, 362 KB
+03:19:23 guard[render hostile-minelayers.png] free_ram=17.9GB cpu=12%
+03:19:31 rendered C:\Users\micha\AppData\Local\Temp/claude/9519414f725d5b3e/19a7e492-dbf4-4146-94ad-61611f3771df/scratchpad/preview\hostile-minelayers.png in 8s; free_ram=17.9GB
+03:20:46 hostile-wreckers: 4482 tris
+03:20:46 guard[export hostile-wreckers] free_ram=17.8GB cpu=17%
+03:20:47 exported hostile-wreckers: 4482 tris, 289 KB
+03:20:47 guard[render hostile-wreckers.png] free_ram=17.7GB cpu=17%
+03:20:58 rendered C:\Users\micha\AppData\Local\Temp/claude/9519414f725d5b3e/19a7e492-dbf4-4146-94ad-61611f3771df/scratchpad/preview\hostile-wreckers.png in 11s; free_ram=17.8GB
+03:20:58 hostile-minelayers: 5108 tris
+03:20:58 guard[export hostile-minelayers] free_ram=17.8GB cpu=6%
+03:20:59 exported hostile-minelayers: 5108 tris, 362 KB
+03:20:59 guard[render hostile-minelayers.png] free_ram=17.8GB cpu=10%
+03:21:08 rendered C:\Users\micha\AppData\Local\Temp/claude/9519414f725d5b3e/19a7e492-dbf4-4146-94ad-61611f3771df/scratchpad/preview\hostile-minelayers.png in 9s; free_ram=17.8GB
