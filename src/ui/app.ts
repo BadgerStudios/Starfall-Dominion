@@ -226,6 +226,18 @@ export class Ui {
         ${option('ultra', 'Ultra, 4K', 'Renders a 3840-pixel-wide frame and scales it to the window. Needs a strong graphics card.')}
       </div>
       <p class="fine">Rendering now at ${size.width} × ${size.height} pixels.</p>
+      <h4>Interface size</h4>
+      <div class="options">
+        ${(['smaller', 'auto', 'larger'] as const)
+          .map(
+            (id) =>
+              `<button data-act="uiscale" data-v="${id}" class="option${this.host.uiSize() === id ? ' on' : ''}" aria-pressed="${this.host.uiSize() === id}"><b>${id === 'auto' ? 'Auto' : id === 'smaller' ? 'Smaller' : 'Larger'}</b><span>${
+                id === 'auto' ? 'Follows the window: larger on 4K and high-DPI screens, a little smaller on small laptops.' : id === 'smaller' ? 'More map, smaller panels and text.' : 'Bigger panels and text, easier to read from a distance.'
+              }</span></button>`,
+          )
+          .join('')}
+      </div>
+      <p class="fine">Panels are at ${Math.round(this.host.uiZoom() * 100)}% for this window. The map always renders at full resolution.</p>
       <h4>Sound</h4>
       <div class="options">
         <button data-act="mute" class="option${this.host.muted() ? '' : ' on'}"><b>${this.host.muted() ? 'Sound is off' : 'Sound is on'}</b><span>Effects and ambient music. Select to switch.</span></button>
@@ -898,6 +910,9 @@ export class Ui {
         break;
       case 'quality':
         this.host.setQuality(v as 'performance' | 'high' | 'ultra');
+        break;
+      case 'uiscale':
+        if (v === 'smaller' || v === 'auto' || v === 'larger') this.host.setUiSize(v);
         break;
       case 'to-title':
         ui.modal = null;

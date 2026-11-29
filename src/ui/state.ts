@@ -84,6 +84,11 @@ export interface Host {
   quality(): 'performance' | 'high' | 'ultra';
   setQuality(quality: 'performance' | 'high' | 'ultra'): void;
   renderSize(): { width: number; height: number };
+  /** Interface size: Auto follows the screen; Smaller and Larger nudge it. */
+  uiSize(): 'smaller' | 'auto' | 'larger';
+  setUiSize(size: 'smaller' | 'auto' | 'larger'): void;
+  /** The interface zoom in effect, for the settings readout. */
+  uiZoom(): number;
   hasSave(): boolean;
   /** Online play: whether a server is reachable, and who is signed in. */
   online(): { available: boolean; signedIn: boolean; name: string; status: 'ok' | 'syncing' | 'reconnecting' };

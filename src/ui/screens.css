@@ -2033,3 +2033,259 @@ button.big {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------- interface scale */
+
+/* Panels follow the screen (see src/ui/scale.ts); the map does not. */
+:root {
+  --ui-zoom: 1;
+}
+
+#topbar,
+#rail,
+#roster,
+#inspector,
+#hint,
+#ticker,
+#mobilenav,
+#drawer,
+#modal,
+#title,
+#toasts {
+  zoom: var(--ui-zoom);
+}
+
+/* Things positioned in map space scale their own type instead. */
+.map-label.node b {
+  font-size: calc(16px * var(--ui-zoom));
+}
+
+.map-label.node span {
+  font-size: calc(12px * var(--ui-zoom));
+}
+
+.map-label.ship {
+  font-size: calc(12.5px * var(--ui-zoom));
+  padding: calc(1px * var(--ui-zoom)) calc(7px * var(--ui-zoom));
+}
+
+.hold-ring {
+  width: calc(58px * var(--ui-zoom));
+  height: calc(58px * var(--ui-zoom));
+  -webkit-mask: radial-gradient(circle, transparent calc(23px * var(--ui-zoom)), #000 calc(24px * var(--ui-zoom)));
+  mask: radial-gradient(circle, transparent calc(23px * var(--ui-zoom)), #000 calc(24px * var(--ui-zoom)));
+}
+
+#ctxmenu {
+  min-width: calc(230px * var(--ui-zoom));
+  max-width: min(calc(320px * var(--ui-zoom)), calc(100vw - 20px));
+}
+
+.ctx-card header b {
+  font-size: calc(17px * var(--ui-zoom));
+}
+
+.ctx-card header span,
+.ctx-item span {
+  font-size: calc(12.5px * var(--ui-zoom));
+}
+
+.ctx-item {
+  min-height: calc(40px * var(--ui-zoom));
+  padding: calc(9px * var(--ui-zoom)) calc(10px * var(--ui-zoom));
+  font-size: calc(14.5px * var(--ui-zoom));
+}
+
+/* ------------------------------------------------------- landscape phones */
+
+/* A phone on its side: one thin bar on top, the rail back at the left, and
+   the map keeps most of the height. */
+@media (max-width: 900px) and (max-height: 520px) and (orientation: landscape) {
+  :root {
+    --top: 46px;
+    --rail: 58px;
+  }
+
+  #topbar {
+    flex-wrap: nowrap;
+    gap: 10px;
+    padding: 0 8px;
+    align-items: center;
+  }
+
+  .brand b {
+    font-size: 15px;
+  }
+
+  .gauges {
+    order: 0;
+    flex: 1 1 auto;
+    margin: 0;
+    border-top: 0;
+  }
+
+  .gauge {
+    padding: 2px 10px 6px;
+  }
+
+  .gauge b {
+    font-size: 14px;
+  }
+
+  .gauge span {
+    font-size: 10.5px;
+  }
+
+  .transport {
+    margin-left: 0;
+  }
+
+  .seg button {
+    min-height: 30px;
+    padding: 0 8px;
+  }
+
+  #rail {
+    top: var(--top);
+    left: 0;
+    right: auto;
+    bottom: 0;
+    width: var(--rail);
+    height: auto;
+    flex-direction: column;
+    padding: 4px 0;
+    border-top: 0;
+    border-right: 1px solid var(--rule);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  #rail > button {
+    flex: none;
+    min-width: 0;
+    min-height: 50px;
+    font-size: 10px;
+    gap: 3px;
+  }
+
+  #rail > button.on::before {
+    left: 0;
+    right: auto;
+    top: 6px;
+    bottom: 6px;
+    width: 3px;
+    height: auto;
+  }
+
+  #rail .spacer {
+    display: block;
+  }
+
+  .menu {
+    left: calc(var(--rail) + 6px);
+    right: auto;
+    bottom: 6px;
+  }
+
+  #mobilenav {
+    left: calc(var(--rail) + 8px);
+    top: calc(var(--top) + 8px);
+  }
+
+  #mobilenav button {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+
+  #roster,
+  #inspector {
+    left: calc(var(--rail) + 8px);
+    right: 8px;
+    bottom: 8px;
+    max-height: calc(100% - var(--top) - 56px);
+  }
+
+  #hint {
+    top: auto;
+    bottom: 8px;
+    left: calc(var(--rail) + 8px);
+    right: 8px;
+    padding: 6px 10px;
+    gap: 10px;
+  }
+
+  #hint b {
+    font-size: 14px;
+  }
+
+  #hint span {
+    font-size: 12.5px;
+  }
+
+  #hint button {
+    min-height: 28px;
+  }
+
+  #toasts {
+    top: calc(var(--top) + 6px);
+  }
+
+  #drawer {
+    inset: var(--top) 0 0 var(--rail);
+  }
+
+  .screen-banner {
+    height: 120px;
+  }
+
+  .screen-head {
+    padding: 8px 12px 4px;
+  }
+
+  .screen-title h1 {
+    font-size: 24px;
+  }
+
+  .head-stats {
+    margin-top: 6px;
+  }
+
+  .tabs button {
+    min-height: 36px;
+  }
+
+  #ctxmenu {
+    left: calc(var(--rail) + 8px) !important;
+    bottom: 8px;
+    max-width: 360px;
+  }
+
+  #title {
+    padding: 0 20px 24px;
+  }
+
+  .title-block h1 {
+    font-size: 40px;
+  }
+
+  .title-block h1 span {
+    font-size: 13px;
+    margin-top: 4px;
+  }
+
+  .title-sub {
+    margin: 10px 0 14px;
+    font-size: 14px;
+  }
+
+  .title-actions button {
+    min-height: 40px;
+    padding: 0 18px;
+    font-size: 14px;
+  }
+
+  .title-kicker {
+    margin-bottom: 6px;
+  }
+}

@@ -8,7 +8,8 @@ import { esc } from './format';
  * so a missing file never shows a broken-image icon.
  *
  * Each picture exists twice: `<id>.webp` at 4K and `<id>-1080.webp` at
- * 1920 wide (1024 for portraits). Ultra quality asks for the 4K copy.
+ * 1920 wide (1024 for portraits). Ultra quality, or a screen of 2400 device
+ * pixels or more, gets the 4K copy.
  */
 
 export type ArtGroup = 'title' | 'portraits' | 'locations' | 'facilities' | 'hostiles' | 'backdrops' | 'endings' | 'ships';
@@ -38,9 +39,14 @@ export function setArtQuality(quality: 'performance' | 'high' | 'ultra'): void {
   full = quality === 'ultra';
 }
 
+/** Screens wide enough, in device pixels, to show the 4K copies at a gain. */
+function wantsFull(): boolean {
+  return full || window.innerWidth * (window.devicePixelRatio || 1) >= 2400;
+}
+
 export function artUrl(group: ArtGroup, id: string): string {
   const safe = id.replace(/[^a-z0-9_-]/gi, '-');
-  return `./art/${group}/${safe}${full ? '' : '-1080'}.webp`;
+  return `./art/${group}/${safe}${wantsFull() ? '' : '-1080'}.webp`;
 }
 
 /** Inline style that hands a picture to CSS as `--art`. */

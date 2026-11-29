@@ -14,6 +14,7 @@ import { advance, createGame, dispatch, migrate } from './sim/engine';
 import type { Command, GameState, SimEvent } from './sim/types';
 import { Ui } from './ui/app';
 import { loadArtIndex, setArtQuality } from './ui/art';
+import { applyScale, currentZoom, setUiSize, uiSize } from './ui/scale';
 import { loadModelIndex } from './render/models';
 import type { Host } from './ui/state';
 
@@ -254,6 +255,12 @@ function boot(): void {
       ui.invalidate();
     },
     renderSize: () => view.renderSize(),
+    uiSize: () => uiSize(),
+    setUiSize(size): void {
+      setUiSize(size);
+      ui.invalidate();
+    },
+    uiZoom: () => currentZoom(),
     hasSave: () => hadSave || state.time > 0,
     online: () => ({ available: net.available, signedIn: isOnline(), name: net.name, status: net.status }),
     async signIn(name, password, create): Promise<string | null> {
@@ -287,7 +294,12 @@ function boot(): void {
     ui.invalidate();
     ui.render(true);
   });
-  window.addEventListener('resize', () => view.resize());
+  applyScale();
+  window.addEventListener('resize', () => {
+    applyScale();
+    view.resize();
+    ui.invalidate();
+  });
 
   // Browsers only allow audio after a gesture, so the first press starts it.
   const unlock = (): void => unlockAudio();
