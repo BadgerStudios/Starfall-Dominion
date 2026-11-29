@@ -1,0 +1,993 @@
+{
+  "assets": [
+    {
+      "group": "backdrops",
+      "id": "menu-1",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/backdrops/menu-1.png",
+        "webp": "public/art/backdrops/menu-1.webp",
+        "webp1080": "public/art/backdrops/menu-1-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 901,
+      "prompt": "Deep space: faint violet-blue dust lanes and dense tiny stars across a near-black sky, the dim edge of a giant cream and tan banded gas giant just visible in the lower right corner, thin pale ring line. Very dark overall, mostly near-black deep space, low contrast, calm and empty, lots of negative space, subtle and quiet, photoreal astrophotography, matte painting. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 132592,
+        "1080": 47216
+      }
+    },
+    {
+      "group": "backdrops",
+      "id": "menu-2",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/backdrops/menu-2.png",
+        "webp": "public/art/backdrops/menu-2.webp",
+        "webp1080": "public/art/backdrops/menu-2-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 902,
+      "prompt": "Deep space astrophotography: a soft wide diagonal band of faint violet-blue interstellar dust and dense tiny stars crossing from the lower left to the upper right, the thin dim pale crescent edge of a huge cream gas giant just visible at the far right edge of the frame, the rest dark. Very dark overall, mostly near-black deep space, low contrast, calm and empty, lots of negative space, subtle and quiet, photoreal astrophotography, matte painting. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 125784,
+        "1080": 35494
+      }
+    },
+    {
+      "group": "endings",
+      "id": "release",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/endings/release.png",
+        "webp": "public/art/endings/release.webp",
+        "webp1080": "public/art/endings/release-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 1001,
+      "prompt": "Dawn light inside a vast cold-storage hall on a space station: long rows of opened cryogenic sleeper pods with frost and mist rolling out, people in faded grey-blue work coveralls waking and standing up, helping each other, warm golden light pouring in from the upper right across the rows, hopeful, emotional, a sense of freedom, painted realism. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 73,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1390534,
+        "1080": 382858
+      }
+    },
+    {
+      "group": "endings",
+      "id": "seal",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/endings/seal.png",
+        "webp": "public/art/endings/seal.webp",
+        "webp1080": "public/art/endings/seal-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 1002,
+      "prompt": "A vast dark cold storage vault inside a space station: endless rows of sealed frosted cryogenic sleeper pods stacked in tiers, each with a sleeping shape inside and a tiny amber status light, receding into blue darkness, a heavy circular vault door in the foreground almost closed with only a narrow strip of warm light, a faint ring of pale brass light hovering high in the darkness above the pods like a watching presence, frost, cold mist, lonely, melancholy, silent. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1463516,
+        "1080": 215226
+      }
+    },
+    {
+      "group": "endings",
+      "id": "settle",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/endings/settle.png",
+        "webp": "public/art/endings/settle.webp",
+        "webp1080": "public/art/endings/settle-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 1004,
+      "prompt": "Inside a boarding concourse of a space station, seen from behind the crowd: a long line of people wrapped in grey blankets, just woken from cold sleep, walking slowly toward the open airlock of a waiting government transport spacecraft whose dark green and pale grey hull fills the far end of the hall, two uniformed officials in dark green guiding them, warm interior light, a few small plain green indicator lamps, bare blank walls with no signs, no screens, no door signs and no lettering of any kind, orderly and bittersweet, a cream ringed gas giant visible through a tall window. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1247986,
+        "1080": 177116
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "command",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/command.png",
+        "webp": "public/art/facilities/command.webp",
+        "webp1080": "public/art/facilities/command-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "The command office of a space station: a cluttered traffic control desk with old screens showing abstract glowing shapes, a very old dented coffee machine, a large window looking out on a ringed cream gas giant and docked spacecraft, warm desk lamps. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1461544,
+        "1080": 294402
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "dronebay",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/dronebay.png",
+        "webp": "public/art/facilities/dronebay.webp",
+        "webp1080": "public/art/facilities/dronebay-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 702,
+      "prompt": "A drone bay hangar inside a space station: tall wall racks stacked three levels high holding rows of identical unarmed flying industrial gathering drones, each the size of a small shuttle, boxy off-white bodies with folded grabber arms, small thruster pods and cyan sensor lights, clamped in docking cradles, a launch rail leading to an open hangar door showing dark space, amber work lights. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 73,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1324618,
+        "1080": 399514
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "fabricator",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/fabricator.png",
+        "webp": "public/art/facilities/fabricator.webp",
+        "webp1080": "public/art/facilities/fabricator-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "A fabrication workshop in a space station: three heavy industrial presses in a row, an overhead welding gantry with bright sparks, racks of machined components, a foreman's clipboard on a workbench. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 73,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1345098,
+        "1080": 400676
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "reactor",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/reactor.png",
+        "webp": "public/art/facilities/reactor.webp",
+        "webp1080": "public/art/facilities/reactor-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "A fusion plant hall in a space station: four huge toroidal magnetic coils around a glowing pale blue-white plasma core, two original coils old and worn off-white, two mismatched replacements salvaged from a derelict with different coloured plates, catwalks and thick cables. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 73,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1411482,
+        "1080": 434422
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "refinery",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/refinery.png",
+        "webp": "public/art/facilities/refinery.webp",
+        "webp1080": "public/art/facilities/refinery-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "A refinery deck in a space station: a tall separator stack, a glowing orange crucible of molten metal, conveyor and tailings pipe line running out through the hull, heat haze, steam. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 77,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1451330,
+        "1080": 367420
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "repairdock",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/repairdock.png",
+        "webp": "public/art/facilities/repairdock.webp",
+        "webp1080": "public/art/facilities/repairdock-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "A repair dock in a space station seen from close outside: an off-white salvage spaceship held in a heavy docking cradle, two articulated cranes swapping hull plates, amber floodlights, tiny crew in spacesuits, a ringed cream gas giant in the background, dark space. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1231670,
+        "1080": 247330
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "shipyard",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/shipyard.png",
+        "webp": "public/art/facilities/shipyard.webp",
+        "webp1080": "public/art/facilities/shipyard-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 702,
+      "prompt": "An orbital shipyard attached to the outside of a space station, floating in outer space: one enclosed construction slip like a long covered hangar tube, and next to it an open girder framework cradle holding the half-built skeleton of an off-white salvage spacecraft, its ribs and hull plates partly fitted, bright welding sparks drifting weightless, small gantry robots, amber floodlights, a ringed cream gas giant in the background. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1106784,
+        "1080": 193808
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "surveylab",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/surveylab.png",
+        "webp": "public/art/facilities/surveylab.webp",
+        "webp1080": "public/art/facilities/surveylab-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "A survey laboratory clean room in a space station: a glass isolation bench holding a strange dark unpowered salvaged device, sample containers, scanners with cyan light, sterile pale surfaces contrasted with the worn station. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1188786,
+        "1080": 226204
+      }
+    },
+    {
+      "group": "facilities",
+      "id": "warehouse",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/facilities/warehouse.png",
+        "webp": "public/art/facilities/warehouse.webp",
+        "webp1080": "public/art/facilities/warehouse-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 701,
+      "prompt": "A large warehouse bay in a space station: four tall bays of cargo containers and crates racked to the ceiling, an overhead crane, small dock crew figures in the distance, pallets and straps. Inside an old patched-up space station: worn off-white and gunmetal painted metal, panel lines, scuffs, exposed pipes and cables, warm amber brass work lights, small cyan indicator lights, lived-in and practical, no people or only distant small figures. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 69,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1419248,
+        "1080": 419974
+      }
+    },
+    {
+      "group": "hostiles",
+      "id": "gunline",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/hostiles/gunline.png",
+        "webp": "public/art/hostiles/gunline.webp",
+        "webp1080": "public/art/hostiles/gunline-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 802,
+      "prompt": "A line of four heavy armoured spacecraft warships in deep space, blunt slab-sided hulls of thick dark grey armour plate with rust-orange trim, no masts, no decks, flying in a staggered line and firing broadsides of heavy cannon from their flanks, bright muzzle flashes, tracer streams of point defence fire, drifting debris and smoke, red-orange lights, a pale ringed gas giant behind, grim and heavy. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1447376,
+        "1080": 214398
+      }
+    },
+    {
+      "group": "hostiles",
+      "id": "raiders",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/hostiles/raiders.png",
+        "webp": "public/art/hostiles/raiders.webp",
+        "webp1080": "public/art/hostiles/raiders-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 803,
+      "prompt": "A pack of five small fast raider spacecraft streaking toward the camera in a loose attack formation, sleek wedge-shaped attack boats with thin hulls of mismatched rust-brown and dark grey plates, welded patches, glowing red-orange running lights and hot engine trails, two of them launching torpedoes with bright exhaust plumes, dynamic diagonal composition with motion streaks, a pale ringed gas giant far behind, menacing. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1262086,
+        "1080": 182864
+      }
+    },
+    {
+      "group": "hostiles",
+      "id": "sentries",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/hostiles/sentries.png",
+        "webp": "public/art/hostiles/sentries.webp",
+        "webp1080": "public/art/hostiles/sentries-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 801,
+      "prompt": "Several automated weapon platforms floating in a widely spaced formation in deep space, each a mirror-polished angular drone with a long lance emitter, reflecting the sunlight, a thin bright energy beam firing, small red-orange warning lights, cold and mechanical, a pale gas giant far behind. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1104956,
+        "1080": 131814
+      }
+    },
+    {
+      "group": "locations",
+      "id": "breakers",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/breakers.png",
+        "webp": "public/art/locations/breakers.webp",
+        "webp1080": "public/art/locations/breakers-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 602,
+      "prompt": "A ramshackle salvage breaking yard floating in outer space, strung between three huge gutted cargo spacecraft hulls with their plating stripped to the ribs, cables, gantries and scaffolding linking them, mismatched rust-brown and dark grey plates, bright welding sparks, red-orange work lights, small salvage tugs towing hull sections and scrap in nets, a pale gas giant behind. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1325946,
+        "1080": 278252
+      }
+    },
+    {
+      "group": "locations",
+      "id": "cinder",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/cinder.png",
+        "webp": "public/art/locations/cinder.webp",
+        "webp1080": "public/art/locations/cinder-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 601,
+      "prompt": "A dark asteroid field of cooled black industrial slag: jagged dark metallic rocks with veins of dull glowing orange molten ore still cooling inside, drifting clouds of dark dust and ash, rim lighting from the upper right, the faint pale curve of a gas giant far behind, ominous and smoky, a tiny mining ship with amber lights cutting a glowing seam. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1248414,
+        "1080": 190648
+      }
+    },
+    {
+      "group": "locations",
+      "id": "countinghouse",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/countinghouse.png",
+        "webp": "public/art/locations/countinghouse.webp",
+        "webp1080": "public/art/locations/countinghouse-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 601,
+      "prompt": "A spotless formal ringed space station, ivory white and glossy black hull with fine gold trim, several perfect concentric rings around a central spire, rows of warm amber windows, clean, ceremonial, silent and wealthy, a pale ringed gas giant in the background. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1443956,
+        "1080": 235646
+      }
+    },
+    {
+      "group": "locations",
+      "id": "deepwell",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/deepwell.png",
+        "webp": "public/art/locations/deepwell.webp",
+        "webp1080": "public/art/locations/deepwell-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 601,
+      "prompt": "A large dark industrial storage facility hanging just above the night side cloud deck of a gas giant, dark blue-grey clouds below faintly lit by distant lightning, the facility is a heavy cluster of blocky modules and cooling fins, rows of dim amber emergency lights and a few small cyan lights still on, a faint power glow, secret, cold and hidden, the planet's pale rings a thin line in the dark sky. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1386354,
+        "1080": 190978
+      }
+    },
+    {
+      "group": "locations",
+      "id": "gap",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/gap.png",
+        "webp": "public/art/locations/gap.webp",
+        "webp1080": "public/art/locations/gap-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 601,
+      "prompt": "A clear lane of open space between two small grey cratered shepherd moonlets on either side of the frame, thin ring material streaming between them, the broad pale rings of a gas giant stretching away into the distance, tiny distant ship engine lights moving through the gap, a lonely navigation buoy with a small cyan light. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1014178,
+        "1080": 126894
+      }
+    },
+    {
+      "group": "locations",
+      "id": "hollows",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/hollows.png",
+        "webp": "public/art/locations/hollows.webp",
+        "webp1080": "public/art/locations/hollows-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 604,
+      "prompt": "Nine separate identical cylindrical space habitats, short fat drums each with a ring of lit windows, floating side by side in three neat rows of three like a grid formation, evenly spaced apart, receding into the distance, all perfectly intact, dim warm windows still lit, docking ports open and waiting, completely silent and empty, eerie stillness, thin haze, the pale edge of a ringed gas giant far behind. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1403544,
+        "1080": 206494
+      }
+    },
+    {
+      "group": "locations",
+      "id": "ladder",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/ladder.png",
+        "webp": "public/art/locations/ladder.webp",
+        "webp1080": "public/art/locations/ladder-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 602,
+      "prompt": "An asteroid belt in outer space: thousands of grey and pale tan silicate rocks of all sizes floating weightless, arranged in layered stepped bands like terraces receding into the distance, fine glittering dust between them, the vast gas giant Vantor, softly banded in cream, tan and pale grey, with broad pale flat rings visible far away, a tiny off-white survey spacecraft with amber lights flying between the floating rocks for scale. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 77,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1336900,
+        "1080": 357918
+      }
+    },
+    {
+      "group": "locations",
+      "id": "lantern",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/lantern.png",
+        "webp": "public/art/locations/lantern.webp",
+        "webp1080": "public/art/locations/lantern-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 603,
+      "prompt": "A tidy government survey spacecraft, a long sleek starship with a hull painted dark green and pale grey, sensor dishes and antenna booms deployed, dimmed soft green running lights, parked discreetly in deep space at the quiet outer edge of a gas giant's rings, mostly empty dark space around it, the distant pale ringed planet small in the background. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1050208,
+        "1080": 119674
+      }
+    },
+    {
+      "group": "locations",
+      "id": "needle",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/needle.png",
+        "webp": "public/art/locations/needle.webp",
+        "webp1080": "public/art/locations/needle-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 602,
+      "prompt": "An immensely long thin derelict communications spire floating in outer space, a four-kilometre lattice needle seen diagonally across the frame, studded with dish antennas, small red warning beacons and faint amber emergency lights still on, a few small rust-brown salvage spacecraft with red-orange lights hovering around it, a pale ringed gas giant far behind. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1133808,
+        "1080": 157552
+      }
+    },
+    {
+      "group": "locations",
+      "id": "quietus",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/quietus.png",
+        "webp": "public/art/locations/quietus.webp",
+        "webp1080": "public/art/locations/quietus-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 601,
+      "prompt": "A single tall smooth dark monolithic beacon floating alone in empty space, perfectly still, faint pale light pulsing along a thin seam, no other objects nearby, utter silence and emptiness, a faint dust lane behind it and the distant pale crescent of a gas giant, eerie, unexplained, ominous minimalism. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 845140,
+        "1080": 89930
+      }
+    },
+    {
+      "group": "locations",
+      "id": "tallow",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/tallow.png",
+        "webp": "public/art/locations/tallow.webp",
+        "webp1080": "public/art/locations/tallow-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 603,
+      "prompt": "A huge old wheel-shaped space station seen from a distance: a large circular habitat ring connected by six spokes to a central hub, patched with mismatched off-white and gunmetal hull plates, welded repairs and exposed truss, hundreds of tiny warm amber windows and work lights along the ring, small salvage spacecraft docked at one spoke. Behind it, the vast gas giant Vantor, softly banded in cream, tan and pale grey, with broad pale flat rings, fills the right side of the background, its rings crossing behind the station. Everything floats weightless in open outer space; there is no ground, no surface, no horizon and no water anywhere. Deep space is dark but not pure black, with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1370440,
+        "1080": 286106
+      }
+    },
+    {
+      "group": "locations",
+      "id": "vlow",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/locations/vlow.png",
+        "webp": "public/art/locations/vlow.webp",
+        "webp1080": "public/art/locations/vlow-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 601,
+      "prompt": "Skimming low over the turbulent cloud deck of a gas giant: towering cream, tan and grey cloud bands and storm swirls fill the lower two thirds, thin atmosphere haze, the broad pale rings arcing across the dark sky above, a single small off-white mining ship with amber work lights skimming the cloud tops trailing a faint vapour wake, golden sunlight from the upper right. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 81,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1174172,
+        "1080": 152010
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "brine",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/brine.png",
+        "webp": "public/art/portraits/brine.webp",
+        "webp1080": "public/art/portraits/brine-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 503,
+      "prompt": "A woman in her early forties, tanned skin, bright red-copper hair styled in an undercut with the sides shaved short and longer hair swept over the top, a thin pale vertical scar cutting straight through her left eyebrow, wearing a worn rust-brown leather flight jacket over dark work gear, a salvage crew captain. A wide, dangerous grin. Painted realism portrait, oil painting over photographic realism, visible fine brushwork, chest-up, three-quarter view facing slightly left, looking at the viewer, dark neutral charcoal background, soft warm key light from the upper right, subtle rim light in red-orange on the left edge, plain unbranded clothing with no patches, badges, insignia, logos or name tags, realistic natural skin texture, detailed eyes, sharp focus on the face, muted colours, cinematic science fiction character portrait. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 539546,
+        "1080": 82410
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "karr",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/karr.png",
+        "webp": "public/art/portraits/karr.webp",
+        "webp1080": "public/art/portraits/karr-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 503,
+      "prompt": "A woman in her sixties of African descent with dark brown skin, black hair tied back and dusted with white frost, tiny frost crystals on her eyelashes and on the shoulders of her clothes, wearing a faded grey-blue work coverall with white trim, a shift foreman just woken from a century in cold sleep. Dazed but dignified expression, pale breath mist. Painted realism portrait, oil painting over photographic realism, visible fine brushwork, chest-up, three-quarter view facing slightly left, looking at the viewer, dark neutral charcoal background, soft warm key light from the upper right, subtle rim light in pale icy blue on the left edge, plain unbranded clothing with no patches, badges, insignia, logos or name tags, realistic natural skin texture, detailed eyes, sharp focus on the face, muted colours, cinematic science fiction character portrait. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 601562,
+        "1080": 102936
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "marrin",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/marrin.png",
+        "webp": "public/art/portraits/marrin.webp",
+        "webp1080": "public/art/portraits/marrin-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 501,
+      "prompt": "A woman in her thirties, pale skin, sleek straight black bob haircut with a sharp fringe, wearing a black high-collared formal coat with thin gold piping, a corporate senior auditor. Composed, unreadable, cool expression. Painted realism portrait, oil painting over photographic realism, visible fine brushwork, chest-up, three-quarter view facing slightly left, looking at the viewer, dark neutral charcoal background, soft warm key light from the upper right, subtle rim light in pale gold on the left edge, plain unbranded clothing with no patches, badges, insignia, logos or name tags, realistic natural skin texture, detailed eyes, sharp focus on the face, muted colours, cinematic science fiction character portrait. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 420070,
+        "1080": 56622
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "quill",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/quill.png",
+        "webp": "public/art/portraits/quill.webp",
+        "webp1080": "public/art/portraits/quill-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 502,
+      "prompt": "A woman in her late fifties of African descent with deep warm brown skin, silver-grey hair pulled back in a tight bun, a pair of small reading glasses pushed up and resting on top of her head above her hairline, her eyes uncovered, laugh lines, wearing a worn grey work jacket with cream trim and a high utility collar, the dockmaster of a space station. Tired, kind and sharp expression, a faint knowing smile. Painted realism portrait, oil painting over photographic realism, visible fine brushwork, chest-up, three-quarter view facing slightly left, looking at the viewer, dark neutral charcoal background, soft warm key light from the upper right, subtle rim light in warm brass gold on the left edge, plain unbranded clothing with no patches, badges, insignia, logos or name tags, realistic natural skin texture, detailed eyes, sharp focus on the face, muted colours, cinematic science fiction character portrait. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 671306,
+        "1080": 98696
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "solvang",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/solvang.png",
+        "webp": "public/art/portraits/solvang.webp",
+        "webp1080": "public/art/portraits/solvang-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 501,
+      "prompt": "A man in his forties, fair skin, light brown hair neatly side-parted, clean shaven, wearing a dark green civil-service uniform jacket with pale green trim and a neat stand collar, a government delegate. Polite, careful, reserved expression. Painted realism portrait, oil painting over photographic realism, visible fine brushwork, chest-up, three-quarter view facing slightly left, looking at the viewer, dark neutral charcoal background, soft warm key light from the upper right, subtle rim light in soft verdigris green on the left edge, plain unbranded clothing with no patches, badges, insignia, logos or name tags, realistic natural skin texture, detailed eyes, sharp focus on the face, muted colours, cinematic science fiction character portrait. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 373256,
+        "1080": 50204
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "tally",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/tally.png",
+        "webp": "public/art/portraits/tally.webp",
+        "webp1080": "public/art/portraits/tally-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 502,
+      "prompt": "An abstract machine presence in total darkness: a large perfect ring of pale brass-gold light floating in the centre, with faint concentric rings of tiny glowing abstract ledger glyphs and tick marks slowly turning around it, like an orrery of light, soft volumetric glow, fine dust motes, no face, no figure, symmetrical, minimal, mysterious and patient. Dark charcoal background, painted realism, cinematic. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 236990,
+        "1080": 43654
+      }
+    },
+    {
+      "group": "portraits",
+      "id": "wren",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/portraits/wren.png",
+        "webp": "public/art/portraits/wren.webp",
+        "webp1080": "public/art/portraits/wren-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1024,
+        1024
+      ],
+      "seed": 504,
+      "prompt": "A young Black woman in her twenties, close-cropped black hair, a single plain matte grey aviation headset hanging around her neck, not on her head, her ears uncovered, wearing a plain teal flight suit with thin cyan piping, no patches, a spaceship pilot. A quick confident grin. Painted realism portrait, oil painting over photographic realism, visible fine brushwork, chest-up, three-quarter view facing slightly left, looking at the viewer, dark neutral charcoal background, soft warm key light from the upper right, subtle rim light in cool cyan on the left edge, plain unbranded clothing with no patches, badges, insignia, logos or name tags, realistic natural skin texture, detailed eyes, sharp focus on the face, muted colours, cinematic science fiction character portrait. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x2 (4x-UltraSharp) then Lanczos to 2048x2048",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 479196,
+        "1080": 55506
+      }
+    },
+    {
+      "group": "title",
+      "id": "alt",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/title/alt.png",
+        "webp": "public/art/title/alt.webp",
+        "webp1080": "public/art/title/alt-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 3305,
+      "prompt": "Wide establishing shot in deep space. On the right half of the frame, the vast gas giant Vantor, softly banded in cream, tan and pale grey, with broad pale flat rings seen at a distance as a huge sphere, its rings a thin bright ellipse crossing in front of it. In the middle distance, small against the planet, an old patched ring station with spokes, dotted with warm amber lights. In the foreground right of centre, a small fleet of three worn salvage spacecraft with blocky industrial hulls painted chipped off-white vellum, patched plates, panel lines, grime, exposed truss frames, tiny amber brass work lights and small cyan navigation lights, pale blue-white engine glow, flying in loose formation, bright white hulls catching the sunlight. The entire left third of the image is calm, dark, empty space with faint violet-blue dust lanes and dense small stars, no objects. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 757414,
+        "1080": 101100
+      }
+    },
+    {
+      "group": "title",
+      "id": "main",
+      "files": {
+        "master": "C:/Users/micha/starfall-art/masters/title/main.png",
+        "webp": "public/art/title/main.webp",
+        "webp1080": "public/art/title/main-1080.webp"
+      },
+      "engine": "klein (FLUX.2 Klein 4B fp8, 4 steps, cfg 1)",
+      "base_size": [
+        1536,
+        864
+      ],
+      "seed": 4402,
+      "prompt": "Low wide angle in deep space looking along the edge of the vast gas giant Vantor, softly banded in cream, tan and pale grey, with broad pale flat rings, the planet's huge curved limb rising from the lower right, rings sweeping overhead as a bright pale arc. A small fleet of four worn salvage spacecraft with blocky industrial hulls painted chipped off-white vellum, patched plates, panel lines, grime, exposed truss frames, tiny amber brass work lights and small cyan navigation lights, pale blue-white engine glow, moving away from the camera toward a distant patched ring station with spokes and warm amber lights, all on the right side of the frame. The spacecraft are small against the vast planet. The left third of the image is calm, dark, empty space with faint violet-blue dust lanes and dense small stars. Photoreal cinematic concept art, matte painting finish, film still. Key light from a warm white-gold sun at the upper right, cool blue-grey bounce light. Muted used-future industrial palette of off-white, gunmetal, warm brass amber and small cyan accents. Quiet, melancholy, immense scale, like Alien 1979 and The Expanse. Shot on 35mm anamorphic film, soft volumetric light, atmospheric depth, subtle film grain, highly detailed realistic hard-surface design. Clean image with no text, no lettering, no logos and no interface elements.",
+      "negative_prompt": "(none - Klein ignores negative prompts; 'no text' stated in prompt)",
+      "upscale": "studio upscale fast x3 (4x-UltraSharp) then Lanczos to 3840x2160",
+      "webp_quality": {
+        "4k": 85,
+        "1080": 82
+      },
+      "bytes": {
+        "4k": 1074428,
+        "1080": 141846
+      }
+    }
+  ],
+  "note": "Starfall: Dominion 2D art. Generated locally with the AI Studio (ComfyUI). See art/ART-BIBLE.md."
+}

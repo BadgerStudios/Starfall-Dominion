@@ -4,4 +4,5 @@ server/dist
 android/app/build
 *.db
 release
-art/manifest.json
+data/
+__pycache__/
