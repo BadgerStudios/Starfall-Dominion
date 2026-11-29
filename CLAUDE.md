@@ -35,7 +35,12 @@ Everything below is merged on `main`, built, and running on the public alpha at 
   - Chat: direct messages on `dm:<lowId>:<highId>` channels (blocks both ways), `GET /api/social/dms`, `GET /api/social/dm/<name>`, `POST /api/social/report` (audit type `report`); client unread per channel, @mentions, New divider (`starfall.chatread`), online dots, Message/Report on profile cards, Link in chat (`[[nodeId]]`) on a place's hold menu.
   - Map overlays: Yields, Danger, Routes, Players (`Lenses` in systemView.ts, `starfall.lenses`), bar in `#dock`.
   - Standing orders: mining runs (`set_run` / `clear_run`, `ShipInstance.run`, schema 11, content 0.13.0-runs, `tests/runs.test.ts`).
-  - Not built yet: shift-queued orders with path lines, market buy orders and price history, movable HUD panels.
+  - Queued courses: Shift-tap a place or point (or Add to course) appends a waypoint (`queue_travel`, `queue_move`, `clear_queue`, `ShipInstance.queue`, max 8, schema 12, `tests/queue.test.ts`); the map draws the whole course.
+  - Market buy orders and price history: `orders` and `trades` tables, routes `market/orders|prices|order|fill|order-cancel`, credits escrowed, 5% fee on fills, sweep refunds, conservation covers order escrow; client price strip (best ask, best bid, last, 14-day sparkline), Sell now to a buy order, Mine lists both.
+  - Battle reports: `GameState.reports` (last 40, schema 13), Overview → Reports, unread pill per campaign (`<seenKey>.reports`), battles in the away summary; first lost engagement is mended free once (`first_loss_mended` flag).
+  - Handbook: `src/ui/goals.ts`, 13 goals with Go, Overview → Goals, next goal on the hint bar when no contract step waits, `starfall.goals`.
+  - Alliances: `Join an alliance` pill for online players outside one; weekly shared goal (fixed Bronze 5k / Silver 20k / Gold 60k units delivered, baselines in `alliance_week`, resets Monday 00:00 UTC, no rewards minted).
+  - Not built yet: movable HUD panels, one-tap alliance help, map search and bookmarks, compare-with-current in shipyard/refit, store (prices to be decided by the owner).
 - **Store design**: `docs/store.md` (scrip ledger account, catalogue, Stripe checkout and webhook, Play Billing on Android, age gate for crates, login rewards, events). Not built.
 
 ### Rules for working on this PC (learned the hard way)

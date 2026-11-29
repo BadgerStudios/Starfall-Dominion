@@ -547,6 +547,7 @@ export class MemoryStore implements Store {
   private listings: ListingRow[] = [];
   private orders: OrderRow[] = [];
   private trades: TradeRow[] = [];
+  private weekBases = new Map<string, number>();
   private sink = 0;
   private profiles: ProfileRow[] = [];
   private friendRequests: FriendRequestRow[] = [];
@@ -572,6 +573,7 @@ export class MemoryStore implements Store {
       listings: structuredClone(this.listings),
       orders: structuredClone(this.orders),
       trades: structuredClone(this.trades),
+      weekBases: new Map(this.weekBases),
       sink: this.sink,
       profiles: structuredClone(this.profiles),
       friendRequests: structuredClone(this.friendRequests),
@@ -592,6 +594,7 @@ export class MemoryStore implements Store {
       this.listings = snap.listings;
       this.orders = snap.orders;
       this.trades = snap.trades;
+      this.weekBases = snap.weekBases;
       this.sink = snap.sink;
       this.profiles = snap.profiles;
       this.friendRequests = snap.friendRequests;
@@ -747,6 +750,12 @@ export class MemoryStore implements Store {
   }
   tradeInsert(row: Omit<TradeRow, 'id'>): void {
     this.trades.push({ ...row, id: (this.trades[this.trades.length - 1]?.id ?? 0) + 1 });
+  }
+  weekBaseline(allianceId: number, week: number, accountId: number): number | undefined {
+    return this.weekBases.get(`${allianceId}:${week}:${accountId}`);
+  }
+  setWeekBaseline(allianceId: number, week: number, accountId: number, units: number): void {
+    this.weekBases.set(`${allianceId}:${week}:${accountId}`, units);
   }
   tradesFor(kind: GoodKind, itemId: string, since: number): TradeRow[] {
     return this.trades.filter((t) => t.kind === kind && t.itemId === itemId && t.at >= since).map((t) => ({ ...t }));

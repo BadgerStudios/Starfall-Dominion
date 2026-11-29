@@ -372,7 +372,25 @@ function renderMember(host: Host, ui: UiState, view: AllianceView): string {
     )
     .join('');
 
-  return `<div class="ally">
+  const week = view.week;
+  const top = week.tiers[week.tiers.length - 1]?.units ?? 1;
+  const reached = [...week.tiers].reverse().find((t) => week.total >= t.units);
+  const nextTier = week.tiers.find((t) => week.total < t.units);
+  const days = Math.floor(week.endsIn / 86_400_000);
+  const hours = Math.floor((week.endsIn % 86_400_000) / 3_600_000);
+  const weekPanel = `<section class="panel week-goal">
+      <header class="panel-head"><h3>This week together</h3><span>resets in ${days}d ${hours}h (Monday 00:00 UTC)</span></header>
+      <p class="fine">Ore every member delivers to Tallow counts toward the alliance's tiers. Nobody loses anything for a quiet week; whoever plays adds to it.</p>
+      <div class="week-bar"><i style="width:${Math.min(100, (week.total / top) * 100).toFixed(1)}%"></i>${week.tiers
+        .map((t) => `<em class="${week.total >= t.units ? 'got' : ''}" style="left:${((t.units / top) * 100).toFixed(1)}%" title="${esc(t.name)}: ${num(t.units)}"><b>${esc(t.name)}</b></em>`)
+        .join('')}</div>
+      <p><b>${num(week.total)}</b> units delivered${reached ? ` · <span class="good">${esc(reached.name)} reached</span>` : ''}${nextTier ? ` · ${num(nextTier.units - week.total)} to ${esc(nextTier.name)}` : ' · every tier reached'}</p>
+      <ol class="week-list">${week.contributions
+        .map((c) => `<li><span>${esc(c.name)}${c.name === me ? ' (you)' : ''}</span><b>${num(c.units)}</b></li>`)
+        .join('')}</ol>
+    </section>`;
+
+  return `${weekPanel}<div class="ally">
     <div class="place-banner ally-head">${artLayer('locations', 'countinghouse', 'hero-art')}<div class="hero-shade"></div>
       <div class="hero-text"><p class="kicker">Alliance · ${view.members.length} member${view.members.length === 1 ? '' : 's'}</p>
         <h2>${esc(view.name)} <span class="tag big">[${esc(view.tag)}]</span></h2>

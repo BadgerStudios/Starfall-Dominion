@@ -54,6 +54,19 @@ describe('battle reports', () => {
     expect(s2.reports.at(-1)!.id).toBe(r.id + REPORTS_KEPT + 5 + 1);
   });
 
+  it('mend the first lost ship once per campaign, free, and say why', () => {
+    const { state, ship } = scene('HULL-TERN', 5000);
+    dispatch(state, { type: 'order_engage', shipId: ship.id });
+    fightOut(state);
+    expect(state.reports.at(-1)!.won).toBe(false);
+    expect(ship.hp).toBe(shipStats(ship).maxHp);
+    expect(state.flags).toContain('first_loss_mended');
+    expect(state.log.some((l) => l.text.includes('free of charge, this once'))).toBe(true);
+    dispatch(state, { type: 'order_engage', shipId: ship.id });
+    fightOut(state);
+    expect(ship.hp).toBeLessThan(shipStats(ship).maxHp);
+  });
+
   it('change the hash, and migrate schema 12 saves to an empty inbox', () => {
     const { state, ship } = scene('HULL-HALBERD', 120);
     const before = hashState(state);

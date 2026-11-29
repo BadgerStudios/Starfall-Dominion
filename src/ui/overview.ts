@@ -271,7 +271,26 @@ export function needs(state: GameState, reportsRead = Number.POSITIVE_INFINITY):
 /** The row of pills under the top bar. Snoozed needs stay hidden until they change. */
 export function renderNeeds(host: Host, ui: UiState): string {
   if (ui.title) return '';
-  const list = needs(host.state(), ui.reportsRead).filter((n) => ui.snoozed[n.id] !== n.sig);
+  const all = needs(host.state(), ui.reportsRead);
+  // Online, a player outside any alliance is pointed at one early: playing
+  // with a small group is what keeps people coming back.
+  const social = host.social;
+  if (host.online().signedIn && social.allianceKnown && !social.alliance) {
+    all.push({
+      id: 'alliance',
+      tone: 'info',
+      icon: 'shelf',
+      label: social.invites.length ? 'Alliance invitation' : 'Join an alliance',
+      count: social.invites.length,
+      why: social.invites.length
+        ? `${social.invites.map((i) => `[${i.tag}] ${i.name}`).join(', ')} invited you. Tap to answer.`
+        : 'Alliances share a chat, a treasury and a weekly goal. Join one or start your own with a few friends. Tap to open the Alliance tab.',
+      act: 'open-tab',
+      v: 'shelf:alliance',
+      sig: `alliance:${social.invites.length}`,
+    });
+  }
+  const list = all.filter((n) => ui.snoozed[n.id] !== n.sig);
   if (!list.length) return '';
   const shown = list.slice(0, 6);
   const more = list.length - shown.length;

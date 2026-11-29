@@ -162,6 +162,9 @@ export interface SocialStore {
   ordersOpen(): OrderRow[];
   ordersByBuyer(accountId: number): OrderRow[];
   tradeInsert(row: Omit<TradeRow, 'id'>): void;
+  /** A member's delivered-units total when the alliance's week began for them. */
+  weekBaseline(allianceId: number, week: number, accountId: number): number | undefined;
+  setWeekBaseline(allianceId: number, week: number, accountId: number, units: number): void;
   /** Trades in one good since `since`, oldest first. */
   tradesFor(kind: GoodKind, itemId: string, since: number): TradeRow[];
 }
@@ -268,6 +271,40 @@ export interface AllianceView {
   members: { name: string; role: Role; joinedAt: number }[];
   /** Outstanding invitations this alliance has sent. Officers and the founder only. */
   pending: string[];
+  /** The shared weekly goal: ore delivered to Tallow by every member since the week began. */
+  week: WeekView;
+}
+
+export interface WeekView {
+  /** Units delivered this week, all members together. */
+  total: number;
+  tiers: readonly { name: string; units: number }[];
+  /** Milliseconds until the week resets (Monday 00:00 UTC). */
+  endsIn: number;
+  contributions: { name: string; units: number }[];
+}
+
+/** The weekly alliance goal's tiers. Fixed, so a quiet member never raises the bar for the rest. */
+export const WEEK_TIERS = [
+  { name: 'Bronze', units: 5_000 },
+  { name: 'Silver', units: 20_000 },
+  { name: 'Gold', units: 60_000 },
+] as const;
+
+const WEEK_MS = 7 * 86_400_000;
+/** A Monday at 00:00 UTC: weeks count from here. */
+const WEEK_EPOCH = Date.UTC(2026, 0, 5);
+
+export function weekOf(now: number): number {
+  return Math.floor((now - WEEK_EPOCH) / WEEK_MS);
+}
+
+/** Every unit of raw ore a campaign has ever unloaded at Tallow. */
+export function deliveredUnits(state: GameState | undefined): number {
+  if (!state) return 0;
+  let n = 0;
+  for (const e of state.ledger) if (e.reason.startsWith('unload:') && e.delta > 0) n += e.delta;
+  return n;
 }
 
 export interface InviteView {
@@ -522,6 +559,32 @@ export class Social {
 
   /* ----------------------------------------------------------- alliances */
 
+  /**
+   * The alliance's week so far. A member first seen this week has their total
+   * so far recorded as the start line, so joining mid-week counts from then
+   * and nobody's absence takes anything away.
+   */
+  private week(alliance: AllianceRow): WeekView {
+    const now = this.clock();
+    const week = weekOf(now);
+    const contributions = this.store.membersOf(alliance.id).map((m) => {
+      const total = deliveredUnits(this.world.peek(m.accountId));
+      let base = this.store.weekBaseline(alliance.id, week, m.accountId);
+      if (base === undefined) {
+        this.store.setWeekBaseline(alliance.id, week, m.accountId, total);
+        base = total;
+      }
+      return { name: this.nameOf(m.accountId), units: Math.max(0, total - base) };
+    });
+    contributions.sort((a, b) => b.units - a.units || a.name.localeCompare(b.name));
+    return {
+      total: contributions.reduce((t, c) => t + c.units, 0),
+      tiers: WEEK_TIERS,
+      endsIn: WEEK_EPOCH + (week + 1) * WEEK_MS - now,
+      contributions,
+    };
+  }
+
   private view(alliance: AllianceRow, member: MemberRow): AllianceView {
     const officer = member.role !== 'member';
     return {
@@ -535,6 +598,7 @@ export class Social {
         .map((m) => ({ name: this.nameOf(m.accountId), role: m.role, joinedAt: m.joinedAt }))
         .sort((a, b) => a.joinedAt - b.joinedAt),
       pending: officer ? this.store.invitesOf(alliance.id).map((i) => this.nameOf(i.accountId)) : [],
+      week: this.week(alliance),
     };
   }
 

@@ -87,6 +87,8 @@ export class SocialClient {
   chatError = '';
   players: PlayerView[] | null = null;
   alliance: AllianceView | null = null;
+  /** The alliance has been read at least once, so a null alliance means none. */
+  allianceKnown = false;
   invites: InviteView[] = [];
   listings: ListingView[] = [];
   mine: ListingView[] = [];
@@ -132,6 +134,7 @@ export class SocialClient {
     this.chatError = '';
     this.players = null;
     this.alliance = null;
+    this.allianceKnown = false;
     this.invites = [];
     this.listings = [];
     this.mine = [];
@@ -331,6 +334,7 @@ export class SocialClient {
     this.inflight.delete(key);
     this.fetchedAt.set(key, Date.now());
     if (r.ok) {
+      this.allianceKnown = true;
       this.alliance = r.value.alliance;
       this.invites = r.value.invites;
       this.hooks.changed();

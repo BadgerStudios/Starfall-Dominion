@@ -4508,3 +4508,14 @@ table.bids td.act { width: 1%; }
 .goal.done { opacity: 0.6; }
 .goal.done .goal-ico { color: var(--verdigris); border-color: rgba(134, 201, 162, 0.5); }
 .goal-done { color: var(--verdigris); font: 600 12px var(--ui); letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* The alliance's weekly goal. */
+.week-goal { margin-bottom: 16px; }
+.week-bar { position: relative; height: 12px; margin: 26px 0 10px; background: rgba(255, 255, 255, 0.06); border-radius: 6px; }
+.week-bar > i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--brass-deep), var(--brass-bright)); }
+.week-bar em { position: absolute; top: -4px; width: 2px; height: 20px; margin-left: -1px; background: var(--rule-strong); font-style: normal; }
+.week-bar em b { position: absolute; bottom: 22px; right: 0; color: var(--dim); font: 600 11px var(--ui); white-space: nowrap; }
+.week-bar em.got { background: var(--verdigris); }
+.week-bar em.got b { color: var(--verdigris); }
+.week-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; max-width: 420px; }
+.week-list li { display: flex; justify-content: space-between; font-size: 14px; border-bottom: 1px solid var(--rule); padding: 3px 0; }

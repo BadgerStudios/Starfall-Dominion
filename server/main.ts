@@ -157,6 +157,13 @@ class SqliteStore implements Store {
         price INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS trades_good ON trades(kind, item_id, at);
+      CREATE TABLE IF NOT EXISTS alliance_week (
+        alliance_id INTEGER NOT NULL,
+        week INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        baseline INTEGER NOT NULL,
+        PRIMARY KEY (alliance_id, week, account_id)
+      );
       CREATE TABLE IF NOT EXISTS social_meta (
         key TEXT PRIMARY KEY,
         value INTEGER NOT NULL
@@ -496,6 +503,15 @@ class SqliteStore implements Store {
   }
   tradeInsert(row: Omit<TradeRow, 'id'>): void {
     this.db.prepare('INSERT INTO trades (at, kind, item_id, amount, price) VALUES (?, ?, ?, ?, ?)').run(row.at, row.kind, row.itemId, row.amount, row.price);
+  }
+  weekBaseline(allianceId: number, week: number, accountId: number): number | undefined {
+    const r = this.db.prepare('SELECT baseline FROM alliance_week WHERE alliance_id = ? AND week = ? AND account_id = ?').get(allianceId, week, accountId) as
+      | { baseline: number }
+      | undefined;
+    return r ? Number(r.baseline) : undefined;
+  }
+  setWeekBaseline(allianceId: number, week: number, accountId: number, units: number): void {
+    this.db.prepare('INSERT OR REPLACE INTO alliance_week (alliance_id, week, account_id, baseline) VALUES (?, ?, ?, ?)').run(allianceId, week, accountId, units);
   }
   tradesFor(kind: GoodKind, itemId: string, since: number): TradeRow[] {
     return (this.db.prepare('SELECT * FROM trades WHERE kind = ? AND item_id = ? AND at >= ? ORDER BY id').all(kind, itemId, since) as Record<string, unknown>[]).map((r) => ({

@@ -1977,6 +1977,18 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         checkLevel(state, ship);
         log(state, `${ship.name} breaks off at ${place} with the hull failing. ${force.name} reduced to ${force.strength}.`, 'bad');
         report(false, 0);
+        // The first time a ship of yours is driven off, Tallow's yard patches
+        // it for free, once per campaign, and says why: a first loss should
+        // teach, not set the player back (a protected first loss).
+        if (!state.flags.includes('first_loss_mended')) {
+          state.flags.push('first_loss_mended');
+          ship.hp = shipStats(ship).maxHp;
+          log(
+            state,
+            `Tallow's yard patches ${ship.name} free of charge, this once. A ship breaks off below a fifth of its hull and the damage it did stays done; try another formation or bring more ships.`,
+            'good',
+          );
+        }
         events.push({ type: 'engagement_resolved', shipId: ship.id, node: job.node, won: false, damage: taken, salvage: 0 });
         return events;
       }

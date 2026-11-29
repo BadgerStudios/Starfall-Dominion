@@ -13,6 +13,8 @@ import {
   MARKET_FEE_PCT,
   ORDERS_PER_ACCOUNT,
   Social,
+  WEEK_TIERS,
+  deliveredUnits,
 } from '../server/social';
 import { Profiles } from '../server/profiles';
 import { MemoryStore, World, sanitizeCommand } from '../server/world';
@@ -393,6 +395,44 @@ describe('alliances', () => {
 });
 
 /* --------------------------------------------------------------- market */
+
+describe('weekly alliance goal', () => {
+  it('counts ore delivered since each member was first seen this week, and resets the next week', () => {
+    const { social, world, store, clock } = setup();
+    const a = join(world, 'Leader');
+    const b = join(world, 'Hauler');
+    const deliver = (token: string, accountId: number, units: number): void => {
+      const s = stateOf(world, token);
+      s.ledger.push({ seq: s.nextLedgerSeq++, at: s.time, account: 'alloy', delta: units, reason: 'unload:1' });
+      s.stock.alloy += units;
+      store.saveState(accountId, s);
+    };
+    // Ore delivered before the alliance first saw a member is the start line, not progress.
+    deliver(a, 1, 900);
+    ok(social.createAlliance(a, 'Ore Club', 'ORE'));
+    ok(social.invite(a, 'hauler'));
+    const allianceId = ok(social.alliance(a)).alliance!.id;
+    ok(social.accept(b, allianceId));
+    const w0 = ok(social.alliance(a)).alliance!.week;
+    expect(w0.total).toBe(0);
+    expect(w0.tiers).toEqual(WEEK_TIERS);
+    expect(w0.endsIn).toBeGreaterThan(0);
+    expect(w0.endsIn).toBeLessThanOrEqual(7 * 86_400_000);
+
+    deliver(a, 1, 3000);
+    deliver(b, 2, 2500);
+    const w1 = ok(social.alliance(b)).alliance!.week;
+    expect(w1.total).toBe(5500);
+    expect(w1.contributions).toEqual([
+      { name: 'leader', units: 3000 },
+      { name: 'hauler', units: 2500 },
+    ]);
+    expect(deliveredUnits(stateOf(world, a))).toBe(3900);
+
+    clock.now += 7 * 86_400_000;
+    expect(ok(social.alliance(a)).alliance!.week.total).toBe(0);
+  });
+});
 
 describe('buy orders and prices', () => {
   it('escrow credits, fill from sellers less the fee, refund on cancel, and conserve everything', () => {
