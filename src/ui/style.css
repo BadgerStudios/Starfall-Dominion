@@ -255,6 +255,23 @@ button.small {
   font-weight: 600;
 }
 
+/* Other players' fleets from the presence feed: smaller, dimmer, a tap opens the profile. */
+.map-label.other {
+  font: 500 11px var(--ui);
+  color: var(--faint);
+  padding: 1px 6px;
+  border-radius: 2px;
+  opacity: 0.9;
+}
+
+.map-label.other.friend {
+  color: var(--verdigris);
+}
+
+.map-label.other:hover {
+  color: var(--vellum);
+}
+
 /* -------------------------------------------------------------------- top bar */
 
 #topbar {

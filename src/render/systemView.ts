@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import type { PresenceView } from '../../server/profiles';
 import { HULL_BY_ID, NODES, NODE_BY_ID } from '../content';
 import type { NodeDef } from '../content/types';
 import { SPACE, SPACE_RADIUS } from '../sim/rules';
@@ -41,6 +42,8 @@ export interface ViewCallbacks {
   onTap(target: PickTarget, additive: boolean): void;
   /** A long press, or a right click: asks for the context menu at a screen point. */
   onHold(target: PickTarget, screen: { x: number; y: number }): void;
+  /** Another player's fleet label was tapped: show their profile. */
+  onProfile(name: string): void;
 }
 
 /** Press time before a touch or click counts as a hold. */
@@ -98,6 +101,11 @@ const FLEET_LABEL_LOD = MODEL_LOD;
 
 const GIANT_POS = new THREE.Vector3(-70, -40, -150).multiplyScalar(WORLD);
 const SIGNAL = new THREE.Color(0x6fd6e6);
+/** Other players' fleets: strangers in the interface's faint grey, friends in verdigris. */
+const GHOST_STRANGER = 0x757265;
+const GHOST_FRIEND = 0x86c9a2;
+/** Length of the dashed stub ahead of a travelling ghost fleet, in world units. */
+const GHOST_STUB = 1.6 * WORLD;
 const TRACERS = 10;
 
 function toVec(p: Point): THREE.Vector3 {
@@ -107,6 +115,13 @@ function toVec(p: Point): THREE.Vector3 {
 function nodeVec(id: string): THREE.Vector3 {
   const n = NODE_BY_ID[id];
   return n ? new THREE.Vector3(n.x, n.y, n.z).multiplyScalar(WORLD) : new THREE.Vector3();
+}
+
+/** A stable fraction in [0, 1) from a player's name, so their ghosts keep their bearing between polls. */
+function hashName(name: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i += 1) h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+  return ((h >>> 0) % 1000) / 1000;
 }
 
 /** Chevron used as a constant-size ship marker at strategic zoom. */
@@ -153,6 +168,17 @@ interface NodeView {
   extra: THREE.Object3D | null;
 }
 
+/** One other player's fleet from the presence feed: a dim marker, a label, and a stub when under way. */
+interface GhostView {
+  group: THREE.Group;
+  marker: THREE.Sprite;
+  stub: THREE.Line;
+  label: HTMLDivElement;
+  travelling: boolean;
+  friend: boolean;
+  text: string;
+}
+
 export class SystemView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
@@ -163,6 +189,12 @@ export class SystemView {
   private readonly raycaster = new THREE.Raycaster();
   private readonly ships = new Map<number, ShipView>();
   private readonly nodes = new Map<string, NodeView>();
+  /** Other players' fleets, keyed by player name and fleet index. Never picked by `resolve()`. */
+  private readonly presence = new Map<string, GhostView>();
+  /** Where each travelling ghost was last reported, in sim units, so two polls give a heading. */
+  private readonly ghostLast = new Map<string, Point>();
+  /** The player's own alliance tag, worn by their ship and fleet labels. */
+  private ownTag: string | null = null;
   private readonly reticle = reticleTexture();
   private readonly chevron = chevronTexture();
   private readonly selection: THREE.Sprite;
@@ -898,7 +930,7 @@ export class SystemView {
       view.label.classList.toggle('selected', isSelected);
       const member = fleetOfShip.get(ship.id);
       const asFleet = member !== undefined && !isSelected && this.camera.position.distanceTo(pos) > FLEET_LABEL_LOD;
-      const text = asFleet && member ? member.name : ship.name;
+      const text = `${asFleet && member ? member.name : ship.name}${this.ownTag ? ` [${this.ownTag}]` : ''}`;
       if (view.label.textContent !== text) view.label.textContent = text;
       view.label.classList.toggle('fleet', asFleet);
       // Ships idling at the anchorage are summarised by the station label, and
@@ -914,6 +946,8 @@ export class SystemView {
       view.label.remove();
       this.ships.delete(id);
     }
+
+    this.drawPresence();
 
     // Selection reticle and order preview.
     const selected = state.ships.find((s) => s.id === focus.selectedShip);
@@ -1008,6 +1042,146 @@ export class SystemView {
     else this.composer.render();
   }
 
+
+  /* ------------------------------------------------------------- presence */
+
+  /** The alliance tag shown after the player's own ship and fleet names. Read-only here. */
+  setOwnTag(tag: string | null): void {
+    this.ownTag = tag && tag.length ? tag : null;
+  }
+
+  /**
+   * Other players' fleets, from `/api/social/presence`. One ghost per fleet
+   * entry: open-space entries sit where the feed puts them, entries at a
+   * location are spread on a ring outside the player's own berths, by index,
+   * so they never stack on the station. Called whenever the feed changes;
+   * cheap when it has not.
+   */
+  setPresence(list: readonly PresenceView[]): void {
+    const keep = new Set<string>();
+    const ringSlot = new Map<string, number>();
+    const lift = new THREE.Vector3(0, 6, 0);
+    for (const player of list) {
+      const friend = player.friend === true;
+      player.fleets.forEach((fleet, i) => {
+        const key = `${player.name}#${i}`;
+        keep.add(key);
+        let ghost = this.presence.get(key);
+        if (!ghost) {
+          ghost = this.buildGhost(player.name);
+          this.presence.set(key, ghost);
+        }
+
+        let pos: THREE.Vector3;
+        let heading: THREE.Vector3 | null = null;
+        if (fleet.at) {
+          pos = toVec(fleet.at).add(lift);
+          if (fleet.travelling) {
+            // Two sightings give the true heading; until then the fleet is
+            // assumed to be leaving the nearest location.
+            const prev = this.ghostLast.get(key);
+            if (prev && (prev.x !== fleet.at.x || prev.y !== fleet.at.y || prev.z !== fleet.at.z)) {
+              heading = toVec(fleet.at).sub(toVec(prev)).normalize();
+            } else {
+              let nearest: THREE.Vector3 | null = null;
+              let best = Infinity;
+              for (const def of NODES) {
+                const d = nodeVec(def.id).distanceTo(pos);
+                if (d < best) {
+                  best = d;
+                  nearest = nodeVec(def.id);
+                }
+              }
+              heading = nearest ? pos.clone().sub(nearest).setY(0).normalize() : new THREE.Vector3(1, 0, 0);
+              if (heading.lengthSq() < 0.5) heading.set(1, 0, 0);
+            }
+            this.ghostLast.set(key, { ...fleet.at });
+          } else {
+            this.ghostLast.delete(key);
+          }
+        } else {
+          const slot = ringSlot.get(fleet.node) ?? 0;
+          ringSlot.set(fleet.node, slot + 1);
+          const angle = slot * 2.399 + hashName(player.name) * Math.PI * 2;
+          const radius = (fleet.node === 'tallow' ? 30 * 5 : 32 * 4);
+          pos = nodeVec(fleet.node).add(new THREE.Vector3(Math.cos(angle) * radius, 6 + (slot % 3) * 2, Math.sin(angle) * radius));
+          this.ghostLast.delete(key);
+        }
+        ghost.group.position.copy(pos);
+        ghost.travelling = fleet.travelling && heading !== null;
+        if (heading) {
+          ghost.stub.geometry.setFromPoints([pos, pos.clone().addScaledVector(heading, GHOST_STUB)]);
+          ghost.stub.computeLineDistances();
+        }
+
+        if (ghost.friend !== friend) {
+          ghost.friend = friend;
+          const colour = friend ? GHOST_FRIEND : GHOST_STRANGER;
+          ghost.marker.material.color.set(colour);
+          (ghost.stub.material as THREE.LineDashedMaterial).color.set(colour);
+          ghost.label.classList.toggle('friend', friend);
+        }
+        ghost.label.classList.toggle('travelling', ghost.travelling);
+        const text = `${player.name}${player.tag ? ` [${player.tag}]` : ''} · ${fleet.ships} ${fleet.ships === 1 ? 'ship' : 'ships'}`;
+        if (ghost.text !== text) {
+          ghost.text = text;
+          ghost.label.textContent = text;
+        }
+      });
+    }
+    for (const [key, ghost] of this.presence) {
+      if (keep.has(key)) continue;
+      this.scene.remove(ghost.group, ghost.stub);
+      ghost.stub.geometry.dispose();
+      (ghost.stub.material as THREE.Material).dispose();
+      ghost.marker.material.dispose();
+      ghost.label.remove();
+      this.presence.delete(key);
+      this.ghostLast.delete(key);
+    }
+  }
+
+  private buildGhost(name: string): GhostView {
+    const group = new THREE.Group();
+    const marker = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.chevron, color: GHOST_STRANGER, sizeAttenuation: false, depthTest: false, transparent: true, opacity: 0.55 }),
+    );
+    marker.scale.setScalar(0.017);
+    marker.renderOrder = 3;
+    group.add(marker);
+    this.scene.add(group);
+
+    const stub = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+      new THREE.LineDashedMaterial({ color: GHOST_STRANGER, dashSize: 1.1 * SITE_SCALE, gapSize: 0.7 * SITE_SCALE, transparent: true, opacity: 0.6, depthWrite: false }),
+    );
+    stub.frustumCulled = false;
+    stub.visible = false;
+    this.scene.add(stub);
+
+    // The label is the only interactive part, and a tap opens the profile:
+    // ghosts are never picked by `resolve()` and have no hold menu.
+    const label = document.createElement('div');
+    label.className = 'map-label other';
+    label.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.callbacks.onProfile(name);
+    });
+    label.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.labelLayer.appendChild(label);
+
+    return { group, marker, stub, label, travelling: false, friend: false, text: '' };
+  }
+
+  /** Per frame: labels follow their markers; beyond MODEL_LOD only the sprite and label remain. */
+  private drawPresence(): void {
+    for (const ghost of this.presence.values()) {
+      const near = this.camera.position.distanceTo(ghost.group.position) < MODEL_LOD;
+      ghost.stub.visible = ghost.travelling && near;
+      this.place(ghost.label, ghost.group.position, 0, 22);
+    }
+  }
+
   /** Position an HTML label over a world point, hiding it behind the camera. */
   private place(el: HTMLElement, world: THREE.Vector3, dx: number, dy: number): void {
     const v = world.clone().project(this.camera);
@@ -1065,7 +1239,8 @@ export class SystemView {
       station: this.station.position.toArray(),
       stationChildren: this.station.children.length,
       stationVisible: this.station.visible,
-      ships: [...this.ships.values()].map((v) => ({ pos: v.group.position.toArray().map((n) => Math.round(n)), model: v.model.visible, label: v.label.style.visibility })),
+      ships: [...this.ships.values()].map((v) => ({ pos: v.group.position.toArray().map((n) => Math.round(n)), model: v.model.visible, label: v.label.style.visibility, text: v.label.textContent })),
+      ghosts: [...this.presence.entries()].map(([key, g]) => ({ key, pos: g.group.position.toArray().map((n) => Math.round(n)), text: g.text, friend: g.friend, travelling: g.travelling, stub: g.stub.visible, label: g.label.style.visibility })),
       labels: [...this.nodes.values()].map((n) => `${n.label.textContent?.slice(0, 12)}:${n.label.style.visibility}/${n.label.style.display}`),
     };
   }

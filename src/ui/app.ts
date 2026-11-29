@@ -27,12 +27,26 @@ import { fleetsOf, nextFleetName, renderFleetPanel, selectedFleet, selectionIds 
 import { esc, num } from './format';
 import { morph } from './morph';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
-import { DEFAULT_SHELF, goodName, renderChatBar } from './shelf';
-import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type SocialResult } from './social';
+import { DEFAULT_SHELF, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
+import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type ProfileView, type SocialResult } from './social';
 import type { DrawerId, Host, ModalSpec, ShelfState, UiState } from './state';
 
 /** Shelf form fields an `input` event may write. */
-const SHELF_FIELDS = new Set<keyof ShelfState>(['draft', 'playerSearch', 'buyAmount', 'sellAmount', 'sellPrice', 'donate', 'payoutTo', 'payoutAmount', 'invitee', 'createName', 'createTag']);
+const SHELF_FIELDS = new Set<keyof ShelfState>([
+  'draft',
+  'playerSearch',
+  'buyAmount',
+  'sellAmount',
+  'sellPrice',
+  'donate',
+  'payoutTo',
+  'payoutAmount',
+  'invitee',
+  'createName',
+  'createTag',
+  'friendName',
+  'editBio',
+]);
 
 const toInt = (raw: string): number => {
   const n = Number(raw.trim());
@@ -150,7 +164,7 @@ export class Ui {
     // never loses a half-written number and totals follow the keystrokes.
     root.addEventListener('input', (e) => {
       const el = e.target;
-      if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) return;
       const field = el.dataset['field'] as keyof ShelfState | undefined;
       if (!field || !SHELF_FIELDS.has(field)) return;
       if (field === 'createTag') el.value = el.value.toUpperCase();
@@ -302,7 +316,7 @@ export class Ui {
       ${art ? `<div class="modal-art">${art}<div class="modal-art-shade"></div></div>` : ''}
       ${m.kicker ? `<p class="kicker">${esc(m.kicker)}</p>` : ''}
       <h1>${esc(m.title)}</h1>
-      <div class="modal-body">${m.dynamic === 'settings' ? this.settingsHtml() : m.body}</div>
+      <div class="modal-body">${m.dynamic === 'settings' ? this.settingsHtml() : m.dynamic === 'profile' ? renderProfileCard(this.host, m.subject ?? '') : m.dynamic === 'profile-edit' ? renderProfileEditor(this.host, this.ui) : m.body}</div>
       <div class="actions">
         ${m.confirm ? `<button class="primary danger" data-act="${m.confirm.act}">${esc(m.confirm.label)}</button>` : ''}
         <button class="${m.confirm ? '' : 'primary'}" data-act="close-modal">${esc(m.dismiss)}</button>
@@ -796,6 +810,45 @@ export class Ui {
     }
   }
 
+  /** Another player's name was tapped on the map or in a panel: show their profile card. */
+  openProfile(name: string): void {
+    if (!name || this.ui.title || this.ui.scene) return;
+    this.ui.ctx = null;
+    this.ui.modal = { kicker: 'Commander', title: name, body: '', dynamic: 'profile', subject: name, dismiss: 'Close' };
+    void this.host.social.profile(name).then((r) => {
+      // A name that is no longer a player (banned, mistyped) closes the empty card.
+      if (!r.ok && r.status !== 0 && this.ui.modal?.dynamic === 'profile' && this.ui.modal.subject === name) {
+        this.ui.modal = null;
+        if (r.status !== 401) this.toast(r.error, 'warn');
+      }
+      this.invalidate();
+      this.render(true);
+    });
+    this.invalidate();
+    this.render(true);
+  }
+
+  /** The "My profile" editor, seeded from the saved profile (read first if it has not been). */
+  private openProfileEditor(): void {
+    const social = this.host.social;
+    const seed = (me: ProfileView): void => {
+      this.ui.shelf.editEmblem = me.emblem;
+      this.ui.shelf.editTitle = me.title;
+      this.ui.shelf.editBio = me.bio;
+    };
+    social.profileError = '';
+    if (social.me) seed(social.me);
+    else {
+      void social.profile('').then((r) => {
+        if (r.ok && this.ui.modal?.dynamic === 'profile-edit') seed(r.value);
+        this.invalidate();
+        this.render(true);
+      });
+    }
+    this.ui.modal = { kicker: 'My profile', title: this.host.online().name || 'Profile', body: '', dynamic: 'profile-edit', dismiss: 'Close' };
+    this.invalidate();
+  }
+
   /** A long press or right click: open the hold menu for what is under it. */
   hold(target: PickTarget, screen: { x: number; y: number }): void {
     if (this.blocking() || target.kind === 'none') return;
@@ -1025,7 +1078,7 @@ export class Ui {
       body: `<div class="pause-list">
           <button class="primary" data-act="close-modal">Resume</button>
           <button data-act="settings">Settings</button>
-          ${on.signedIn ? '' : '<button data-act="save">Save now</button>'}
+          ${on.signedIn ? '<button data-act="profile-edit">My profile</button>' : '<button data-act="save">Save now</button>'}
           <button data-act="about">About this build</button>
           <button data-act="to-title">Title screen</button>
           ${on.signedIn ? '<button data-act="online-out">Sign out</button>' : '<button class="danger" data-act="ask-new">New campaign</button>'}
@@ -1782,9 +1835,109 @@ export class Ui {
       case 'market-cancel':
         this.social(social.cancel(Number(v)), (l) => this.toast(`${goodName(l.kind, l.itemId)}: ${num(l.remaining)} back in the warehouse.`, 'info'));
         break;
+
+      /* ------------------------------------------------- profiles, friends */
+      case 'profile':
+        this.openProfile(v);
+        break;
+      case 'profile-edit':
+        this.openProfileEditor();
+        break;
+      case 'edit-emblem':
+        shelf.editEmblem = v;
+        break;
+      case 'edit-title':
+        shelf.editTitle = v;
+        break;
+      case 'profile-save': {
+        const me = social.me;
+        if (!me || !profileDirty(me, shelf)) break;
+        const changes: { bio?: string; emblem?: string; title?: string } = {};
+        if (shelf.editEmblem !== me.emblem) changes.emblem = shelf.editEmblem;
+        if (shelf.editTitle !== me.title) changes.title = shelf.editTitle;
+        if (cleanChat(shelf.editBio) !== me.bio) changes.bio = shelf.editBio;
+        void social.editProfile(changes).then((r) => {
+          if (r.ok) {
+            if (ui.modal?.dynamic === 'profile-edit') ui.modal = null;
+            this.toast('Profile saved.', 'good');
+            play('confirm');
+          } else if (r.status !== 401) {
+            play('bad');
+          }
+          this.invalidate();
+          this.render(true);
+        });
+        break;
+      }
+      case 'friend-request':
+        this.friend(social.friendRequest(v), (r) => this.toast(r.state === 'friends' ? `You and ${r.name} are now friends.` : `Asked ${r.name} to be friends.`, 'good'));
+        break;
+      case 'friend-request-form': {
+        const name = shelf.friendName.trim();
+        if (!name) break;
+        this.friend(social.friendRequest(name), (r) => {
+          this.setField('friendName', '');
+          this.toast(r.state === 'friends' ? `You and ${r.name} are now friends.` : `Asked ${r.name} to be friends.`, 'good');
+        });
+        break;
+      }
+      case 'friend-accept':
+        this.friend(social.friendAccept(v), (r) => {
+          this.toast(`You and ${r.name} are now friends.`, 'good');
+          play('good');
+        });
+        break;
+      case 'friend-decline':
+        this.friend(social.friendDecline(v));
+        break;
+      case 'friend-cancel':
+        this.friend(social.friendCancel(v));
+        break;
+      case 'friend-ask-remove':
+        ui.modal = {
+          kicker: 'Friends',
+          title: `Remove ${v} from your friends?`,
+          body: `<p><b>${esc(v)}</b> leaves your list and you leave theirs. Neither of you is told. Either can ask again.</p>`,
+          confirm: { label: `Remove ${v}`, act: `friend-remove:${v}` },
+          dismiss: 'Keep',
+        };
+        break;
+      case 'friend-remove':
+        ui.modal = null;
+        this.friend(social.friendRemove(arg), () => this.toast(`${arg} is no longer on your friends list.`, 'info'));
+        break;
+      case 'friend-ask-block':
+        ui.modal = {
+          kicker: 'Block',
+          title: `Block ${v}?`,
+          body: `<p><b>${esc(v)}</b> can no longer ask to be your friend, their chat lines are hidden from you, and your fleets leave their map. Any friendship or request between you ends. You can unblock from the Friends tab.</p>`,
+          confirm: { label: `Block ${v}`, act: `friend-block:${v}` },
+          dismiss: 'Cancel',
+        };
+        break;
+      case 'friend-block':
+        ui.modal = null;
+        this.friend(social.block(arg), () => this.toast(`${arg} is blocked.`, 'info'));
+        break;
+      case 'friend-unblock':
+        this.friend(social.unblock(v), () => this.toast(`${v} is unblocked.`, 'info'));
+        break;
       default:
         break;
     }
+  }
+
+  /** A friends action: refusals become toasts; nothing in the campaign changes, so no sync. */
+  private friend<T>(request: Promise<SocialResult<T>>, done?: (value: T) => void): void {
+    void request.then((r) => {
+      if (r.ok) done?.(r.value);
+      else if (r.status !== 401) {
+        this.toast(r.error, 'warn');
+        play('bad');
+      }
+      this.invalidate();
+      this.render(true);
+    });
   }
 }
 

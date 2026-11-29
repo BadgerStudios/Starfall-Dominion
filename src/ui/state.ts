@@ -11,8 +11,10 @@ export interface ModalSpec {
   /** Pre-escaped HTML body. */
   body: string;
   confirm?: { label: string; act: string };
-  /** Body is regenerated on every render from live settings. */
-  dynamic?: 'settings';
+  /** Body is regenerated on every render: from live settings, a player's profile, or the profile editor. */
+  dynamic?: 'settings' | 'profile' | 'profile-edit';
+  /** The player a `profile` dialog shows. */
+  subject?: string;
   dismiss: string;
   /** This modal is the pause menu; the pause keys close it. */
   pause?: boolean;
@@ -87,6 +89,12 @@ export interface ShelfState {
   createName: string;
   createTag: string;
   createErrors: { name: string; tag: string };
+  /** Friends tab: the "Add friend by name" field. */
+  friendName: string;
+  /** Profile editor drafts, seeded from the saved profile when it opens. */
+  editEmblem: string;
+  editTitle: string;
+  editBio: string;
 }
 
 export interface SceneCursor {

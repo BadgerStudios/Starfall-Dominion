@@ -1,17 +1,39 @@
 /**
- * The Shelf screen: the shared world's chat, player directory, alliance and
- * market, rendered from the `SocialClient` snapshot the way every other screen
- * renders from `GameState`. Actions are `data-act` buttons handled in app.ts.
+ * The Shelf screen: the shared world's chat, player directory, alliance,
+ * market and friends, rendered from the `SocialClient` snapshot the way every
+ * other screen renders from `GameState`. Actions are `data-act` buttons
+ * handled in app.ts. The profile card and the profile editor rendered here are
+ * dialog bodies (`ModalSpec.dynamic`), redrawn from the snapshot every pass.
  */
 import { emblem } from '../assets/portraits';
-import { FACTIONS, MODULE_BY_ID, RARITY_NAMES, RESOURCE_PRICES } from '../content';
+import { FACTIONS, MODULE_BY_ID, RARITY_NAMES, RESOURCE_PRICES, TITLES, TITLE_BY_ID } from '../content';
 import { storageCap } from '../sim/ledger';
 import type { GameState, RefinedId, ResourceId } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
 import { artLayer } from './art';
 import { esc, num } from './format';
+import { EMBLEM_NAMES, emblemGlyph, emblemName } from './emblems';
 import { icon } from './icons';
-import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, CHAT_MAX_CHARS, GOOD_KINDS, MARKET_FEE_PCT, cleanChat, type AllianceView, type ChatMessage, type GoodKind, type ListingView, type PlayerView, type Role } from './social';
+import {
+  ALLIANCE_NAME_RE,
+  ALLIANCE_TAG_RE,
+  BIO_MAX_CHARS,
+  CHAT_MAX_CHARS,
+  GOOD_KINDS,
+  MARKET_FEE_PCT,
+  cleanChat,
+  type AllianceView,
+  type ChatMessage,
+  type FriendEntry,
+  type FriendState,
+  type GoodKind,
+  type LastSeenBand,
+  type ListingView,
+  type PlayerView,
+  type ProfileView,
+  type Role,
+} from './social';
+import { EMBLEMS } from '../content/profiles';
 import type { Host, ShelfState, UiState } from './state';
 
 export const SHELF_TABS: readonly { id: string; label: string }[] = [
@@ -19,6 +41,7 @@ export const SHELF_TABS: readonly { id: string; label: string }[] = [
   { id: 'players', label: 'Players' },
   { id: 'alliance', label: 'Alliance' },
   { id: 'market', label: 'Market' },
+  { id: 'friends', label: 'Friends' },
 ];
 
 export const DEFAULT_SHELF: ShelfState = {
@@ -42,6 +65,10 @@ export const DEFAULT_SHELF: ShelfState = {
   createName: '',
   createTag: '',
   createErrors: { name: '', tag: '' },
+  friendName: '',
+  editEmblem: '',
+  editTitle: '',
+  editBio: '',
 };
 
 /** Minutes a player may be quiet and still count as on the Shelf. The client syncs every ten seconds. */
@@ -118,7 +145,7 @@ export function chatLog(lines: readonly ChatMessage[], me: string, emptyText: st
     ? lines
         .map(
           (m) =>
-            `<div class="chat-line${m.from === me ? ' own' : ''}" data-id="${m.id}"><b>${esc(m.from)}</b><time>${timeOfDay(m.at)}</time><span>${esc(m.text)}</span></div>`,
+            `<div class="chat-line${m.from === me ? ' own' : ''}" data-id="${m.id}"><button class="chat-name" data-act="profile" data-v="${esc(m.from)}">${esc(m.from)}</button><time>${timeOfDay(m.at)}</time><span>${esc(m.text)}</span></div>`,
         )
         .join('')
     : `<p class="chat-quiet">${esc(emptyText)}</p>`;
@@ -227,12 +254,12 @@ function renderPlayers(host: Host, ui: UiState): string {
     .map((p: PlayerView) => {
       const invitable = canInvite && p.name !== me && p.tag === null;
       return `<tr class="${p.minutesAgo <= ONLINE_MINUTES ? 'online' : ''}${p.name === me ? ' me' : ''}">
-        <td><i class="presence"></i>${esc(p.name)}${p.name === me ? ' <small>(you)</small>' : ''}</td>
+        <td><i class="presence"></i><span class="emblem-sm" title="${esc(emblemName(p.emblem))}">${emblemGlyph(p.emblem, 15)}</span>${esc(p.name)}${p.name === me ? ' <small>(you)</small>' : ''}</td>
         <td>${p.tag ? `<span class="tag">[${esc(p.tag)}]</span>` : '<span class="faint">—</span>'}</td>
         <td class="n">${num(p.ships)}</td>
         <td class="bands">${FACTIONS.map((f) => bandPill(f.id, p.standing[f.id] ?? 'neutral')).join('')}</td>
         <td>${esc(ago(p.minutesAgo))}</td>
-        ${canInvite ? `<td class="act">${invitable ? `<button class="small" data-act="alliance-invite" data-v="${esc(p.name)}">Invite</button>` : ''}</td>` : ''}
+        <td class="act"><button class="small" data-act="profile" data-v="${esc(p.name)}">Profile</button>${invitable ? `<button class="small" data-act="alliance-invite" data-v="${esc(p.name)}">Invite</button>` : ''}</td>
       </tr>`;
     })
     .join('');
@@ -244,7 +271,7 @@ function renderPlayers(host: Host, ui: UiState): string {
     ${
       list.length
         ? `<div class="table-wrap"><table class="players">
-      <thead><tr>${th('name', 'Commander')}${th('tag', 'Alliance')}${th('ships', 'Ships')}<th>Standing</th>${th('seen', 'Last seen')}${canInvite ? '<th></th>' : ''}</tr></thead>
+      <thead><tr>${th('name', 'Commander')}${th('tag', 'Alliance')}${th('ships', 'Ships')}<th>Standing</th>${th('seen', 'Last seen')}<th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>`
         : empty('Nobody by that name', 'Clear the search to see every commander on the Shelf.')
     }`;
@@ -255,15 +282,17 @@ function renderPlayers(host: Host, ui: UiState): string {
 function memberActions(view: AllianceView, name: string, role: Role, me: string): string {
   if (name === me) return '<span class="fine">you</span>';
   const b = (act: string, label: string, v = name, extra = ''): string => `<button class="small" data-act="${act}" data-v="${esc(v)}" ${extra}>${esc(label)}</button>`;
+  const profile = b('profile', 'Profile');
   if (view.role === 'founder') {
     return [
+      profile,
       role === 'member' ? b('alliance-role', 'Make officer', name, 'data-r="officer"') : b('alliance-role', 'Make member', name, 'data-r="member"'),
       b('alliance-ask-handover', 'Hand over'),
       b('alliance-ask-kick', 'Remove'),
     ].join('');
   }
-  if (view.role === 'officer' && role === 'member') return b('alliance-ask-kick', 'Remove');
-  return '';
+  if (view.role === 'officer' && role === 'member') return profile + b('alliance-ask-kick', 'Remove');
+  return profile;
 }
 
 function renderMember(host: Host, ui: UiState, view: AllianceView): string {
@@ -539,6 +568,181 @@ function renderMarket(host: Host, ui: UiState): string {
   return `<div class="seg-tabs" role="tablist">${seg('buy', 'Buy')}${seg('sell', 'Sell')}${seg('mine', 'My listings', host.social.mine.length)}</div>${body}`;
 }
 
+
+/* -------------------------------------------------------------- friends */
+
+const LAST_SEEN: Record<LastSeenBand, string> = {
+  now: 'On the Shelf now',
+  hour: 'Seen within the hour',
+  day: 'Seen today',
+  week: 'Seen this week',
+  month: 'Seen this month',
+  longer: 'Not seen for a month or more',
+};
+
+export function titleName(id: string): string {
+  return TITLE_BY_ID[id]?.name ?? id;
+}
+
+/** `name [TAG]`, escaped, the way it reads on the map. */
+function nameTag(name: string, tag: string | null): string {
+  return `${esc(name)}${tag ? ` <span class="tag">[${esc(tag)}]</span>` : ''}`;
+}
+
+function friendRow(e: FriendEntry, acts: string): string {
+  return `<div class="member-row friend${e.online ? ' online' : ''}">
+    <i class="presence" title="${e.online ? 'On the Shelf now' : esc(ago(e.minutesAgo))}"></i>
+    <span class="emblem-sm" title="${esc(emblemName(e.emblem))}">${emblemGlyph(e.emblem, 18)}</span>
+    <div><b>${nameTag(e.name, e.tag)}</b><span>${esc(titleName(e.title))} · ${e.online ? 'online' : esc(ago(e.minutesAgo))}</span></div>
+    <div class="row-acts">${acts}</div>
+  </div>`;
+}
+
+const act = (verb: string, label: string, name: string, cls = 'small'): string => `<button class="${cls}" data-act="${verb}" data-v="${esc(name)}">${esc(label)}</button>`;
+
+/** The player's own card at the top of the Friends tab. */
+function renderMyCard(me: ProfileView | null, name: string): string {
+  if (!me) {
+    return `<section class="panel me-card"><div class="profile-head"><span class="emblem-big faint">${emblemGlyph('anchor', 40)}</span>
+      <div class="profile-id"><h3>${esc(name)}</h3><span class="fine">Reading your profile…</span></div></div></section>`;
+  }
+  return `<section class="panel me-card" data-key="me-card">
+    <div class="profile-head">
+      <span class="emblem-big" title="${esc(emblemName(me.emblem))}">${emblemGlyph(me.emblem, 40)}</span>
+      <div class="profile-id">
+        <h3>${nameTag(me.name, me.tag)}</h3>
+        <span class="fine">${esc(titleName(me.title))}${me.alliance ? ` · ${esc(me.alliance)}` : ''} · member since ${new Date(me.memberSince).toLocaleDateString()}</span>
+      </div>
+      <button data-act="profile-edit">Edit profile</button>
+    </div>
+    <p class="bio${me.bio ? '' : ' faint'}">${me.bio ? esc(me.bio) : 'No bio yet. Say who you are on the Shelf: other commanders read it on your profile.'}</p>
+  </section>`;
+}
+
+function renderFriends(host: Host, ui: UiState): string {
+  const social = host.social;
+  const shelf = ui.shelf;
+  const me = host.online().name;
+  const view = social.friends;
+  const top = renderMyCard(social.me, me);
+  if (view === null) return top + empty('Reading your friends', 'The list is on its way.');
+
+  const online = view.friends.filter((f) => f.online).length;
+  const friends = view.friends.length
+    ? view.friends.map((f) => friendRow(f, act('profile', 'Profile', f.name) + act('friend-ask-remove', 'Remove', f.name) + act('friend-ask-block', 'Block', f.name))).join('')
+    : '<p class="fine">No friends yet. Ask by name below, or from any profile card: tap a name in chat or a row on the Players tab.</p>';
+  const incoming = view.incoming.length
+    ? view.incoming.map((f) => friendRow(f, act('profile', 'Profile', f.name) + act('friend-accept', 'Accept', f.name, 'primary small') + act('friend-decline', 'Decline', f.name))).join('')
+    : '<p class="fine">Nobody is waiting on you.</p>';
+  const outgoing = view.outgoing.length
+    ? view.outgoing.map((f) => friendRow(f, act('profile', 'Profile', f.name) + act('friend-cancel', 'Cancel', f.name))).join('')
+    : '<p class="fine">No requests of yours are waiting.</p>';
+  const blocked = view.blocked.length
+    ? `<div class="chips">${view.blocked.map((n) => `<span class="chip quiet blocked">${esc(n)} <button class="link" data-act="friend-unblock" data-v="${esc(n)}">Unblock</button></span>`).join('')}</div>`
+    : '<p class="fine">Nobody blocked. A blocked player cannot ask to be friends, their chat lines are hidden from you, and your fleets leave their map.</p>';
+  const wanted = shelf.friendName.trim();
+
+  return `${top}<div class="two-col friends">
+    <section class="panel">
+      <header class="panel-head"><h3>Friends</h3><span>${view.friends.length} of 200${online ? ` · ${online} online` : ''}</span></header>
+      <div class="members">${friends}</div>
+      <h4>Add a friend by name</h4>
+      <div class="row-form"><input type="text" data-field="friendName" data-enter="friend-request-form" maxlength="20" autocomplete="off" placeholder="Commander name" value="${esc(shelf.friendName)}" aria-label="Commander to add" />
+        <button class="primary" data-act="friend-request-form" ${wanted && wanted.toLowerCase() !== me.toLowerCase() ? '' : 'disabled'}>Send request</button></div>
+      <p class="fine">They see the request on their Friends tab. If they have already asked you, you become friends at once. Friends are drawn in green on your map.</p>
+    </section>
+    <section class="panel">
+      <header class="panel-head"><h3>Requests</h3><span>${view.incoming.length ? `${view.incoming.length} waiting on you` : ''}</span></header>
+      <h4>Incoming</h4>
+      <div class="members">${incoming}</div>
+      <h4>Sent</h4>
+      <div class="members">${outgoing}</div>
+      <h4>Blocked</h4>
+      ${blocked}
+    </section>
+  </div>`;
+}
+
+/* ------------------------------------------------------------- profiles */
+
+/** The right friend buttons for how the viewer stands with this player. */
+function friendActions(name: string, state: FriendState): string {
+  switch (state) {
+    case 'self':
+      return `<button class="primary" data-act="profile-edit">Edit profile</button>`;
+    case 'none':
+      return `<button class="primary" data-act="friend-request" data-v="${esc(name)}">Add friend</button><button data-act="friend-ask-block" data-v="${esc(name)}">Block</button>`;
+    case 'requested':
+      return `<span class="chip quiet">Requested</span><button data-act="friend-cancel" data-v="${esc(name)}">Cancel request</button>`;
+    case 'incoming':
+      return `<span class="chip">Wants to be friends</span><button class="primary" data-act="friend-accept" data-v="${esc(name)}">Accept</button><button data-act="friend-decline" data-v="${esc(name)}">Decline</button>`;
+    case 'friends':
+      return `<span class="chip good">Friends</span><button data-act="friend-ask-remove" data-v="${esc(name)}">Remove</button><button data-act="friend-ask-block" data-v="${esc(name)}">Block</button>`;
+    case 'blocked':
+      return `<span class="chip quiet">Blocked</span><button data-act="friend-unblock" data-v="${esc(name)}">Unblock</button>`;
+  }
+}
+
+/** Body of the profile card dialog. The name is the dialog's title, so it is not repeated. */
+export function renderProfileCard(host: Host, name: string): string {
+  const p = host.social.profileOf(name);
+  if (!p) return `<p class="fine">Reading the profile…</p>`;
+  const cell = (label: string, value: number): string => `<div><span>${esc(label)}</span><b>${num(value)}</b></div>`;
+  return `<div class="profile-card${p.friend === 'friends' ? ' is-friend' : ''}" data-key="profile-${esc(p.name)}">
+    <div class="profile-head">
+      <span class="emblem-big" title="${esc(emblemName(p.emblem))}">${emblemGlyph(p.emblem, 48)}</span>
+      <div class="profile-id">
+        <h3>${esc(titleName(p.title))}${p.tag ? ` <span class="tag">[${esc(p.tag)}]</span>` : ''}</h3>
+        <span class="fine">${p.alliance ? `${esc(p.alliance)} · ` : ''}member since ${new Date(p.memberSince).toLocaleDateString()}</span>
+        <span class="fine seen${p.online ? ' online' : ''}"><i class="presence"></i>${esc(LAST_SEEN[p.lastSeen] ?? p.lastSeen)}</span>
+      </div>
+    </div>
+    <p class="bio${p.bio ? '' : ' faint'}">${p.bio ? esc(p.bio) : 'No bio.'}</p>
+    <div class="stat-grid five">
+      ${cell('Ships', p.ships)}${cell('Surveys', p.surveys)}${cell('Contracts settled', p.contractsSettled)}${cell('Activities', p.activitiesDone)}${cell('Reclamation stages', p.reclamationStages)}
+    </div>
+    <div class="bands">${FACTIONS.map((f) => bandPill(f.id, p.standing[f.id] ?? 'neutral')).join('')}</div>
+    <div class="profile-acts">${friendActions(p.name, p.friend)}</div>
+  </div>`;
+}
+
+/** Whether the editor's drafts differ from the saved profile. */
+export function profileDirty(me: ProfileView, shelf: ShelfState): boolean {
+  return shelf.editEmblem !== me.emblem || shelf.editTitle !== me.title || cleanChat(shelf.editBio) !== me.bio;
+}
+
+/** Body of the "My profile" editor dialog: emblem grid, earned titles, bio. */
+export function renderProfileEditor(host: Host, ui: UiState): string {
+  const social = host.social;
+  const me = social.me;
+  const shelf = ui.shelf;
+  if (!me) return `<p class="fine">Reading your profile…</p>`;
+  const emblems = EMBLEMS.map(
+    (id) =>
+      `<button class="emblem-pick${shelf.editEmblem === id ? ' on' : ''}" data-act="edit-emblem" data-v="${id}" aria-pressed="${shelf.editEmblem === id}" title="${EMBLEM_NAMES[id]}">${emblemGlyph(id, 26)}<span>${EMBLEM_NAMES[id]}</span></button>`,
+  ).join('');
+  const titles = TITLES.map((t) => {
+    const earned = me.titles.includes(t.id);
+    const on = shelf.editTitle === t.id;
+    return `<button class="pill${on ? ' on' : ''}${earned ? '' : ' locked'}" data-act="edit-title" data-v="${t.id}" ${earned ? '' : 'disabled'} aria-pressed="${on}" title="${esc(t.blurb)}">${esc(t.name)}</button>`;
+  }).join('');
+  const chosen = TITLE_BY_ID[shelf.editTitle];
+  const bio = cleanChat(shelf.editBio);
+  const dirty = profileDirty(me, shelf);
+  return `<div class="profile-edit" data-key="profile-edit">
+    <h4>Emblem</h4>
+    <div class="emblem-grid">${emblems}</div>
+    <h4>Title</h4>
+    <div class="pills titles">${titles}</div>
+    <p class="fine">${chosen ? esc(chosen.blurb) : ''} Greyed titles are not earned yet; hover one to see how.</p>
+    <h4><label for="edit-bio">Bio</label></h4>
+    <textarea id="edit-bio" data-field="editBio" maxlength="${BIO_MAX_CHARS}" rows="4" placeholder="Who you are on the Shelf, in a few lines." aria-label="Bio">${esc(shelf.editBio)}</textarea>
+    <p class="fine chat-count">${bio.length} / ${BIO_MAX_CHARS}</p>
+    ${social.profileError ? `<p class="fine reason">${esc(social.profileError)}</p>` : ''}
+    <div class="detail-cta"><button class="primary big" data-act="profile-save" ${dirty ? '' : 'disabled'}>Save profile</button></div>
+  </div>`;
+}
+
 /* ----------------------------------------------------------------- shell */
 
 function offline(available: boolean): string {
@@ -561,6 +765,8 @@ export function renderShelf(host: Host, ui: UiState, tab: string): string {
       return renderAlliance(host, ui);
     case 'market':
       return renderMarket(host, ui);
+    case 'friends':
+      return renderFriends(host, ui);
     default:
       return renderChat(host, ui);
   }
@@ -571,8 +777,10 @@ export function shelfHead(host: Host): string {
   if (!on.signedIn) return stat('Signed in', 'No') + stat('Server', on.available ? 'Reachable' : 'None');
   const social = host.social;
   const online = social.players?.filter((p) => p.minutesAgo <= ONLINE_MINUTES).length;
+  const friendsOnline = social.friends?.friends.filter((f) => f.online).length;
   return (
     stat('On the Shelf', online === undefined ? '…' : String(online), online ? 'good' : '') +
+    stat('Friends online', friendsOnline === undefined ? '…' : String(friendsOnline), friendsOnline ? 'good' : '') +
     stat('Alliance', social.alliance ? `[${esc(social.alliance.tag)}]` : 'None') +
     stat('Treasury', social.alliance ? num(social.alliance.treasury) : '—', social.alliance ? 'credits' : '') +
     stat('My listings', String(social.mine.length), social.mine.some((l) => l.expiresAt <= Date.now()) ? 'warn' : '')
