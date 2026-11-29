@@ -337,6 +337,11 @@ const handler: RequestListener = (req, res) => {
       if (!body) return send(res, 400, { error: 'Bad request.' });
       return reply(res, world.command(bearer(req), body['command']));
     }
+    if (req.method === 'POST' && path === '/api/commands') {
+      const body = await readJson(req);
+      if (!body) return send(res, 400, { error: 'Bad request.' });
+      return reply(res, world.commands(bearer(req), body['commands']));
+    }
 
     if (path.startsWith('/admin/')) {
       if (!isAdmin(req)) return send(res, 404, { error: 'Not found.' });

@@ -146,13 +146,16 @@ function boot(): void {
     ui.invalidate();
   };
 
-  /** Send queued orders one at a time; adopt the server's state once caught up. */
+  /** Orders one request carries; the server accepts up to eight. */
+  const BATCH = 8;
+
+  /** Send queued orders a batch at a time; adopt the server's state once caught up. */
   const flush = (): void => {
     if (net.busy || !isOnline()) return;
-    const cmd = net.queue[0];
+    const batch = net.queue.slice(0, BATCH);
     net.busy = true;
     net.status = 'syncing';
-    const request = cmd ? api('./api/command', { command: cmd }) : api('./api/state');
+    const request = batch.length ? api('./api/commands', { commands: batch }) : api('./api/state');
     request
       .then(({ status, data }) => {
         net.busy = false;
@@ -162,7 +165,9 @@ function boot(): void {
           window.setTimeout(flush, 1500);
           return;
         }
-        if (cmd) net.queue.shift();
+        // A refused batch is dropped: the local prediction is replaced by the
+        // server's state on the next poll, so nothing is left half-applied.
+        net.queue.splice(0, batch.length);
         net.status = 'ok';
         net.sincePoll = 0;
         if (net.queue.length > 0) return flush();

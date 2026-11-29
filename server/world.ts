@@ -68,6 +68,8 @@ export const MAX_OFFLINE_SECONDS = 7 * 24 * 3600;
 /** Orders a player may send in a burst, and how fast the allowance refills. */
 export const RATE_BURST = 20;
 export const RATE_PER_SECOND = 4;
+/** Orders one request may carry. Each still costs a rate token. */
+export const BATCH_MAX = 8;
 /** New accounts one address may create per hour. */
 export const SIGNUPS_PER_HOUR = 5;
 
@@ -290,45 +292,64 @@ export class World {
     return { ok: true, value: live };
   }
 
-  private allow(accountId: number): boolean {
+  private allow(accountId: number, count = 1): boolean {
     const now = this.clock();
     const bucket = this.buckets.get(accountId) ?? { tokens: RATE_BURST, at: now };
     bucket.tokens = Math.min(RATE_BURST, bucket.tokens + ((now - bucket.at) / 1000) * RATE_PER_SECOND);
     bucket.at = now;
     this.buckets.set(accountId, bucket);
-    if (bucket.tokens < 1) return false;
-    bucket.tokens -= 1;
+    if (bucket.tokens < count) return false;
+    bucket.tokens -= count;
     return true;
   }
 
   command(token: unknown, raw: unknown): Result<{ state: GameState; events: SimEvent[] }> {
+    return this.commands(token, [raw]);
+  }
+
+  /**
+   * Several orders in one round trip, applied in sequence. The whole batch
+   * is checked before any of it runs: a malformed order or too few rate
+   * tokens refuses everything, so the client never has to guess how far it
+   * got. Each order is audited on its own, as if sent alone.
+   */
+  commands(token: unknown, raws: unknown): Result<{ state: GameState; events: SimEvent[] }> {
     const auth = this.authed(token);
     if (!auth.ok) return auth;
     const account = auth.value;
     const now = this.clock();
-    if (!this.allow(account.id)) {
-      this.store.audit({ at: now, accountId: account.id, type: 'rate_limited', accepted: false, detail: '' });
-      return fail(429, 'Too many orders at once. Slow down.');
+    if (!Array.isArray(raws) || raws.length === 0 || raws.length > BATCH_MAX) return fail(400, `Send between 1 and ${BATCH_MAX} orders.`);
+    const cmds: Command[] = [];
+    for (const raw of raws) {
+      const cmd = sanitizeCommand(raw);
+      if (!cmd) {
+        const type = typeof raw === 'object' && raw !== null ? String((raw as Record<string, unknown>)['type']).slice(0, 40) : 'malformed';
+        this.store.audit({ at: now, accountId: account.id, type: 'forged', accepted: false, detail: type });
+        return fail(400, 'That is not a valid order.');
+      }
+      cmds.push(cmd);
     }
-    const cmd = sanitizeCommand(raw);
-    if (!cmd) {
-      const type = typeof raw === 'object' && raw !== null ? String((raw as Record<string, unknown>)['type']).slice(0, 40) : 'malformed';
-      this.store.audit({ at: now, accountId: account.id, type: 'forged', accepted: false, detail: type });
-      return fail(400, 'That is not a valid order.');
+    if (!this.allow(account.id, cmds.length)) {
+      this.store.audit({ at: now, accountId: account.id, type: 'rate_limited', accepted: false, detail: String(cmds.length) });
+      return fail(429, 'Too many orders at once. Slow down.');
     }
     const live = this.present(account);
     if (!live) return fail(500, 'Campaign not found.');
-    const events = dispatch(live.state, cmd);
-    const rejected = events.find((e) => e.type === 'rejected');
+    const events: SimEvent[] = [...live.events];
+    for (const cmd of cmds) {
+      const result = dispatch(live.state, cmd);
+      const rejected = result.find((e) => e.type === 'rejected');
+      this.store.audit({
+        at: now,
+        accountId: account.id,
+        type: cmd.type,
+        accepted: !rejected,
+        detail: rejected && rejected.type === 'rejected' ? rejected.code : '',
+      });
+      events.push(...result);
+    }
     this.store.saveState(account.id, live.state);
-    this.store.audit({
-      at: now,
-      accountId: account.id,
-      type: cmd.type,
-      accepted: !rejected,
-      detail: rejected && rejected.type === 'rejected' ? rejected.code : '',
-    });
-    return { ok: true, value: { state: live.state, events: [...live.events, ...events] } };
+    return { ok: true, value: { state: live.state, events } };
   }
 
   /* --------------------------------------------------------------- admin */

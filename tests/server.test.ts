@@ -52,6 +52,42 @@ describe('accounts', () => {
     expect(!r.ok && r.status).toBe(429);
   });
 
+  it('applies a batch of orders in one request, or none of it', () => {
+    const { world } = setup();
+    const token = join(world, 'Karr');
+    const before = world.state(token);
+    if (!before.ok) throw new Error('no state');
+    const ship = before.value.state.ships[0];
+    if (!ship) throw new Error('no ship');
+
+    // Two good orders: both apply, in order.
+    const ok = world.commands(token, [
+      { type: 'sell', resource: 'alloy', amount: 10 },
+      { type: 'order_move', shipId: ship.id, x: 20, y: 0, z: 20 },
+    ]);
+    expect(ok.ok).toBe(true);
+    if (!ok.ok) return;
+    expect(ok.value.state.stock.alloy).toBe(before.value.state.stock.alloy - 10);
+    expect(ok.value.state.ships[0]?.job.kind).toBe('travelling');
+
+    // One malformed order refuses the whole batch before anything runs.
+    const alloy = ok.value.state.stock.alloy;
+    const bad = world.commands(token, [{ type: 'sell', resource: 'alloy', amount: 10 }, { type: 'sell', resource: 'gold', amount: 1 }]);
+    expect(!bad.ok && bad.status).toBe(400);
+    const after = world.state(token);
+    expect(after.ok && after.value.state.stock.alloy).toBe(alloy);
+
+    // Size limits.
+    expect(world.commands(token, []).ok).toBe(false);
+    expect(world.commands(token, Array.from({ length: 9 }, () => ({ type: 'recall', shipId: ship.id }))).ok).toBe(false);
+    // A batch costs one rate token per order, so a burst is refused as a whole.
+    const burst = Array.from({ length: 8 }, () => ({ type: 'recall', shipId: ship.id }));
+    world.commands(token, burst);
+    world.commands(token, burst);
+    const third = world.commands(token, burst);
+    expect(!third.ok && third.status).toBe(429);
+  });
+
   it('locks out a suspended account', () => {
     const { world } = setup();
     const token = join(world, 'Brine');
