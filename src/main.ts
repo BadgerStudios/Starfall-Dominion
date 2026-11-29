@@ -1,5 +1,10 @@
 import './ui/style.css';
 import './ui/screens.css';
+import './ui/sovereign.css';
+import '@fontsource/cinzel/latin-500.css';
+import '@fontsource/cinzel/latin-600.css';
+import '@fontsource/chakra-petch/latin-500.css';
+import '@fontsource/chakra-petch/latin-600.css';
 import { isMuted, setMuted, unlockAudio } from './audio/sound';
 import '@fontsource/marcellus/latin-400.css';
 import '@fontsource/barlow/latin-400.css';

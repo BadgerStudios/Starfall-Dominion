@@ -29,6 +29,8 @@ import { icon } from './icons';
 import { morph } from './morph';
 import { GOALS, goalStates, minerAndSite, nextGoal, surveyorAndSite } from './goals';
 import { type Bookmark, renderFinder } from './finder';
+import { renderRadar } from './radar';
+import { renderCommand } from './command';
 import { awaySummary, idleShips, renderNeeds, renderTracker } from './overview';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import { DEFAULT_SHELF, chatChannel, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
@@ -75,9 +77,11 @@ type RegionId =
   | 'needs'
   | 'tracker'
   | 'finder'
+  | 'radar'
+  | 'command'
   | 'title';
 
-const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'needs', 'tracker', 'finder', 'title'];
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'needs', 'tracker', 'finder', 'radar', 'command', 'title'];
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -371,6 +375,9 @@ export class Ui {
     this.paint('inspector', renderInspector(host, ui));
     this.paint('hint', renderHint(host, ui));
     this.paint('needs', renderNeeds(host, ui));
+    this.paint('radar', renderRadar(host, ui));
+    this.paint('command', renderCommand(host, ui));
+    this.root.classList.toggle('commanding', ui.selectedShip !== null && !ui.title);
     this.paint('finder', ui.title ? '' : renderFinder(host, ui));
     this.paint('tracker', ui.tracker && !ui.title ? renderTracker(host) : '');
     this.regions.get('tracker')?.toggleAttribute('hidden', !ui.tracker || ui.title);
@@ -620,6 +627,13 @@ export class Ui {
     el.toggleAttribute('hidden', !ctx || el.childElementCount === 0);
     if (!ctx) return;
     const pad = 10;
+    if (el.querySelector('.ctx-radial')) {
+      // Centre the ring on the press point, pulled in so the whole ring shows.
+      const r = window.innerWidth < 700 ? 118 : 138;
+      el.style.left = `${Math.min(window.innerWidth - r - pad, Math.max(r + pad, ctx.x))}px`;
+      el.style.top = `${Math.min(window.innerHeight - r - 60, Math.max(r + pad + 50, ctx.y))}px`;
+      return;
+    }
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const x = Math.min(window.innerWidth - w - pad, Math.max(pad, ctx.x + 14));
@@ -649,12 +663,6 @@ export class Ui {
     } else if (ui.minimized?.kind === 'modal') {
       chips.push(`<button class="dock-chip" data-act="restore">${icon('help', 16)}<span>${esc(ui.minimized.spec.title)}</span>${icon('caret', 14)}</button>`);
     }
-    const lens = this.host.lenses();
-    const lensBtn = (k: 'yields' | 'danger' | 'routes' | 'players', label: string, ic: string, why: string): string =>
-      `<button class="lens${lens[k] ? ' on' : ''}" data-act="lens" data-v="${k}" aria-pressed="${lens[k]}" title="${why}">${icon(ic, 15)}<span>${label}</span></button>`;
-    chips.push(
-      `<div class="lens-bar" role="group" aria-label="Map overlays"><button class="lens" data-act="finder-open" title="Find a place, ship, bookmark or screen (G)">${icon('scan', 15)}<span>Find</span></button>${lensBtn('yields', 'Yields', 'mining', 'Show what each site holds and how many ships are mining it')}${lensBtn('danger', 'Danger', 'firepower', 'Show hostile strength and doctrine; quiet sites fade')}${lensBtn('routes', 'Routes', 'speed', 'Show the course lines of every ship under way')}${this.host.online().signedIn ? lensBtn('players', 'Players', 'shelf', 'Show other players\' fleets') : ''}</div>`,
-    );
     if (ui.hidden.roster) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="roster">${icon('fleet', 16)}<span>Fleet panel</span></button>`);
     if (ui.hidden.inspector) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="inspector">${icon('scan', 16)}<span>Selection panel</span></button>`);
     return chips.join('');

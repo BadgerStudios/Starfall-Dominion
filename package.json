@@ -28,6 +28,8 @@
     "three": "^0.180.0"
   },
   "devDependencies": {
+    "@fontsource/chakra-petch": "^5.3.0",
+    "@fontsource/cinzel": "^5.3.0",
     "@types/three": "^0.180.0",
     "electron": "^45.5.0",
     "typescript": "^5.9.3",

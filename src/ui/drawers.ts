@@ -114,6 +114,24 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
   { id: 'shelf', title: 'The Shelf', key: 'H' },
 ];
 
+/**
+ * Six destinations on the spine, each holding one or more screens (two levels
+ * at most): Station holds the shipyard and refit, Work holds contracts and
+ * activities, Records holds the overview and the ledger.
+ */
+export const GROUPS: readonly { id: string; title: string; icon: string; screens: readonly DrawerId[] }[] = [
+  { id: 'map', title: 'Map', icon: 'map', screens: [] },
+  { id: 'fleet', title: 'Fleet', icon: 'fleet', screens: ['fleet'] },
+  { id: 'station', title: 'Station', icon: 'station', screens: ['station', 'shipyard', 'refit'] },
+  { id: 'work', title: 'Work', icon: 'contracts', screens: ['contracts', 'activities'] },
+  { id: 'shelf', title: 'Shelf', icon: 'shelf', screens: ['shelf'] },
+  { id: 'records', title: 'Records', icon: 'ledger', screens: ['overview', 'ledger'] },
+];
+
+export function groupOf(id: DrawerId | null): (typeof GROUPS)[number] {
+  return GROUPS.find((g) => id !== null && g.screens.includes(id)) ?? GROUPS[0]!;
+}
+
 /** Sub-sections of each screen. The first is the default. */
 export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string }[]>> = {
   overview: [
@@ -1065,28 +1083,40 @@ export function renderDrawer(host: Host, ui: UiState): string {
   const screen = SCREENS.find((s) => s.id === id);
   const [group, art] = bannerFor(state, ui, id);
   const tabs = TABS[id];
-  const nav = SCREENS.map(
-    (s) =>
-      `<button class="${s.id === id ? 'on' : ''}" data-act="drawer" data-v="${s.id}" aria-pressed="${s.id === id}" title="${esc(s.title)} (${s.key})">${icon(s.id, 18)}<span>${esc(s.title.replace('Tallow ', ''))}</span></button>`,
-  ).join('');
+  const dest = groupOf(id);
+  const nav = dest.screens.length > 1
+    ? dest.screens
+        .map((sid) => {
+          const sc = SCREENS.find((x) => x.id === sid);
+          return `<button class="${sid === id ? 'on' : ''}" data-act="drawer" data-v="${sid}" aria-pressed="${sid === id}" title="${esc(sc?.title ?? sid)} (${sc?.key ?? ''})">${icon(sid, 17)}<span>${esc((sc?.title ?? sid).replace('Tallow ', ''))}</span><kbd>${sc?.key ?? ''}</kbd></button>`;
+        })
+        .join('')
+    : '';
 
-  return `<div class="screen screen-${id}" role="dialog" aria-label="${esc(screen?.title ?? '')}" data-key="screen-${id}">
-    <div class="screen-banner">${artLayer(group, art, 'banner-art')}<div class="banner-shade"></div></div>
-    <header class="screen-head">
-      <div class="screen-title"><h1>${esc(screen?.title ?? '')}</h1><div class="head-stats">${head}</div></div>
-      <nav class="screen-nav" aria-label="Screens">${nav}</nav>
+  return `<div class="screen sheet screen-${id}" role="dialog" aria-label="${esc(screen?.title ?? '')}" data-key="screen-${id}">
+    <div class="sheet-art">${artLayer(group, art, 'banner-art')}</div>
+    <header class="screen-head sheet-head">
+      <span class="sheet-crest" aria-hidden="true">${CREST}</span>
+      <div class="screen-title"><span class="sheet-kicker">${esc(dest.title)}</span><h1>${esc(screen?.title ?? '')}</h1></div>
+      ${nav ? `<nav class="screen-nav" aria-label="${esc(dest.title)} screens">${nav}</nav>` : '<span class="screen-nav-gap"></span>'}
       <div class="screen-chrome">
         <button class="screen-min" data-act="minimize-screen" aria-label="Minimise" title="Minimise: keeps its place, restore from the chip at the bottom">${icon('minimize', 18)}</button>
         <button class="screen-close" data-act="close-drawer" aria-label="Close">${icon('close', 18)}<kbd>Esc</kbd></button>
       </div>
     </header>
-    ${
-      tabs
-        ? `<nav class="tabs" role="tablist">${tabs
-            .map((t) => `<button role="tab" class="${t.id === tab ? 'on' : ''}" aria-selected="${t.id === tab}" data-act="tab" data-v="${t.id}">${esc(t.label)}</button>`)
-            .join('')}</nav>`
-        : ''
-    }
+    <div class="sheet-sub">
+      ${
+        tabs
+          ? `<nav class="tabs" role="tablist">${tabs
+              .map((t) => `<button role="tab" class="${t.id === tab ? 'on' : ''}" aria-selected="${t.id === tab}" data-act="tab" data-v="${t.id}">${esc(t.label)}</button>`)
+              .join('')}</nav>`
+          : '<span></span>'
+      }
+      <div class="head-stats">${head}</div>
+    </div>
     <div class="screen-body" data-scroll="drawer" data-key="body-${id}-${tab}">${renderTip(id, tab, ui.tipsSeen)}${body}</div>
   </div>`;
 }
+
+/** The Starfall crest, for the crown and sheet headers. */
+export const CREST = `<svg viewBox="0 0 72 72" width="100%" height="100%"><defs><linearGradient id="crestGold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbe5ae"/><stop offset="0.5" stop-color="#c79a4b"/><stop offset="1" stop-color="#7d5a24"/></linearGradient></defs><path d="M36 2 L66 19 V53 L36 70 L6 53 V19 Z" fill="#0d0b08" stroke="url(#crestGold)" stroke-width="2.4"/><path d="M36 9 L60 23 V49 L36 63 L12 49 V23 Z" fill="none" stroke="rgba(243,212,143,0.35)" stroke-width="1"/><ellipse cx="36" cy="39" rx="17" ry="6" fill="none" stroke="#efe6d2" stroke-width="1.8"/><rect x="34" y="23" width="4" height="28" rx="1.5" fill="#efe6d2"/><path d="M36 14l5 10-5-2.6-5 2.6z" fill="url(#crestGold)"/></svg>`;

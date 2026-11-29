@@ -35,7 +35,8 @@ import { artLayer, shipLayer } from './art';
 import { emblemGlyph } from './emblems';
 import { icon } from './icons';
 import { nextGoal } from './goals';
-import { lastHour, needs } from './overview';
+import { flows, lastHour, needs } from './overview';
+import { CREST, GROUPS, SCREENS, groupOf } from './drawers';
 import type { Host, UiState } from './state';
 
 export function nodeName(id: string): string {
@@ -148,49 +149,55 @@ export function renderTopbar(host: Host, ui: UiState): string {
   const state = host.state();
   const cap = storageCap(state);
   const power = stationPower(state);
+  // Net change over the last hour of campaign time, for the rate under each number.
+  const hour = flows(state, 3600);
+  const rate = (account: string): string => {
+    if (state.time < 600) return '';
+    const g = hour.get(account);
+    if (!g) return '±0';
+    let n = 0;
+    for (const [reason, v] of g) if (reason !== 'licence_grant') n += v;
+    const per = Math.round((n * 3600) / Math.min(3600, state.time));
+    if (!per) return '±0';
+    return `${per > 0 ? '+' : '−'}${Math.abs(per) >= 1000 ? `${(Math.abs(per) / 1000).toFixed(1)}k` : Math.abs(per)}/h`;
+  };
 
-  const gauge = (
-    key: string,
-    label: string,
-    value: number,
-    max: number | null,
-    warn: boolean,
-    title: string,
-  ): string =>
-    `<div class="gauge ${key}${warn ? ' warn' : ''}" title="${esc(title)}">
-      ${icon(key, 20)}
-      <div><b>${num(value)}</b><span>${label}${warn ? ', full' : ''}</span></div>
-      ${max !== null ? `<i class="meter"><u style="width:${Math.min(100, Math.round((value / Math.max(1, max)) * 100))}%"></u></i>` : ''}
+  const gauge = (key: string, label: string, value: number, max: number | null, title: string): string => {
+    const pct = max ? value / Math.max(1, max) : 0;
+    const warn = max !== null && pct >= 0.9;
+    const r = rate(key);
+    return `<div class="gauge ${key}${warn ? ' warn' : ''}" title="${esc(title)}">
+      ${icon(key, 22)}
+      <div class="gauge-text"><b>${num(value)}${max !== null && key !== 'credits' ? `<small> / ${num(max)}</small>` : ''}</b><span>${warn ? `${label} · nearly full` : r ? `<em class="${r.startsWith('+') ? 'up' : r.startsWith('−') ? 'down' : ''}">${r}</em> ${label}` : label}</span></div>
+      ${max !== null ? `<i class="meter" aria-hidden="true">${Array.from({ length: 10 }, (_, i) => `<u class="${i < Math.round(pct * 10) ? 'on' : ''}"></u>`).join('')}</i>` : ''}
     </div>`;
-
-  const res = RESOURCES.map((r) =>
-    gauge(r, RESOURCE_NAME[r], state.stock[r], cap, state.stock[r] >= cap, `${RESOURCE_NAME[r]}: ${num(state.stock[r])} of ${num(cap)} storage. ${lastHour(state, r)}`),
-  ).join('');
+  };
 
   const speedIcon: Record<number, string> = { 0: 'pause', 1: 'play', 5: 'fast', 20: 'faster' };
   const speeds = [0, 1, 5, 20]
     .map(
       (s) =>
-        `<button data-act="${s === 0 ? 'pause' : 'speed'}" data-v="${s}" class="${host.speed() === s ? 'on' : ''}" aria-pressed="${host.speed() === s}" title="${s === 0 ? 'Pause menu (Space)' : `${s}× speed`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${icon(speedIcon[s] ?? 'play', 16)}</button>`,
+        `<button data-act="${s === 0 ? 'pause' : 'speed'}" data-v="${s}" class="${host.speed() === s ? 'on' : ''}" aria-pressed="${host.speed() === s}" title="${s === 0 ? 'Pause menu (Space)' : `${s}× speed (+ and −)`}" aria-label="${s === 0 ? 'Pause' : `${s} times speed`}">${icon(speedIcon[s] ?? 'play', 14)}</button>`,
     )
     .join('');
   const [day, time] = clock(state.time).split(' · ');
 
   return `
-    <div class="brand">${BRAND_MARK}<div><b>Starfall: Dominion</b><span>The Vantor Shelf</span></div></div>
-    <div class="gauges">
-      ${gauge('credits', 'Credits', state.credits, null, false, `Credits. ${lastHour(state, 'credits')}`)}
-      ${res}
+    <div class="crown-left">
+      <div class="realm"><b>The Vantor Shelf</b><span>${esc(day ?? '')} · ${esc(time ?? '')}${host.speed() === 0 ? ' · paused' : ''}</span></div>
+      <div class="seg speeds">${speeds}</div>
+      ${gauge('credits', 'credits', state.credits, null, `Credits. ${lastHour(state, 'credits')}`)}
+      ${gauge('alloy', RESOURCE_NAME.alloy.toLowerCase(), state.stock.alloy, cap, `${RESOURCE_NAME.alloy}: ${num(state.stock.alloy)} of ${num(cap)}. ${lastHour(state, 'alloy')}`)}
+    </div>
+    <div class="crown-crest" aria-hidden="true">${CREST}</div>
+    <div class="crown-right">
+      ${gauge('silicate', RESOURCE_NAME.silicate.toLowerCase(), state.stock.silicate, cap, `${RESOURCE_NAME.silicate}: ${num(state.stock.silicate)} of ${num(cap)}. ${lastHour(state, 'silicate')}`)}
+      ${gauge('volatile', RESOURCE_NAME.volatile.toLowerCase(), state.stock.volatile, cap, `${RESOURCE_NAME.volatile}: ${num(state.stock.volatile)} of ${num(cap)}. ${lastHour(state, 'volatile')}`)}
       <div class="gauge power${power.net < 0 ? ' warn' : ''}" title="Station power: ${power.draw} drawn of ${power.supply} supplied">
-        ${icon('power', 20)}<div><b>${power.draw}<small> / ${power.supply}</small></b><span>Power</span></div>
-        <i class="meter"><u style="width:${Math.min(100, Math.round((power.draw / Math.max(1, power.supply)) * 100))}%"></u></i>
+        ${icon('power', 22)}<div class="gauge-text"><b>${power.draw}<small> / ${power.supply}</small></b><span>power</span></div>
       </div>
-    </div>
-    <div class="transport">
-      <div class="when"><b>${time ?? ''}</b><span>${day ?? ''}${host.speed() === 0 ? ', paused' : ''}</span></div>
-      <div class="seg">${speeds}</div>
-    </div>
-    ${renderAccount(host, ui)}`;
+      ${renderAccount(host, ui)}
+    </div>`;
 }
 
 /** Avatar, name and tag at the top right, with the account menu under it. */
@@ -224,12 +231,6 @@ function renderAccount(host: Host, ui: UiState): string {
     </button>${menu}</div>`;
 }
 
-const BRAND_MARK = `<svg class="mark" viewBox="0 0 48 48" width="34" height="34" aria-hidden="true">
-  <ellipse cx="24" cy="26" rx="19" ry="7" fill="none" stroke="currentColor" stroke-width="2"/>
-  <rect x="22" y="13" width="4" height="26" rx="1.6" fill="currentColor"/>
-  <path d="M24 5l5 10-5-2.6-5 2.6z" fill="var(--brass)"/>
-</svg>`;
-
 /* --------------------------------------------------------------------- rail */
 
 export function renderRail(host: Host, ui: UiState): string {
@@ -237,43 +238,29 @@ export function renderRail(host: Host, ui: UiState): string {
   const needCount = needs(state).filter((n) => n.tone === 'red' || n.tone === 'go').length;
   const claimable = MISSIONS.filter((m) => state.missions[m.id]?.phase === 'objectives_complete').length;
   const fresh = MISSIONS.filter((m) => state.missions[m.id]?.phase === 'available').length;
-  const badge = claimable
-    ? `<i class="badge good" title="${claimable} ready to settle">${claimable}</i>`
-    : fresh
-      ? `<i class="badge" title="${fresh} available">${fresh}</i>`
-      : '';
-  // Screens that are not useful yet stay on the rail but dimmed, saying what
-  // opens them; once useful and not yet visited, they carry a New dot.
-  const dormant: Record<string, string> = {};
-  if (!Object.values(state.inventory).some((n) => n > 0) && !state.ships.some((s) => Object.keys(s.equip).length)) {
-    dormant['refit'] = 'Opens properly once you hold a module: fabricate one (refinery) or earn one from contracts.';
-  }
-  if (!MISSIONS.some((m) => state.missions[m.id]?.phase === 'completed')) {
-    dormant['ledger'] = 'Fills in once you settle your first contract: standing with each faction, every credit in and out.';
-  }
-  const tab = (id: string, label: string, key: string, extra = ''): string => {
-    const why = dormant[id];
-    const fresh = !why && (id === 'refit' || id === 'ledger') && !ui.visited.includes(id);
-    return `<button data-act="drawer" data-v="${id}" class="${ui.drawer === id ? 'on' : ''}${why ? ' dormant' : ''}" aria-pressed="${ui.drawer === id}" title="${label} (${key})${why ? `. ${why}` : ''}">${icon(id, 24)}<span>${label}</span><kbd>${key}</kbd>${extra}${fresh && !extra ? '<i class="badge new" title="Newly useful">New</i>' : ''}</button>`;
-  };
   const unread = host.online().signedIn && ui.drawer !== 'shelf' ? host.social.unread : 0;
-  const chatBadge = unread ? `<i class="badge" title="${unread} unread chat ${unread === 1 ? 'line' : 'lines'}">${unread > 99 ? '99+' : unread}</i>` : '';
+  const urgentChat = host.social.unreadDms() + host.social.mentions;
+  const badge: Record<string, string> = {
+    work: claimable ? `<i class="badge good" title="${claimable} ready to settle">${claimable}</i>` : fresh ? `<i class="badge" title="${fresh} available">${fresh}</i>` : '',
+    records: needCount ? `<i class="badge" title="${needCount} need you now">${needCount}</i>` : '',
+    shelf: unread ? `<i class="badge${urgentChat ? ' urgent' : ''}" title="${unread} unread">${urgentChat ? `@${urgentChat}` : unread > 99 ? '99+' : unread}</i>` : '',
+  };
+  const active = groupOf(ui.drawer).id;
+  const dest = GROUPS.map((g) => {
+    const first = g.screens[0];
+    const keys = g.screens.map((sid) => SCREENS.find((x) => x.id === sid)?.key ?? '').join(' ');
+    const act = g.id === 'map' ? 'data-act="close-drawer"' : `data-act="drawer" data-v="${first}"`;
+    return `<button ${act} class="dest${active === g.id ? ' on' : ''}" aria-pressed="${active === g.id}" title="${g.title}${keys ? ` (${keys})` : ''}"><span class="dest-gem">${icon(g.icon, 20)}</span><span class="dest-name">${g.title}</span>${badge[g.id] ?? ''}</button>`;
+  }).join('');
   return `
-    ${tab('overview', 'Overview', 'O', needCount ? `<i class="badge" title="${needCount} need you now">${needCount}</i>` : '')}
-    ${tab('fleet', 'Fleet', 'F')}
-    ${tab('contracts', 'Contracts', 'C', badge)}
-    ${tab('activities', 'Activities', 'A')}
-    ${tab('station', 'Station', 'T')}
-    ${tab('shipyard', 'Shipyard', 'Y')}
-    ${tab('refit', 'Refit', 'R')}
-    ${tab('ledger', 'Ledger', 'L')}
-    ${tab('shelf', 'Shelf', 'H', chatBadge)}
+    ${dest}
     <span class="spacer"></span>
-    <button data-act="menu" class="${ui.menuOpen ? 'on' : ''}" aria-expanded="${ui.menuOpen}">${icon('menu', 24)}<span>Menu</span></button>
+    <button data-act="menu" class="dest${ui.menuOpen ? ' on' : ''}" aria-expanded="${ui.menuOpen}" title="Menu"><span class="dest-gem">${icon('menu', 20)}</span><span class="dest-name">Menu</span></button>
     ${
       ui.menuOpen
         ? `<div class="menu">
             <button data-act="settings">Settings</button>
+            <button data-act="help">Help and controls</button>
             <button data-act="save">Save now</button>
             <button data-act="about">About this build</button>
             <button data-act="to-title">Title screen</button>

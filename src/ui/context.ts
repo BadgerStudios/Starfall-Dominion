@@ -21,6 +21,7 @@ import type { GameState, Point, ShipInstance } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
 import { selectedFleet } from './fleets';
 import { RESOURCE_NAME, duration, esc, num } from './format';
+import { icon } from './icons';
 import { etaFrom, shipStatus } from './panels';
 import type { Host, UiState } from './state';
 
@@ -37,14 +38,47 @@ export function selectedMovers(state: GameState, ui: UiState): ShipInstance[] {
   return state.ships.filter((s) => ids.has(s.id) && s.job.kind !== 'engaged');
 }
 
-const item = (act: string, label: string, attrs: Record<string, string | number> = {}, note = '', cls = ''): string => {
+/** The icon each order wears on the radial menu and the command arc. */
+const ACT_ICON: Record<string, string> = {
+  go: 'speed',
+  'fleet-go': 'speed',
+  'move-point': 'speed',
+  'fleet-move-point': 'speed',
+  plan: 'contracts',
+  mine: 'mining',
+  'set-run': 'run',
+  'clear-run': 'stop',
+  survey: 'scan',
+  engage: 'firepower',
+  recall: 'stop',
+  stop: 'stop',
+  unload: 'cargo',
+  repair: 'hull',
+  'open-refit': 'refit',
+  'select-ship': 'target',
+  'group-toggle': 'fleet',
+  'fleet-pick': 'fleet',
+  'fleet-remove': 'fleet',
+  'activities-at': 'activities',
+  'node-info': 'help',
+  'focus-node': 'map',
+  'focus-point': 'map',
+  'queue-node': 'flag',
+  'queue-point': 'flag',
+  'link-chat': 'shelf',
+  'bookmark-add': 'flag',
+  reclaim: 'station',
+  recover: 'cargo',
+};
+
+export const item = (act: string, label: string, attrs: Record<string, string | number> = {}, note = '', cls = ''): string => {
   const data = Object.entries(attrs)
     .map(([k, v]) => ` data-${k}="${esc(String(v))}"`)
     .join('');
-  return `<button class="ctx-item ${cls}" data-act="${act}"${data}><b>${esc(label)}</b>${note ? `<span>${esc(note)}</span>` : ''}</button>`;
+  return `<button class="ctx-item ${cls}" data-act="${act}"${data} title="${esc(note ? `${label}: ${note}` : label)}"><i class="ctx-ico">${icon(ACT_ICON[act] ?? 'target', 18)}</i><b>${esc(label)}</b>${note ? `<span>${esc(note)}</span>` : ''}</button>`;
 };
 
-function shipItems(state: GameState, ui: UiState, ship: ShipInstance): string[] {
+export function shipItems(state: GameState, ui: UiState, ship: ShipInstance): string[] {
   const out: string[] = [];
   const primary = ui.selectedShip;
   if (primary !== ship.id) out.push(item('select-ship', 'Select', { v: ship.id }));
@@ -202,8 +236,18 @@ export function renderContext(host: Host, ui: UiState): string {
     return '';
   }
 
-  return `<div class="ctx-card" role="menu" aria-label="${esc(title)}">
-    <header><b>${esc(title)}</b><button class="ctx-close" data-act="close-ctx" aria-label="Close">×</button>${sub ? `<span>${esc(sub)}</span>` : ''}</header>
-    ${items.join('')}
+  // The radial menu (Homeworld): up to eight orders on a ring around the
+  // thing that was held, the rest in a short list beside it.
+  const ring = items.slice(0, 8);
+  const more = items.slice(8);
+  const step = 360 / Math.max(ring.length, 1);
+  const placed = ring
+    .map((html, i) => html.replace('<button class="ctx-item', `<button style="--a:${Math.round(-90 + i * step)}deg" class="ctx-item ring`))
+    .join('');
+  return `<div class="ctx-radial" role="menu" aria-label="${esc(title)}">
+    <div class="ctx-hub" aria-hidden="true"></div>
+    ${placed}
+    <div class="ctx-title"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}<button class="ctx-close" data-act="close-ctx" aria-label="Close">×</button></div>
+    ${more.length ? `<div class="ctx-more">${more.join('')}</div>` : ''}
   </div>`;
 }
