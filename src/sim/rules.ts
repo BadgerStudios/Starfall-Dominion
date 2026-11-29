@@ -1,7 +1,11 @@
 import {
   ACTIVITY_BY_ID,
+  BUY_PRICE_PCT,
   DOCTRINE_BY_ID,
   DRONE_SLOTS,
+  HOLLOWS_MARKET_PCT,
+  INCURSION_NODE_KINDS,
+  INCURSION_STRENGTH,
   PARTS_MAX_RUN,
   PARTS_SECONDS,
   REFINE_INPUT,
@@ -12,16 +16,21 @@ import {
   HULL_BY_ID,
   MISSION_BY_ID,
   MODULE_BY_ID,
+  NODES,
   NODE_BY_ID,
   PARTS_RECIPE,
+  RECLAMATION_BY_NODE,
+  RECLAMATION_SITES,
   RESEARCH_COST,
+  RESOURCE_PRICES,
   RESTORE_PCT,
   STATION_MODULE_BY_KEY,
   WRECK_BY_ID,
 } from '../content';
+import type { ReclamationStageDef } from '../content/reclamation';
 import type { ActivityDef, Battery, Cost, DoctrineDef, MissionDef, StatId } from '../content/types';
-import { canAfford, stationPowerIf } from './ledger';
-import type { DamageType, Formation, GameState, Point, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
+import { canAfford, stationPowerIf, storageCap } from './ledger';
+import type { DamageType, Formation, GameState, HostileForce, Point, RangeBand, RefinedId, ResourceId, ShipInstance, SlotId } from './types';
 import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
@@ -172,7 +181,7 @@ export function surveySeconds(state: GameState, ship: ShipInstance, node: string
   const def = NODE_BY_ID[node];
   const base = def?.surveySeconds ?? 180;
   const lab = state.station.modules['surveylab']?.level ?? 0;
-  const scan = shipStats(ship).scan;
+  const scan = shipStats(ship).scan + fleetScanBonus(state);
   return Math.max(30, Math.floor((base * 150) / (100 + scan + lab * 15)));
 }
 
@@ -214,12 +223,38 @@ export function engagementStrength(ship: ShipInstance): number {
 }
 
 /** Hostile force currently holding a location, if any. */
-export function hostileAt(
-  state: GameState,
-  node: string,
-): { strength: number; name: string; full?: number; doctrine?: string } | null {
+export function hostileAt(state: GameState, node: string): HostileForce | null {
   const h = state.hostiles[node];
   return h && h.strength > 0 ? h : null;
+}
+
+/* -------------------------------------------------------------- incursions */
+
+/** Sites an incursion could hold right now: charted belts and outposts with nobody else there. */
+export function incursionSites(state: GameState): string[] {
+  return NODES.filter(
+    (n) => INCURSION_NODE_KINDS.includes(n.kind) && n.id !== state.station.node && state.nodes[n.id]?.discovered && !hostileAt(state, n.id),
+  ).map((n) => n.id);
+}
+
+/** Strength an incursion arrives with, scaled to the fleet so it stays a fight worth having. */
+export function incursionStrength(state: GameState): number {
+  const fleet = state.ships.reduce((total, s) => total + engagementStrength(s), 0);
+  const raw = INCURSION_STRENGTH.floor + Math.floor((fleet * INCURSION_STRENGTH.fleetPct) / 100);
+  return Math.max(INCURSION_STRENGTH.min, Math.min(INCURSION_STRENGTH.max, raw));
+}
+
+/** Incursions currently holding a site, with where and until when. */
+export function activeIncursions(state: GameState): { node: string; force: HostileForce }[] {
+  return Object.entries(state.hostiles)
+    .filter(([, f]) => f.incursion && f.strength > 0)
+    .map(([node, force]) => ({ node, force }))
+    .sort((a, b) => a.node.localeCompare(b.node));
+}
+
+/** True once the Shelf has started sending trouble: chapter one settled. */
+export function incursionsOpen(state: GameState): boolean {
+  return state.flags.includes('chapter_1_complete');
 }
 
 /** How the force at a location fights, or null for a force with no doctrine. */
@@ -438,11 +473,14 @@ export function activityBlockers(state: GameState, ship: ShipInstance, def: Acti
   if (live.readyAt > state.time) {
     out.push({ code: 'cooldown', message: 'Not available again yet.' });
   }
-  if (shipStats(ship)[def.stat] < def.min) {
+  if (shipStats(ship)[def.stat] + (def.stat === 'scan' ? fleetScanBonus(state) : 0) < def.min) {
     out.push({ code: 'stat', message: `Needs ${def.stat === 'maxHp' ? 'hull' : def.stat} ${def.min} or better.` });
   }
   if (state.ships.some((s) => s.job.kind === 'activity' && s.job.activityId === def.id)) {
     out.push({ code: 'in_progress', message: 'Another ship is already on this.' });
+  }
+  if (hostileAt(state, def.node)) {
+    out.push({ code: 'hostiles', message: 'Hostiles hold this site. Clear them first.' });
   }
   return out;
 }
@@ -802,16 +840,22 @@ export function refineSeconds(state: GameState, batches: number): number {
   return batches * (REFINE_SECONDS[refineryLevel(state)] ?? 0);
 }
 
+/** Refinery lines: one per level, plus one once Deepwell refines for you. */
+export function refineLines(state: GameState): number {
+  const level = refineryLevel(state);
+  return level < 1 ? 0 : level + (reclaimedStage(state, 'deepwell') >= 3 ? 1 : 0);
+}
+
 export function refineBlockers(state: GameState, resource: ResourceId, batches: number): Blocker[] {
   if (!REFINE_OUTPUT[resource]) return [{ code: 'bad_resource', message: 'That cannot be refined.' }];
   if (!Number.isInteger(batches) || batches < 1 || batches > REFINE_MAX_BATCHES) {
     return [{ code: 'bad_count', message: `Refine between 1 and ${REFINE_MAX_BATCHES} batches at a time.` }];
   }
   const out: Blocker[] = [];
-  const level = refineryLevel(state);
-  if (level < 1) out.push({ code: 'no_refinery', message: 'Requires a Refinery.' });
-  else if (refineRuns(state) >= level) {
-    out.push({ code: 'busy', message: level === 1 ? 'The refinery is already running.' : 'Every refinery line is running.' });
+  const lines = refineLines(state);
+  if (lines < 1) out.push({ code: 'no_refinery', message: 'Requires a Refinery.' });
+  else if (refineRuns(state) >= lines) {
+    out.push({ code: 'busy', message: lines === 1 ? 'The refinery is already running.' : 'Every refinery line is running.' });
   }
   if (state.stock[resource] < batches * REFINE_INPUT) {
     out.push({ code: 'cost', message: `Needs ${batches * REFINE_INPUT} ${resource}.` });
@@ -853,8 +897,10 @@ export function partsIncoming(state: GameState): number {
   return state.jobs.reduce((n, j) => (j.kind === 'parts_done' ? n + (j.count ?? 0) : n), 0);
 }
 
+/** Drones the bay can field, plus one flown from the Hollows once they are reclaimed. */
 export function droneSlots(state: GameState): number {
-  return DRONE_SLOTS[state.station.modules['dronebay']?.level ?? 0] ?? 0;
+  const bay = DRONE_SLOTS[state.station.modules['dronebay']?.level ?? 0] ?? 0;
+  return bay < 1 ? 0 : bay + (reclaimedStage(state, 'hollows') >= 3 ? 1 : 0);
 }
 
 /** Units one drone delivers each interval. */
@@ -874,6 +920,96 @@ export function droneBlockers(state: GameState, node: string): Blocker[] {
   if (!live.discovered || (def.surveyable && !live.surveyed)) out.push({ code: 'unsurveyed', message: 'Survey the site first.' });
   if (!nodeYieldResource(state, node)) out.push({ code: 'empty', message: 'Nothing left to gather here.' });
   if (hostileAt(state, node)) out.push({ code: 'hostiles', message: 'Hostiles hold this site.' });
+  return out;
+}
+
+/* ------------------------------------------------------------------ market */
+
+/** Percent of the sell price the standing order charges to buy: cheaper once the Hollows trade. */
+export function buyPricePct(state: GameState): number {
+  return reclaimedStage(state, 'hollows') >= 3 ? HOLLOWS_MARKET_PCT : BUY_PRICE_PCT;
+}
+
+/** Credits to buy `amount` units, rounded up so the player never gets a fraction free. */
+export function buyCost(state: GameState, resource: ResourceId, amount: number): number {
+  const price = RESOURCE_PRICES[resource] ?? 0;
+  return Math.ceil((amount * price * buyPricePct(state)) / 100);
+}
+
+/** Most units of a resource the warehouse can take right now. */
+export function buyRoom(state: GameState, resource: ResourceId): number {
+  return Math.max(0, storageCap(state) - state.stock[resource]);
+}
+
+export function buyBlockers(state: GameState, resource: ResourceId, amount: number): Blocker[] {
+  if (!RESOURCES.includes(resource) || (RESOURCE_PRICES[resource] ?? 0) <= 0) {
+    return [{ code: 'no_market', message: 'Tallow has no standing order for that.' }];
+  }
+  if (!Number.isInteger(amount) || amount <= 0) {
+    return [{ code: 'bad_amount', message: 'Buy quantity must be a positive whole number.' }];
+  }
+  const out: Blocker[] = [];
+  if (amount > buyRoom(state, resource)) {
+    out.push({ code: 'no_room', message: `The warehouse has room for ${buyRoom(state, resource)} more ${resource}.` });
+  }
+  if (buyCost(state, resource, amount) > state.credits) out.push({ code: 'cost', message: 'Insufficient credits.' });
+  return out;
+}
+
+/* ------------------------------------------------------------- reclamation */
+
+/** Stages of reclamation finished at a derelict site, 0 to 3. */
+export function reclaimedStage(state: GameState, node: string): number {
+  return state.reclamation[node]?.stage ?? 0;
+}
+
+/** The stage that would start next at a site, or null once it is a working outpost. */
+export function nextReclaimStage(state: GameState, node: string): ReclamationStageDef | null {
+  const site = RECLAMATION_BY_NODE[node];
+  if (!site) return null;
+  return site.stages[reclaimedStage(state, node)] ?? null;
+}
+
+/** Fleet-wide scan bonus from the Needle relay. */
+export function fleetScanBonus(state: GameState): number {
+  return reclaimedStage(state, 'needle') >= 3 ? 30 : 0;
+}
+
+/** Every site brought all the way back. */
+export function reclamationComplete(state: GameState): boolean {
+  return RECLAMATION_SITES.every((s) => reclaimedStage(state, s.node) >= 3);
+}
+
+export function reclaimBlockers(state: GameState, node: string): Blocker[] {
+  const site = RECLAMATION_BY_NODE[node];
+  if (!site) return [{ code: 'no_site', message: 'Nothing here to reclaim.' }];
+  const live = state.reclamation[node];
+  const stage = nextReclaimStage(state, node);
+  if (!stage) return [{ code: 'complete', message: `${site.outpost} is fully reclaimed.` }];
+  const out: Blocker[] = [];
+  if (live?.job !== null && live?.job !== undefined) {
+    out.push({ code: 'in_progress', message: 'Crews are already at work on this stage.' });
+    return out;
+  }
+  if (site.capstone) {
+    if (!state.flags.includes('chapter_3_complete')) {
+      out.push({ code: 'story', message: 'The Marker cannot be touched until the instrument is executed.' });
+    }
+    const others = RECLAMATION_SITES.filter((s) => !s.capstone && reclaimedStage(state, s.node) < 3);
+    if (others.length > 0) {
+      out.push({ code: 'capstone', message: `Reclaim ${others.map((s) => NODE_BY_ID[s.node]?.name ?? s.node).join(', ')} first.` });
+    }
+  }
+  if (!state.nodes[node]?.surveyed) out.push({ code: 'unsurveyed', message: 'Survey the site first.' });
+  if (hostileAt(state, node)) out.push({ code: 'hostiles', message: 'Hostiles hold this site. Clear them first.' });
+  if (!state.ships.some((s) => s.node === node && s.job.kind === 'idle')) {
+    out.push({ code: 'no_ship', message: 'Needs an idle ship of yours on station to land the crews.' });
+  }
+  if (stage.credits > state.credits) out.push({ code: 'cost', message: `Needs ${stage.credits} credits.` });
+  if (!canAffordRefined(state, stage.refined)) {
+    out.push({ code: 'refined', message: `Needs ${stage.refined.plating} plating, ${stage.refined.ceramic} ceramic and ${stage.refined.reagent} reagent.` });
+  }
+  if (stage.parts > state.parts) out.push({ code: 'parts', message: `Needs ${stage.parts} hull components. You hold ${state.parts}.` });
   return out;
 }
 

@@ -4,6 +4,13 @@ import {
   CHOICE_BY_ID,
   CONTENT_VERSION,
   DRONE_INTERVAL_SECONDS,
+  INCURSION_FORCES,
+  INCURSION_GAP_MINUTES,
+  INCURSION_HOLD_HOURS,
+  QUIETUS_CLOSE,
+  QUIETUS_STANDING,
+  RECLAMATION_BY_NODE,
+  RECLAMATION_SITES,
   REFINE_INPUT,
   REFINE_OUTPUT,
   RESEARCH_COST,
@@ -31,6 +38,13 @@ import {
   MINE_INTERVAL_SECONDS,
   activityBlockers,
   buildSeconds,
+  buyBlockers,
+  buyCost,
+  incursionSites,
+  incursionStrength,
+  nextReclaimStage,
+  reclaimBlockers,
+  reclaimedStage,
   ENGAGEMENT_ROUND_SECONDS,
   WITHDRAW_HULL_PCT,
   fabricationBlockers,
@@ -79,6 +93,7 @@ import {
 } from './rules';
 import type {
   Command,
+  FactionId,
   GameState,
   Job,
   Point,
@@ -100,7 +115,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 8;
+const SCHEMA = 9;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -137,6 +152,18 @@ function schedule(state: GameState, job: Omit<Job, 'id'>): number {
 
 function dropJobsForShip(state: GameState, shipId: number): void {
   state.jobs = state.jobs.filter((j) => j.shipId !== shipId);
+}
+
+function addStanding(state: GameState, faction: FactionId, delta: number): void {
+  state.reputation[faction] = Math.max(-100, Math.min(100, state.reputation[faction] + delta));
+}
+
+/** Book the next incursion, one to two campaign hours out, from the seeded dice. */
+function scheduleIncursion(state: GameState): void {
+  const [lo, hi] = INCURSION_GAP_MINUTES;
+  const gap = rollInt(state.seed, state.rngCursor, lo, hi);
+  state.rngCursor = gap.cursor;
+  schedule(state, { kind: 'incursion', dueAt: state.time + gap.value * 60 });
 }
 
 /**
@@ -182,6 +209,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 8 -> 9: shelf reclamation, incursions, buying stock, level 5 facilities.
  * 7 -> 8: ships may hold in open space.
  * 6 -> 7: refined materials, the Fabricator, hull components on the ledger,
  * and a doctrine for each hostile force.
@@ -193,10 +221,21 @@ export function migrate(state: GameState): boolean {
   }
   if (state.schema === 6) migrate6to7(state);
   // 7 -> 8: ships may hold in open space (`at`, SPACE). Nothing to convert.
-  if (state.schema !== 7) return false;
-  state.schema = SCHEMA;
+  if (state.schema === 7) state.schema = 8;
+  if (state.schema === 8) migrate8to9(state);
+  if (state.schema !== SCHEMA) return false;
   state.contentVersion = CONTENT_VERSION;
   return true;
+}
+
+function migrate8to9(state: GameState): void {
+  state.reclamation ??= {};
+  for (const site of RECLAMATION_SITES) state.reclamation[site.node] ??= { stage: 0, job: null };
+  // A campaign already past chapter one starts getting incursions from now.
+  if (state.flags.includes('chapter_1_complete') && !state.jobs.some((j) => j.kind === 'incursion')) {
+    scheduleIncursion(state);
+  }
+  state.schema = 9;
 }
 
 function migrate6to7(state: GameState): void {
@@ -268,6 +307,7 @@ export function createGame(seed = 20261128): GameState {
     parts: 0,
     research: 0,
     drones: [],
+    reclamation: Object.fromEntries(RECLAMATION_SITES.map((s) => [s.node, { stage: 0, job: null }])),
   };
 
   // Starting grant, posted through the ledger so the conservation invariant
@@ -519,7 +559,13 @@ function grantRewards(state: GameState, def: MissionDef): SimEvent[] {
     }
   }
   for (const flag of r.flags ?? []) {
-    if (!state.flags.includes(flag)) state.flags.push(flag);
+    if (state.flags.includes(flag)) continue;
+    state.flags.push(flag);
+    // Chapter one settled: the Shelf starts sending trouble of its own.
+    if (flag === 'chapter_1_complete') {
+      scheduleIncursion(state);
+      log(state, 'Word of the Needle gets round. Expect uninvited company at the belts and outposts from now on.', 'warn');
+    }
   }
   for (const [faction, delta] of Object.entries(r.reputation ?? {})) {
     if (typeof delta !== 'number') continue;
@@ -601,6 +647,9 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
       }
       if (!nodeYieldResource(state, cmd.node)) {
         return reject('no_deposit', 'Nothing left to extract here.');
+      }
+      if (hostileAt(state, cmd.node)) {
+        return reject('hostiles_present', 'Hostiles hold this site. Clear them before extracting.');
       }
       if (holdFree(ship) <= 0) return reject('hold_full', 'Hold is full. Unload first.');
 
@@ -863,6 +912,41 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
       return [
         { type: 'resources_sold', resource: cmd.resource, amount: cmd.amount, credits },
       ];
+    }
+
+    case 'buy': {
+      const blockers = buyBlockers(state, cmd.resource, cmd.amount);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot buy.');
+      }
+      const credits = buyCost(state, cmd.resource, cmd.amount);
+      post(state, 'credits', -credits, 'purchase');
+      // Room was checked above, so nothing is vented here.
+      const applied = post(state, cmd.resource, cmd.amount, 'purchase');
+      log(state, `Bought ${applied} ${cmd.resource} on standing order for ${credits} credits.`, 'info');
+      return [{ type: 'resources_bought', resource: cmd.resource, amount: applied, credits }];
+    }
+
+    case 'reclaim': {
+      const blockers = reclaimBlockers(state, cmd.node);
+      if (blockers.length > 0) {
+        const first = blockers[0];
+        return reject(first?.code ?? 'blocked', first?.message ?? 'Cannot reclaim.');
+      }
+      const site = RECLAMATION_BY_NODE[cmd.node];
+      const stage = nextReclaimStage(state, cmd.node);
+      if (!site || !stage) return reject('no_site', 'Nothing here to reclaim.');
+      const index = reclaimedStage(state, cmd.node) + 1;
+      const reason = `reclaim:${cmd.node}:${index}`;
+      spend(state, { credits: stage.credits }, reason);
+      for (const r of REFINED) if (stage.refined[r] > 0) post(state, r, -stage.refined[r], reason);
+      if (stage.parts > 0) post(state, 'parts', -stage.parts, reason);
+      const doneAt = state.time + stage.seconds;
+      const live = (state.reclamation[cmd.node] ??= { stage: 0, job: null });
+      live.job = schedule(state, { kind: 'reclaim_done', dueAt: doneAt, node: cmd.node, count: index });
+      log(state, `${NODE_BY_ID[cmd.node]?.name ?? cmd.node}: crews land for stage ${index}, ${stage.title.toLowerCase()}.`, 'good');
+      return [{ type: 'reclaim_started', node: cmd.node, stage: index, doneAt }];
     }
 
     case 'fabricate': {
@@ -1145,6 +1229,12 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         return [];
       }
 
+      if (hostileAt(state, job.node)) {
+        ship.job = { kind: 'idle' };
+        log(state, `${ship.name} halts extraction at ${NODE_BY_ID[job.node]?.name ?? job.node}: hostiles on site.`, 'warn');
+        return [];
+      }
+
       const wanted = miningYield(state, ship);
       const amount = Math.min(wanted, node.deposit[resource] ?? 0, holdFree(ship));
       if (amount <= 0) {
@@ -1352,6 +1442,8 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         ship.job = { kind: 'idle' };
         if (!state.flags.includes(`cleared:${job.node}`)) state.flags.push(`cleared:${job.node}`);
         delete state.hostiles[job.node];
+        // A broken incursion has nothing left to drift off.
+        if (force.incursion) state.jobs = state.jobs.filter((j) => !(j.kind === 'incursion_end' && j.node === job.node));
         const salvageRoll = rollInt(state.seed, state.rngCursor, 200, 400);
         state.rngCursor = salvageRoll.cursor;
         const salvage = Math.floor((full * salvageRoll.value) / 100);
@@ -1455,6 +1547,74 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       state.research += 25;
       log(state, `${wreck.name} restored and commissioned.`, 'good');
       return [{ type: 'ship_built', shipId: ship.id, hullId: job.hullId }];
+    }
+
+    case 'reclaim_done': {
+      const site = job.node ? RECLAMATION_BY_NODE[job.node] : undefined;
+      const live = job.node ? state.reclamation[job.node] : undefined;
+      if (!site || !live || !job.node) return [];
+      const stage = site.stages[live.stage];
+      if (!stage) return [];
+      live.stage += 1;
+      live.job = null;
+      addStanding(state, site.faction, stage.standing);
+      state.research += stage.research;
+      const place = NODE_BY_ID[job.node]?.name ?? job.node;
+      const events: SimEvent[] = [{ type: 'reclaimed', node: job.node, stage: live.stage }];
+      log(state, `${place}: ${stage.title} complete. Standing and ${stage.research} research points earned.`, 'good');
+      if (live.stage < site.stages.length) return events;
+
+      // Stage three: the site is a working outpost and its perk is permanent.
+      log(state, `${site.outpost} is open. ${site.perk}`, 'good');
+      if (job.node === 'needle') {
+        for (const node of NODES) {
+          if (state.nodes[node.id]?.discovered) events.push(...discoverEvent(state, node.id, 1000));
+        }
+      }
+      if (site.capstone) {
+        for (const [faction, delta] of Object.entries(QUIETUS_STANDING)) addStanding(state, faction as FactionId, delta);
+        if (!state.flags.includes('shelf_reclaimed')) state.flags.push('shelf_reclaimed');
+        for (const line of [...QUIETUS_CLOSE].reverse()) log(state, line, 'good');
+      }
+      return events;
+    }
+
+    case 'incursion': {
+      const events: SimEvent[] = [];
+      const sites = incursionSites(state);
+      if (sites.length > 0) {
+        const where = rollInt(state.seed, state.rngCursor, 0, sites.length - 1);
+        state.rngCursor = where.cursor;
+        const who = rollInt(state.seed, state.rngCursor, 0, INCURSION_FORCES.length - 1);
+        state.rngCursor = who.cursor;
+        const size = rollInt(state.seed, state.rngCursor, 90, 110);
+        state.rngCursor = size.cursor;
+        const [lo, hi] = INCURSION_HOLD_HOURS;
+        const hold = rollInt(state.seed, state.rngCursor, lo * 60, hi * 60);
+        state.rngCursor = hold.cursor;
+        const node = sites[where.value];
+        const force = INCURSION_FORCES[who.value];
+        if (node && force) {
+          const strength = Math.max(1, Math.floor((incursionStrength(state) * size.value) / 100));
+          const until = state.time + hold.value * 60;
+          state.hostiles[node] = { strength, name: force.name, full: strength, doctrine: force.doctrine, incursion: true, until };
+          schedule(state, { kind: 'incursion_end', dueAt: until, node });
+          const place = NODE_BY_ID[node]?.name ?? node;
+          log(state, `Incursion: ${force.name} move on ${place}, strength ${strength}. The site is closed while they hold it.`, 'warn');
+          events.push({ type: 'incursion_began', node, strength, name: force.name, until });
+        }
+      }
+      scheduleIncursion(state);
+      return events;
+    }
+
+    case 'incursion_end': {
+      const force = job.node ? state.hostiles[job.node] : undefined;
+      // Only the force this job was booked for leaves; a later arrival keeps its own clock.
+      if (!job.node || !force?.incursion || force.until !== job.dueAt) return [];
+      delete state.hostiles[job.node];
+      log(state, `${force.name} drift off from ${NODE_BY_ID[job.node]?.name ?? job.node} unchallenged.`, 'info');
+      return [{ type: 'incursion_ended', node: job.node, name: force.name }];
     }
 
     default:

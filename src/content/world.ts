@@ -223,20 +223,23 @@ export const STATION_MODULES: readonly StationModuleDef[] = [
   {
     key: 'command',
     name: 'Command Core',
-    maxLevel: 4,
-    effect: 'Raises the station tier that gates every other module, and the crew you can berth.',
+    maxLevel: 5,
+    effect: 'Raises the station tier that gates every other module, and the crew you can berth. Level 5 is the Authority charter: a full station registry, priced like one.',
     blurb: 'Your office, the traffic desk, and a very old coffee machine.',
+    // Level 5 is a late credit sink: by the time it is affordable the player has
+    // nothing else at Tallow to spend on, so it is priced to take a long while.
     levels: [
       { cost: {}, seconds: 0, power: 10, crew: 0 },
       { cost: { credits: 1400, alloy: 120 }, seconds: 240, power: 14, crew: 0 },
       { cost: { credits: 4200, alloy: 320, silicate: 140 }, seconds: 480, power: 20, crew: 0 },
       { cost: { credits: 9500, alloy: 700, silicate: 380, volatile: 160 }, seconds: 900, power: 28, crew: 0 },
+      { cost: { credits: 150_000, alloy: 2400, silicate: 1600, volatile: 900 }, seconds: 3600, power: 40, crew: 0 },
     ],
   },
   {
     key: 'reactor',
     name: 'Fusion Plant',
-    maxLevel: 4,
+    maxLevel: 5,
     effect: 'Supplies the station power budget. Every other module draws against it.',
     blurb: 'Two of the four original coils still work. The replacements came off a derelict.',
     levels: [
@@ -244,6 +247,7 @@ export const STATION_MODULES: readonly StationModuleDef[] = [
       { cost: { credits: 1100, alloy: 140, volatile: 60 }, seconds: 300, power: -180, crew: 6 },
       { cost: { credits: 3400, alloy: 300, silicate: 120, volatile: 180 }, seconds: 600, power: -320, crew: 9 },
       { cost: { credits: 8200, alloy: 640, silicate: 300, volatile: 420 }, seconds: 1080, power: -520, crew: 13 },
+      { cost: { credits: 120_000, alloy: 2000, silicate: 1000, volatile: 1800 }, seconds: 3600, power: -800, crew: 18 },
     ],
   },
   {
@@ -364,6 +368,15 @@ export const RESOURCE_PRICES: Readonly<Record<string, number>> = {
   volatile: 3,
 };
 
+/**
+ * Buying raw stock on the standing order costs this percentage of the sell
+ * price: 2.5x. It is a credit sink that lets a rich late-game outfit feed the
+ * refinery without waiting on the belts. Once the Hollows are reclaimed their
+ * market supplies Tallow at the lower rate.
+ */
+export const BUY_PRICE_PCT = 250;
+export const HOLLOWS_MARKET_PCT = 150;
+
 /** Storage ceiling per resource, indexed by warehouse level. */
 export const WAREHOUSE_CAPACITY: readonly number[] = [0, 1500, 3200, 6500, 12000] as const;
 
@@ -417,11 +430,54 @@ export const DOCTRINES: readonly DoctrineDef[] = [
     resist: 'explosive',
     blurb: 'Armoured warships trading broadsides. Point defence swats ordnance; their plate does nothing against beams.',
   },
+  {
+    id: 'wreckers',
+    name: 'Wreckers',
+    damage: 'kinetic',
+    range: 'close',
+    weak: 'explosive',
+    resist: 'kinetic',
+    blurb: 'Breaking-yard tugs with grapples and cutting heads, built to grab a hull and open it. Their plate shrugs off solid shot; blast tears the seams.',
+  },
+  {
+    id: 'minelayers',
+    name: 'Minelayers',
+    damage: 'explosive',
+    range: 'long',
+    weak: 'energy',
+    resist: 'kinetic',
+    blurb: 'Slow platforms that seed a lane with drifting ordnance and loiter well outside it. Shot passes between the mines; a beam cooks the warheads where they drift.',
+  },
 ] as const;
 
 export const DOCTRINE_BY_ID: Readonly<Record<string, DoctrineDef>> = Object.fromEntries(
   DOCTRINES.map((d) => [d.id, d]),
 );
+
+/**
+ * Incursions. Once chapter one is settled, hostile forces turn up at belts and
+ * outposts on their own, hold the site until they are broken or drift off, and
+ * pay salvage like any other engagement. Every roll uses the campaign RNG.
+ */
+export const INCURSION_FORCES: readonly { doctrine: string; name: string }[] = [
+  { doctrine: 'raiders', name: 'Syndic raiders' },
+  { doctrine: 'sentries', name: 'Stray sentry drones' },
+  { doctrine: 'gunline', name: 'Covenant gun line' },
+  { doctrine: 'wreckers', name: 'Breaker wreckers' },
+  { doctrine: 'minelayers', name: 'Drift minelayers' },
+] as const;
+
+/** Node kinds an incursion can hold. Never the anchorage. */
+export const INCURSION_NODE_KINDS: readonly NodeDef['kind'][] = ['belt', 'outpost'] as const;
+
+/** Minutes between incursions, inclusive bounds. */
+export const INCURSION_GAP_MINUTES: readonly [number, number] = [60, 120] as const;
+
+/** Hours an unanswered incursion holds a site before it drifts off, inclusive bounds. */
+export const INCURSION_HOLD_HOURS: readonly [number, number] = [3, 5] as const;
+
+/** Strength: a floor plus this share of the whole fleet's engagement strength, clamped. */
+export const INCURSION_STRENGTH = { floor: 200, fleetPct: 40, min: 250, max: 2000 } as const;
 
 /** Drones a bay can field, indexed by Drone Bay level. */
 export const DRONE_SLOTS: readonly number[] = [0, 1, 2, 4] as const;

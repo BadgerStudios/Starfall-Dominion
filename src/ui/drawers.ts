@@ -19,6 +19,7 @@ import {
   REFINE_MAX_BATCHES,
   REFINE_OUTPUT,
   RARITY_NAMES,
+  RECLAMATION_SITES,
   RESEARCH_COST,
   RESTORE_PCT,
   WRECKS,
@@ -31,7 +32,15 @@ import { stationPower, stationPowerIf, storageCap } from '../sim/ledger';
 import {
   activityBlockers,
   buildSeconds,
+  buyBlockers,
+  buyCost,
+  buyPricePct,
+  buyRoom,
   fabricationBlockers,
+  nextReclaimStage,
+  reclaimBlockers,
+  reclaimedStage,
+  refineLines,
   fitBlockers,
   hullBlockers,
   restoreBlockers,
@@ -107,6 +116,7 @@ export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string
     { id: 'production', label: 'Production' },
     { id: 'drones', label: 'Drones' },
     { id: 'market', label: 'Market' },
+    { id: 'reclamation', label: 'Reclamation' },
   ],
   shipyard: [
     { id: 'blueprints', label: 'Blueprints' },
@@ -353,7 +363,7 @@ function facilityCard(state: GameState, key: string): string {
 }
 
 function stationProduction(state: GameState): string {
-  const refLevel = refineryLevel(state);
+  const refLevel = refineLines(state);
   const refFree = refLevel - refineRuns(state);
   const refine = RESOURCES.map((r) => {
     const out = REFINE_OUTPUT[r];
@@ -397,7 +407,7 @@ function stationProduction(state: GameState): string {
     </div>
     <div class="two-col">
       <section class="panel">
-        <header class="panel-head"><h3>Refinery</h3><span>${refLevel > 0 ? `${Math.max(0, refFree)} of ${refLevel} ${refLevel === 1 ? 'line' : 'lines'} free` : 'Not built'}</span></header>
+        <header class="panel-head"><h3>Refinery</h3><span>${refLevel > 0 ? `${Math.max(0, refFree)} of ${refLevel} ${refLevel === 1 ? 'line' : 'lines'} free${refLevel > refineryLevel(state) ? ' · one at Deepwell' : ''}` : 'Not built'}</span></header>
         ${refLevel > 0 ? refine : empty('No refinery', 'Build a Refinery under Facilities to turn raw stock into refined material.')}
       </section>
       <section class="panel">
@@ -445,12 +455,16 @@ function stationDrones(state: GameState): string {
 
 function stationMarket(state: GameState): string {
   const cap = storageCap(state);
+  const pct = buyPricePct(state);
+  const hollows = reclaimedStage(state, 'hollows') >= 3;
   const tiles = RESOURCES.map((r) => {
     const stock = state.stock[r];
     const price = RESOURCE_PRICES[r] ?? 0;
     const lot = Math.min(100, stock);
+    const buyLot = Math.min(100, buyRoom(state, r));
+    const buyBlock = buyBlockers(state, r, Math.max(1, buyLot))[0];
     return `<article class="market-tile">
-      <header>${icon(r, 26)}<div><h3>${RESOURCE_NAME[r]}</h3><p>${price} cr per unit</p></div></header>
+      <header>${icon(r, 26)}<div><h3>${RESOURCE_NAME[r]}</h3><p>Sells ${price} cr · buys ${buyCost(state, r, 1)} cr per unit</p></div></header>
       <div class="big-num"><b>${num(stock)}</b><span>/ ${num(cap)}</span></div>
       ${bar(cap > 0 ? stock / cap : 0, stock >= cap ? 'bad' : 'hp')}
       ${stock >= cap ? '<p class="fine reason">Store full: new deliveries are lost.</p>' : ''}
@@ -458,10 +472,63 @@ function stationMarket(state: GameState): string {
         <button data-act="sell" data-v="${r}" data-n="${lot}" ${lot > 0 ? '' : 'disabled'}>Sell ${lot || 100}</button>
         <button class="primary" data-act="sell" data-v="${r}" data-n="${stock}" ${stock > 0 ? '' : 'disabled'}>Sell all · ${num(stock * price)} cr</button>
       </div>
+      <div class="line-act wide">
+        <button data-act="buy" data-v="${r}" data-n="${Math.max(1, buyLot)}" ${buyBlock ? 'disabled' : ''}>Buy ${buyLot || 100} · ${num(buyCost(state, r, buyLot || 100))} cr</button>
+      </div>
+      ${buyBlock ? `<p class="fine reason">${esc(buyBlock.message)}</p>` : ''}
     </article>`;
   }).join('');
-  return `<p class="lede">Tallow buys industrial stock at a fixed rate. It is the only way to turn extraction into credits.</p>
+  return `<p class="lede">Tallow buys industrial stock at a fixed rate, and sells it back at ${pct / 100}x${hollows ? ' through the Hollows Exchange' : ''}. Buying fills the warehouse without waiting on the belts.</p>
     <div class="grid three">${tiles}</div>`;
+}
+
+const FACTION_NAME: Record<string, string> = Object.fromEntries(FACTIONS.map((f) => [f.id, f.name]));
+
+function reclamationCard(state: GameState, node: string): string {
+  const site = RECLAMATION_SITES.find((s) => s.node === node);
+  const live = state.reclamation[node];
+  if (!site) return '';
+  const done = reclaimedStage(state, node);
+  const stage = nextReclaimStage(state, node);
+  const blockers = reclaimBlockers(state, node);
+  const job = live?.job !== null && live?.job !== undefined ? state.jobs.find((j) => j.id === live.job) : undefined;
+  const def = NODE_BY_ID[node];
+
+  let body: string;
+  if (job && stage) {
+    const left = Math.max(0, job.dueAt - state.time);
+    body = `<div class="works"><span class="status work">Stage ${done + 1}, ${esc(stage.title.toLowerCase())} · ${duration(left)}</span>${bar(1 - left / Math.max(1, stage.seconds), 'work')}</div>`;
+  } else if (!stage) {
+    body = `<div class="works"><span class="pill good">${esc(site.outpost)} is open</span><p class="fine">${esc(site.perk)}</p></div>`;
+  } else {
+    const chips =
+      `<span class="chip${stage.credits > state.credits ? ' short' : ''}">${num(stage.credits)} cr</span>` +
+      REFINED.map((r) => `<span class="chip${stage.refined[r] > state.refined[r] ? ' short' : ''}">${num(stage.refined[r])} ${REFINED_NAME[r].toLowerCase()}</span>`).join('') +
+      `<span class="chip${stage.parts > state.parts ? ' short' : ''}">${stage.parts} components</span>` +
+      `<span class="chip quiet">${duration(stage.seconds)}</span>`;
+    const reasons = blockers
+      .filter((b) => b.code !== 'cost' && b.code !== 'refined' && b.code !== 'parts')
+      .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
+      .join('');
+    body = `<h4>Stage ${done + 1} of 3 · ${esc(stage.title)}</h4><p class="blurb">${esc(stage.text)}</p>
+      <div class="upgrade"><div><div class="chips">${chips}</div><p class="fine">Pays +${stage.standing} standing with ${esc(FACTION_NAME[site.faction] ?? site.faction)} and ${stage.research} research.</p>${reasons}</div>
+        <button class="primary" data-act="reclaim" data-v="${node}" ${blockers.length ? 'disabled' : ''}>Begin stage ${done + 1}</button></div>
+      ${done < 2 ? `<p class="fine">On completion: ${esc(site.perk)}</p>` : ''}`;
+  }
+
+  return `<article class="facility${done === 0 ? ' unbuilt' : ''}">
+    <div class="card-art">${artLayer('locations', node, 'card-img')}<div class="card-shade"></div>
+      <div class="card-title"><h3>${esc(def?.name ?? node)}</h3><p>${done >= 3 ? esc(site.outpost) : done === 0 ? 'Derelict' : `Stage ${done} of 3`}${site.capstone ? ' · capstone' : ''}</p></div>
+      ${pips(done, 3)}</div>
+    <div class="card-body">${body}</div>
+  </article>`;
+}
+
+function stationReclamation(state: GameState): string {
+  const total = RECLAMATION_SITES.length * 3;
+  const done = RECLAMATION_SITES.reduce((n, s) => n + reclaimedStage(state, s.node), 0);
+  return `<p class="lede">Bring the Shelf's derelicts back as working outposts, three stages each. A stage needs the site surveyed and clear, an idle ship of yours on station to land the crews, and a large bill in credits, refined materials and hull components. Each pays standing and research; the third grants a permanent perk. ${done} of ${total} stages done.</p>
+    <div class="grid cards">${RECLAMATION_SITES.map((s) => reclamationCard(state, s.node)).join('')}</div>`;
 }
 
 function renderStation(state: GameState, tab: string): string {
@@ -472,6 +539,8 @@ function renderStation(state: GameState, tab: string): string {
       return stationDrones(state);
     case 'market':
       return stationMarket(state);
+    case 'reclamation':
+      return stationReclamation(state);
     default:
       return `<div class="grid cards">${STATION_MODULES.map((m) => facilityCard(state, m.key)).join('')}</div>`;
   }
@@ -481,11 +550,13 @@ function stationHead(state: GameState): string {
   const power = stationPower(state);
   const cap = storageCap(state);
   const busy = STATION_MODULES.filter((m) => state.station.modules[m.key]?.upgradingJob !== null).length;
+  const reclaimed = RECLAMATION_SITES.reduce((n, s) => n + reclaimedStage(state, s.node), 0);
   return (
     stat('Power', `${power.draw} / ${power.supply}`, power.net < 20 ? 'warn' : '') +
     stat('Storage', `${num(cap)} each`) +
     stat('Credits', num(state.credits), 'credits') +
-    stat('Works under way', String(busy))
+    stat('Works under way', String(busy)) +
+    stat('Reclaimed', `${reclaimed} / ${RECLAMATION_SITES.length * 3}`, reclaimed ? 'good' : '')
   );
 }
 

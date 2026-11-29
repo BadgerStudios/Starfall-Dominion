@@ -6,16 +6,19 @@ import {
   hostileAt,
   holdUsed,
   miningYield,
+  nextReclaimStage,
   nodeYieldResource,
   pointDistance,
   projectEngagement,
+  reclaimBlockers,
+  reclaimedStage,
   shipPoint,
   shipStats,
   travelSeconds,
 } from '../sim/rules';
 import type { GameState, Point, ShipInstance } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
-import { RESOURCE_NAME, duration, esc } from './format';
+import { RESOURCE_NAME, duration, esc, num } from './format';
 import { etaFrom, shipStatus } from './panels';
 import type { Host, UiState } from './state';
 
@@ -105,6 +108,12 @@ function nodeItems(state: GameState, ui: UiState, id: string): string[] {
     );
   }
   out.push(item('node-info', 'Details', { v: id }));
+  const stage = nextReclaimStage(state, id);
+  if (stage && reclaimBlockers(state, id).length === 0) {
+    out.push(
+      item('reclaim', `Reclaim · stage ${reclaimedStage(state, id) + 1}, ${stage.title.toLowerCase()}`, { v: id }, `${num(stage.credits)} cr, ${stage.parts} components, ${duration(stage.seconds)}`, 'risk'),
+    );
+  }
   const here = (ACTIVITIES_BY_NODE[id] ?? []).filter((a) => state.activities[a.id]).length;
   if (here) out.push(item('activities-at', `Activities here (${here})`, { v: id }));
   out.push(item('focus-node', 'Centre camera', { v: id }, '', 'aside'));
@@ -143,7 +152,9 @@ export function renderContext(host: Host, ui: UiState): string {
     if (!def || !state.nodes[t.id]?.discovered) return '';
     title = def.name;
     const force = hostileAt(state, t.id);
-    sub = force ? `${force.name}, strength ${force.strength}` : def.kind.charAt(0).toUpperCase() + def.kind.slice(1);
+    sub = force
+      ? `${force.incursion ? 'Incursion: ' : ''}${force.name}, strength ${force.strength}${force.incursion && force.until ? `, leaves in ${duration(force.until - state.time)}` : ''}`
+      : def.kind.charAt(0).toUpperCase() + def.kind.slice(1);
     items = nodeItems(state, ui, t.id);
   } else if (t.kind === 'space') {
     title = 'Open space';

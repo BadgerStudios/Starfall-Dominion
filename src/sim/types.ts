@@ -186,7 +186,10 @@ export type JobKind =
   | 'drone_yield'
   | 'refine_done'
   | 'parts_done'
-  | 'activity_done';
+  | 'activity_done'
+  | 'reclaim_done'
+  | 'incursion'
+  | 'incursion_end';
 
 export interface Job {
   id: number;
@@ -247,7 +250,7 @@ export interface GameState {
   reputation: Record<FactionId, number>;
   log: LogEntry[];
   /** Node id -> strength of hostile forces currently holding it. */
-  hostiles: Record<string, { strength: number; name: string; full?: number; doctrine?: string }>;
+  hostiles: Record<string, HostileForce>;
   /** Discovered side activities. Presence of a key means discovered. */
   activities: Record<string, { readyAt: number; done: number }>;
   /** Dialogue choice id -> chosen option id. */
@@ -262,6 +265,23 @@ export interface GameState {
   research: number;
   /** Gathering drones on station, one per site. */
   drones: { node: string }[];
+  /** Derelict node id -> stages of reclamation finished (0..3) and the job in flight, if any. */
+  reclamation: Record<string, ReclamationState>;
+}
+
+export interface ReclamationState {
+  stage: number;
+  job: number | null;
+}
+
+export interface HostileForce {
+  strength: number;
+  name: string;
+  full?: number;
+  doctrine?: string;
+  /** Set on a force that arrived as an incursion; it leaves on its own at `until`. */
+  incursion?: boolean;
+  until?: number;
 }
 
 /* ---------------------------------------------------------------- commands */
@@ -283,6 +303,10 @@ export type Command =
   | { type: 'claim_mission'; missionId: string }
   | { type: 'repair_ship'; shipId: number }
   | { type: 'sell'; resource: ResourceId; amount: number }
+  /** Buy raw stock on the standing order, into the warehouse. */
+  | { type: 'buy'; resource: ResourceId; amount: number }
+  /** Begin the next reclamation stage at a derelict site. */
+  | { type: 'reclaim'; node: string }
   | { type: 'fabricate'; moduleId: string }
   | { type: 'start_activity'; shipId: number; activityId: string }
   | { type: 'choose'; choiceId: string; optionId: string }
@@ -320,6 +344,11 @@ export type SimEvent =
   | { type: 'mission_claimed'; missionId: string }
   | { type: 'node_discovered'; node: string }
   | { type: 'resources_sold'; resource: ResourceId; amount: number; credits: number }
+  | { type: 'resources_bought'; resource: ResourceId; amount: number; credits: number }
+  | { type: 'reclaim_started'; node: string; stage: number; doneAt: number }
+  | { type: 'reclaimed'; node: string; stage: number }
+  | { type: 'incursion_began'; node: string; strength: number; name: string; until: number }
+  | { type: 'incursion_ended'; node: string; name: string }
   | { type: 'module_fabricated'; moduleId: string }
   | { type: 'objective_complete'; missionId: string; index: number }
   | { type: 'activity_started'; shipId: number; activityId: string }

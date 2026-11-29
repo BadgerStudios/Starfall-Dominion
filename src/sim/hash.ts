@@ -78,9 +78,12 @@ export function hashState(state: GameState): string {
       .join(',')}`,
   );
   for (const [key, force] of sortedEntries(state.hostiles)) {
-    parts.push(`h:${key}=${force.strength}:${force.doctrine ?? ''}`);
+    parts.push(`h:${key}=${force.strength}:${force.doctrine ?? ''}${force.incursion ? `:inc@${force.until ?? ''}` : ''}`);
   }
   parts.push(`parts:${state.parts}`, `research:${state.research}`, `drones:${state.drones.map((d) => d.node).sort().join(',')}`);
+  for (const [key, site] of sortedEntries(state.reclamation ?? {})) {
+    parts.push(`rc:${key}=${site.stage}:${site.job ?? ''}`);
+  }
   for (const [key, status] of sortedEntries(state.wrecks)) {
     parts.push(`w:${key}=${status}`);
   }

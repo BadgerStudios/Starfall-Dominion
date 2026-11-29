@@ -5,6 +5,7 @@ import {
   MISSIONS,
   NODES,
   NODE_BY_ID,
+  RECLAMATION_SITES,
   REFINE_INPUT,
   REFINE_MAX_BATCHES,
   REFINE_OUTPUT,
@@ -21,6 +22,9 @@ import { storageCap } from '../src/sim/ledger';
 import {
   activityBlockers,
   bestFormation,
+  buyBlockers,
+  buyCost,
+  buyRoom,
   droneBlockers,
   engagementStrength,
   fabricatorLevel,
@@ -28,14 +32,16 @@ import {
   holdUsed,
   hostileAt,
   hullBlockers,
+  nextReclaimStage,
   nodeYieldResource,
   objectiveTarget,
   partsCost,
   partsIncoming,
   partsRuns,
   projectEngagement,
+  reclaimBlockers,
+  refineLines,
   refineRuns,
-  refineryLevel,
   repairCost,
   repairDockLevel,
   researchPool,
@@ -54,12 +60,17 @@ import { REFINED, RESOURCES } from '../src/sim/types';
  * else: no state is edited, nothing is granted. Each call to `botStep` looks
  * at the campaign, works out what it is trying to achieve, and gives orders.
  *
- * Goals, in order: finish the story; clear every hostile force; chart, visit
- * and survey every site; bring home and restore every wreck (which drives the
- * refine and fabricate chain); find every blueprint and build one of every
- * hull; raise every facility to its top level. Ships with nothing else to do
- * take side activities, which is also the income that outlasts the deposits.
+ * Goals, in order: finish the story; clear every hostile force, incursions
+ * included; chart, visit and survey every site; bring home and restore every
+ * wreck (which drives the refine and fabricate chain); find every blueprint
+ * and build one of every hull; raise every facility to its top level; then
+ * reclaim the derelicts stage by stage, buying raw stock when the belts
+ * cannot keep the chain fed. Ships with nothing else to do take side
+ * activities, which is also the income that outlasts the deposits.
  */
+
+/** Credits the bot keeps back before it will buy stock on the standing order. */
+const BUY_RESERVE = 50_000;
 
 const ANSWERS: Record<string, string> = {
   'c-marker': 'honest',
@@ -145,6 +156,8 @@ const building = (state: GameState, hullId: string): boolean =>
 
 /** Hull components wanted this tick, added to by anything that needs them. */
 let partsWanted = 0;
+/** Refined materials wanted this tick on top of what the components need. */
+let refinedWanted: Record<RefinedId, number> = { plating: 0, ceramic: 0, reagent: 0 };
 
 function ensureHull(state: GameState, plan: Plan, hullId: string): ShipInstance | undefined {
   const have = state.ships.find((s) => s.hull === hullId);
@@ -208,13 +221,25 @@ function fight(state: GameState, plan: Plan, node: string): void {
   if (forecast.win || forecast.rounds >= 2) send(state, plan, { type: 'order_engage', shipId: lead.id, formation });
 }
 
-/** Run the refinery and fabricator toward the number of hull components wanted. */
+/**
+ * Buy raw stock on the standing order when the chain is waiting on it and the
+ * treasury is deep enough that waiting on the belts is the slower choice.
+ */
+function buyStock(state: GameState, plan: Plan, resource: ResourceId, short: number): void {
+  const amount = Math.min(short, buyRoom(state, resource));
+  if (amount <= 0) return;
+  const price = buyCost(state, resource, amount);
+  if (state.credits - price - (plan.need.credits ?? 0) < BUY_RESERVE) return;
+  if (buyBlockers(state, resource, amount).length === 0) send(state, plan, { type: 'buy', resource, amount });
+}
+
+/** Run the refinery and fabricator toward the hull components and refined stock wanted. */
 function runChain(state: GameState, plan: Plan, wanted: number): void {
   const short = wanted - state.parts - partsIncoming(state);
-  if (short <= 0) return;
-  const count = Math.min(short, PARTS_MAX_RUN);
+  const count = short > 0 ? Math.min(short, PARTS_MAX_RUN) : 0;
   const cost = partsCost(count);
-  if (partsRuns(state) < fabricatorLevel(state)) {
+  for (const r of REFINED) cost[r] += refinedWanted[r];
+  if (count > 0 && partsRuns(state) < fabricatorLevel(state)) {
     // Fabricate as many as the refined stock on hand allows.
     const can = Math.min(count, ...REFINED.map((r) => Math.floor(state.refined[r] / partsCost(1)[r])));
     if (can > 0) send(state, plan, { type: 'craft_parts', count: can });
@@ -225,10 +250,43 @@ function runChain(state: GameState, plan: Plan, wanted: number): void {
     const out = REFINE_OUTPUT[r];
     const lack = cost[out] - state.refined[out] - (refining[out] ?? 0);
     if (lack <= 0) continue;
-    want(plan, { [r]: lack * REFINE_INPUT });
-    if (refineRuns(state) >= refineryLevel(state)) continue;
+    const raw = Math.min(lack, REFINE_MAX_BATCHES) * REFINE_INPUT;
+    want(plan, { [r]: raw });
+    if (refineRuns(state) >= refineLines(state)) continue;
+    if (state.stock[r] < raw) buyStock(state, plan, r, raw - state.stock[r]);
     const batches = Math.min(lack, REFINE_MAX_BATCHES, Math.floor(state.stock[r] / REFINE_INPUT));
     if (batches > 0) send(state, plan, { type: 'refine', resource: r, batches });
+  }
+}
+
+/** Work through the reclamation sites in order: fund the next stage, land a ship, begin. */
+function reclaim(state: GameState, plan: Plan): void {
+  for (const site of RECLAMATION_SITES) {
+    const stage = nextReclaimStage(state, site.node);
+    if (!stage) continue;
+    const blockers = reclaimBlockers(state, site.node);
+    if (blockers.length === 0) {
+      send(state, plan, { type: 'reclaim', node: site.node });
+      continue;
+    }
+    const codes = new Set(blockers.map((b) => b.code));
+    // Crews already at work here, or a gate only time or the story opens: look at the next site.
+    if (codes.has('in_progress') || codes.has('story') || codes.has('capstone') || codes.has('hostiles') || codes.has('unsurveyed')) continue;
+    if (codes.has('cost')) want(plan, { credits: stage.credits });
+    if (codes.has('refined')) for (const r of REFINED) refinedWanted[r] += stage.refined[r];
+    if (codes.has('parts')) partsWanted += stage.parts;
+    if (codes.has('no_ship') && codes.size === 1) {
+      // Everything is paid for: land the nearest free ship to begin.
+      const ship = state.ships
+        .filter((s) => !plan.busy.has(s.id) && !s.tow && HULL_BY_ID[s.hull]?.role !== 'mining' && (s.job.kind === 'idle' || s.job.kind === 'travelling'))
+        .sort((a, b) => travelSeconds(a, a.node, site.node) - travelSeconds(b, b.node, site.node) || a.id - b.id)[0];
+      if (ship) {
+        plan.busy.add(ship.id);
+        goTo(state, plan, ship, site.node);
+      }
+    }
+    // One stage is funded at a time so the wants never outrun the income.
+    break;
   }
 }
 
@@ -319,6 +377,7 @@ export interface BotOptions {
 export function botStep(state: GameState, stats: BotStats, options: BotOptions = {}): void {
   const plan: Plan = { need: {}, busy: new Set(), stats, delivering: null };
   partsWanted = 0;
+  refinedWanted = { plating: 0, ceramic: 0, reagent: 0 };
   const lvl = (k: string): number => state.station.modules[k]?.level ?? 0;
   const scout =
     state.ships.find((s) => s.hull === 'HULL-TERN') ??
@@ -447,6 +506,12 @@ export function botStep(state: GameState, stats: BotStats, options: BotOptions =
       )[0];
       if (next) ensureStation(state, plan, next.key, lvl(next.key) + 1);
     }
+
+    /* ------------------------------------------------------------ reclamation */
+    // The long game: once Tallow is built out (or the treasury is deep anyway),
+    // put the surplus into bringing the derelicts back.
+    const facilitiesDone = STATION_MODULES.every((m) => lvl(m.key) >= m.maxLevel);
+    if (storyDone && (facilitiesDone || state.credits > 300_000)) reclaim(state, plan);
   }
   runChain(state, plan, partsWanted);
 
@@ -482,5 +547,6 @@ export function progressScore(state: GameState): number {
   score += state.ships.length;
   for (const s of state.ships) score += s.level;
   for (const a of Object.values(state.activities)) score += a.done;
+  for (const r of Object.values(state.reclamation ?? {})) score += r.stage * 5;
   return score;
 }
