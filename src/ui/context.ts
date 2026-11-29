@@ -84,6 +84,9 @@ function shipItems(state: GameState, ui: UiState, ship: ShipInstance): string[] 
     if (resource && idle && miningYield(state, ship) > 0 && holdUsed(ship) < shipStats(ship).cargo) {
       out.push(item('mine', `Extract ${RESOURCE_NAME[resource].toLowerCase()}`, { v: ship.id }));
     }
+    if (resource && !force && shipStats(ship).mining > 0 && ship.run?.node !== ship.node && ship.node !== state.station.node) {
+      out.push(item('set-run', 'Mining run here', { v: ship.node, s: ship.id }, 'Mine, unload at Tallow, come back; repeats until worked out', 'go'));
+    }
     if (ship.job.kind === 'mining' || ship.job.kind === 'surveying' || ship.job.kind === 'activity') {
       out.push(item('recall', 'Stand down', { v: ship.id }, 'Abandon the current work'));
     }
@@ -94,6 +97,9 @@ function shipItems(state: GameState, ui: UiState, ship: ShipInstance): string[] 
       if (ship.hp < shipStats(ship).maxHp && idle) out.push(item('repair', 'Repair hull', { v: ship.id }));
       out.push(item('open-refit', 'Refit…', { v: ship.id }));
     }
+  }
+  if (ship.run) {
+    out.push(item('clear-run', 'Stop mining run', { v: ship.id }, `Standing order at ${NODE_BY_ID[ship.run.node]?.name ?? ship.run.node}; it finishes this leg`, 'risk'));
   }
   if (ship.node !== state.station.node || ship.job.kind === 'travelling') {
     out.push(item('go', 'Return to Tallow', { v: state.station.node, s: ship.id }, duration(etaFrom(state, ship, state.station.node))));
@@ -113,6 +119,18 @@ function nodeItems(state: GameState, ui: UiState, id: string): string[] {
         ? item('fleet-go', `Move ${fleet.fleet.name} here`, { v: id, fleet: fleet.id }, `${movers.length} ${movers.length === 1 ? 'ship' : 'ships'}, ${duration(slowest)}`, 'go')
         : item('go', movers.length > 1 ? `Send ${movers.length} ships here` : 'Move here', { v: id }, duration(slowest), 'go'),
       item('plan', 'Plan course…', { v: id }, 'Distance, transit and what waits there'),
+    );
+  }
+  const miners = selectedMovers(state, ui).filter((s) => shipStats(s).mining > 0 && s.run?.node !== id);
+  if (miners.length && id !== state.station.node && nodeYieldResource(state, id) && !hostileAt(state, id)) {
+    out.push(
+      item(
+        'set-run',
+        miners.length > 1 ? `Mining run here · ${miners.length} ships` : 'Mining run here',
+        { v: id },
+        'Mine, unload at Tallow, come back; repeats until worked out',
+        'go',
+      ),
     );
   }
   out.push(item('node-info', 'Details', { v: id }));

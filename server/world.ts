@@ -118,6 +118,10 @@ export function sanitizeCommand(raw: unknown): Command | null {
         : null;
     case 'assign_mining':
       return isInt(c['shipId']) && isId(c['node'], NODE_BY_ID) ? { type: 'assign_mining', shipId: c['shipId'], node: c['node'] } : null;
+    case 'set_run':
+      return isInt(c['shipId']) && isId(c['node'], NODE_BY_ID) ? { type: 'set_run', shipId: c['shipId'], node: c['node'] } : null;
+    case 'clear_run':
+      return isInt(c['shipId']) ? { type: 'clear_run', shipId: c['shipId'] } : null;
     case 'order_engage': {
       if (!isInt(c['shipId'])) return null;
       if (c['formation'] === undefined) return { type: 'order_engage', shipId: c['shipId'] };

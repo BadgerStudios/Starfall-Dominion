@@ -77,6 +77,11 @@ interface Status {
 }
 
 export function shipStatus(state: GameState, ship: ShipInstance): Status {
+  const base = jobStatus(state, ship);
+  return ship.run ? { ...base, text: `${base.text} · mining run, ${nodeName(ship.run.node)}` } : base;
+}
+
+function jobStatus(state: GameState, ship: ShipInstance): Status {
   const job = ship.job;
   switch (job.kind) {
     case 'idle':
@@ -384,10 +389,17 @@ function courseList(state: GameState, ship: ShipInstance): string {
     <p class="fine">Or select a spot on the map: tap to fly there, hold for more orders.</p>`;
 }
 
+/** The standing order a ship is on, with the way to end it. */
+function runCard(ship: ShipInstance): string {
+  if (!ship.run) return '';
+  return `<div class="standing-order"><b>Standing order</b><span>Mining run at ${esc(nodeName(ship.run.node))}: mine, unload at Tallow, come back. Ends when the site is worked out or hostiles take it.</span>
+    <button data-act="clear-run" data-v="${ship.id}">Stop the run</button></div>`;
+}
+
 function shipActions(state: GameState, ship: ShipInstance): string {
   if (ship.job.kind === 'travelling') {
     // Under way: the ship is between places, so only course orders apply.
-    return `<div class="actions col"><button class="primary" data-act="stop" data-v="${ship.id}">All stop</button>${courseList(state, ship)}</div>`;
+    return `<div class="actions col">${runCard(ship)}<button class="primary" data-act="stop" data-v="${ship.id}">All stop</button>${courseList(state, ship)}</div>`;
   }
   const def = NODE_BY_ID[ship.node];
   const live = state.nodes[ship.node];
@@ -466,7 +478,13 @@ function shipActions(state: GameState, ship: ShipInstance): string {
     out.push(`<p class="fine">Towing ${esc(WRECK_BY_ID[ship.tow]?.name ?? 'a wreck')}. Dock at Tallow to deliver it to the fleet yard.</p>`);
   }
 
+  if (ship.run) out.push(runCard(ship));
   const resource = nodeYieldResource(state, ship.node);
+  if (resource && !ship.run && stats.mining > 0 && ship.node !== state.station.node && !hostileAt(state, ship.node)) {
+    out.push(
+      `<button data-act="set-run" data-v="${esc(ship.node)}" data-s="${ship.id}">Mining run here</button><p class="fine">Repeats on its own: mine until full, unload at Tallow, return.</p>`,
+    );
+  }
   if (resource) {
     const rate = miningYield(state, ship);
     const full = holdUsed(ship) >= stats.cargo;

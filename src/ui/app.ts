@@ -1809,6 +1809,26 @@ export class Ui {
       case 'survey':
         this.send({ type: 'order_survey', shipId });
         break;
+      case 'set-run': {
+        const state = this.host.state();
+        const only = target.dataset['s'];
+        const ships = only !== undefined ? state.ships.filter((s) => s.id === Number(only)) : selectedMovers(state, ui).filter((s) => s.run?.node !== v);
+        let started = 0;
+        for (const ship of ships) {
+          const events = this.send({ type: 'set_run', shipId: ship.id, node: v });
+          if (!events.some((ev) => ev.type === 'rejected')) started += 1;
+        }
+        if (started) {
+          play('confirm');
+          this.toast(`${started === 1 ? 'Mining run set' : `${started} ships on a mining run`} at ${nodeName(v)}. They come home to unload and go back on their own.`, 'good');
+        }
+        ui.ctx = null;
+        break;
+      }
+      case 'clear-run':
+        this.send({ type: 'clear_run', shipId: Number(v) });
+        ui.ctx = null;
+        break;
       case 'mine': {
         const ship = this.host.state().ships.find((s) => s.id === shipId);
         if (ship) this.send({ type: 'assign_mining', shipId, node: ship.node });

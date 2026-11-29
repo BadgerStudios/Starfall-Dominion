@@ -4443,3 +4443,12 @@ button.need.more {
 .map-label.lens-quiet { opacity: 0.38; }
 #app.titled #dock, #app.cinema #dock { display: none; }
 @media (max-width: 700px) { .lens span { display: none; } .lens { padding: 7px 9px; } }
+
+.standing-order { display: grid; gap: 6px; margin: 10px 0; padding: 10px 12px; border: 1px solid rgba(134, 201, 162, 0.4); border-left: 3px solid var(--verdigris); border-radius: 3px; background: rgba(134, 201, 162, 0.07); }
+.standing-order b { color: var(--verdigris); font: 600 12px var(--ui); letter-spacing: 0.1em; text-transform: uppercase; }
+.standing-order span { font-size: 13.5px; color: var(--vellum); }
+.standing-order button { justify-self: start; }
+
+/* The minimised chips and map overlays step left of the selection panel when it is open. */
+#app:has(> #inspector:not(:empty):not(.collapsed)) > #dock { right: 384px; }
+@media (max-width: 900px) { #app:has(> #inspector:not(:empty):not(.collapsed)) > #dock { right: 14px; } }

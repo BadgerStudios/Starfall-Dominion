@@ -162,6 +162,12 @@ export interface ShipInstance {
   hold: Partial<Record<ResourceId, number>>;
   /** Wreck id currently under tow, if any. */
   tow?: string;
+  /**
+   * Standing order: a mining run. The ship mines `node` until its hold is
+   * full, flies to Tallow, unloads, flies back and repeats, until the site is
+   * worked out, hostiles hold it, or the ship is given another order.
+   */
+  run?: { node: string };
 }
 
 export interface StationModuleState {
@@ -331,6 +337,10 @@ export type Command =
   | { type: 'order_engage'; shipId: number; formation?: Formation }
   | { type: 'recall'; shipId: number }
   | { type: 'unload'; shipId: number }
+  /** Put a ship on a mining run at a site (see ShipInstance.run). */
+  | { type: 'set_run'; shipId: number; node: string }
+  /** End a ship's mining run; it finishes what it is doing and waits. */
+  | { type: 'clear_run'; shipId: number }
   | { type: 'build_ship'; hullId: string }
   | { type: 'fit_module'; shipId: number; slot: SlotId; moduleId: string }
   | { type: 'unfit_module'; shipId: number; slot: SlotId }

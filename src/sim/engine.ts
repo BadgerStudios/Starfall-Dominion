@@ -127,7 +127,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 10;
+const SCHEMA = 11;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -221,6 +221,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 10 -> 11: mining runs (an optional field on ships). Nothing to convert.
  * 9 -> 10: named fleets.
  * 8 -> 9: shelf reclamation, incursions, buying stock, level 5 facilities.
  * 7 -> 8: ships may hold in open space.
@@ -237,6 +238,7 @@ export function migrate(state: GameState): boolean {
   if (state.schema === 7) state.schema = 8;
   if (state.schema === 8) migrate8to9(state);
   if (state.schema === 9) migrate9to10(state);
+  if (state.schema === 10) state.schema = 11;
   if (state.schema !== SCHEMA) return false;
   state.contentVersion = CONTENT_VERSION;
   return true;
@@ -761,7 +763,99 @@ export function dispatch(state: GameState, cmd: Command): SimEvent[] {
   return events;
 }
 
+/** Orders that take a ship off its mining run when they succeed. */
+const ENDS_RUN: ReadonlySet<Command['type']> = new Set([
+  'order_travel',
+  'order_move',
+  'assign_mining',
+  'order_survey',
+  'order_engage',
+  'recall',
+  'start_activity',
+  'recover_wreck',
+]);
+
 function apply(state: GameState, cmd: Command): SimEvent[] {
+  const events = applyOrder(state, cmd);
+  if (ENDS_RUN.has(cmd.type) && 'shipId' in cmd && !events.some((e) => e.type === 'rejected')) {
+    const ship = findShip(state, cmd.shipId);
+    if (ship?.run) {
+      delete ship.run;
+      log(state, `${ship.name} leaves its mining run for direct orders.`);
+    }
+  }
+  return events;
+}
+
+/** Begin extraction at the site the ship is on. The caller has checked it can. */
+function startMining(state: GameState, ship: ShipInstance, node: string): void {
+  dropJobsForShip(state, ship.id);
+  const nextYieldAt = state.time + MINE_INTERVAL_SECONDS;
+  ship.job = { kind: 'mining', node, nextYieldAt };
+  schedule(state, { kind: 'mine_yield', dueAt: nextYieldAt, shipId: ship.id, node });
+  log(state, `${ship.name} begins extraction at ${NODE_BY_ID[node]?.name ?? node}.`);
+}
+
+/** Put a docked ship's hold into the warehouse. */
+function unloadHold(state: GameState, ship: ShipInstance): SimEvent[] {
+  const amounts: Partial<Record<ResourceId, number>> = {};
+  const events: SimEvent[] = [];
+  for (const r of RESOURCES) {
+    const amount = ship.hold[r] ?? 0;
+    if (amount <= 0) continue;
+    const applied = post(state, r, amount, `unload:${ship.id}`);
+    ship.hold[r] = 0;
+    amounts[r] = applied;
+    if (applied < amount) {
+      log(state, `Warehouse full: ${amount - applied} ${r} vented on arrival.`, 'bad');
+    }
+    events.push(...signal(state, { kind: 'deliver', resource: r, amount: applied }));
+  }
+  events.unshift({ type: 'hold_unloaded', shipId: ship.id, amounts });
+  log(state, `${ship.name} discharges cargo at Tallow.`, 'good');
+  return events;
+}
+
+/** Why a mining run cannot go on at `node` right now, or null if it can. */
+function runBlocked(state: GameState, node: string): string | null {
+  if (!nodeYieldResource(state, node)) return 'the site is worked out';
+  if (hostileAt(state, node)) return 'hostiles hold the site';
+  return null;
+}
+
+function endRun(state: GameState, ship: ShipInstance, why: string): void {
+  if (!ship.run) return;
+  log(state, `${ship.name} ends its mining run at ${NODE_BY_ID[ship.run.node]?.name ?? ship.run.node}: ${why}.`, 'warn');
+  delete ship.run;
+}
+
+/** The next leg of a mining run from wherever the ship now is. */
+function continueRun(state: GameState, ship: ShipInstance): SimEvent[] {
+  const run = ship.run;
+  if (!run) return [];
+  const events: SimEvent[] = [];
+  const home = state.station.node;
+  if (ship.node === home && ship.job.kind !== 'travelling' && holdUsed(ship) > 0) events.push(...unloadHold(state, ship));
+  const blocked = runBlocked(state, run.node);
+  if (blocked) {
+    endRun(state, ship, blocked);
+    // Cargo still aboard goes home rather than waiting at the site.
+    if (holdUsed(ship) > 0 && ship.node !== home) events.push(...depart(state, ship, home));
+    return events;
+  }
+  if (holdFree(ship) <= 0) {
+    if (ship.node !== home) events.push(...depart(state, ship, home));
+    return events;
+  }
+  if (ship.node === run.node && ship.job.kind !== 'travelling') {
+    startMining(state, ship, run.node);
+    return events;
+  }
+  events.push(...depart(state, ship, run.node));
+  return events;
+}
+
+function applyOrder(state: GameState, cmd: Command): SimEvent[] {
   switch (cmd.type) {
     case 'order_travel': {
       const ship = findShip(state, cmd.shipId);
@@ -816,11 +910,33 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
       }
       if (holdFree(ship) <= 0) return reject('hold_full', 'Hold is full. Unload first.');
 
-      dropJobsForShip(state, ship.id);
-      const nextYieldAt = state.time + MINE_INTERVAL_SECONDS;
-      ship.job = { kind: 'mining', node: cmd.node, nextYieldAt };
-      schedule(state, { kind: 'mine_yield', dueAt: nextYieldAt, shipId: ship.id, node: cmd.node });
-      log(state, `${ship.name} begins extraction at ${NODE_BY_ID[cmd.node]?.name ?? cmd.node}.`);
+      startMining(state, ship, cmd.node);
+      return [];
+    }
+
+    case 'set_run': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (shipStats(ship).mining <= 0) return reject('cannot_mine', `${ship.name} has no extraction capability.`);
+      if (ship.job.kind === 'engaged') return reject('ship_busy', 'Cannot break off a committed engagement.');
+      if (!NODE_BY_ID[cmd.node]) return reject('no_node', 'No such location.');
+      if (!state.nodes[cmd.node]?.discovered) return reject('undiscovered', 'Location not on your charts.');
+      if (cmd.node === state.station.node) return reject('no_deposit', 'Nothing to extract at Tallow.');
+      if (!nodeYieldResource(state, cmd.node)) return reject('no_deposit', 'Nothing left to extract there.');
+      if (hostileAt(state, cmd.node)) return reject('hostiles_present', 'Hostiles hold that site. Clear them first.');
+      ship.run = { node: cmd.node };
+      log(state, `${ship.name} takes a standing order: mining run at ${NODE_BY_ID[cmd.node]?.name ?? cmd.node}.`, 'good');
+      // Mining already at the site carries on; anything else starts the loop.
+      if (ship.job.kind === 'mining' && ship.job.node === cmd.node) return [];
+      return continueRun(state, ship);
+    }
+
+    case 'clear_run': {
+      const ship = findShip(state, cmd.shipId);
+      if (!ship) return reject('no_ship', 'No such ship.');
+      if (!ship.run) return reject('no_run', `${ship.name} has no standing order.`);
+      delete ship.run;
+      log(state, `${ship.name} will stop after this leg.`);
       return [];
     }
 
@@ -897,23 +1013,7 @@ function apply(state: GameState, cmd: Command): SimEvent[] {
         return reject('not_at_station', 'Ship must be docked at Tallow Station.');
       }
       if (holdUsed(ship) === 0) return reject('hold_empty', 'Hold is empty.');
-
-      const amounts: Partial<Record<ResourceId, number>> = {};
-      const events: SimEvent[] = [];
-      for (const r of RESOURCES) {
-        const amount = ship.hold[r] ?? 0;
-        if (amount <= 0) continue;
-        const applied = post(state, r, amount, `unload:${ship.id}`);
-        ship.hold[r] = 0;
-        amounts[r] = applied;
-        if (applied < amount) {
-          log(state, `Warehouse full: ${amount - applied} ${r} vented on arrival.`, 'bad');
-        }
-        events.push(...signal(state, { kind: 'deliver', resource: r, amount: applied }));
-      }
-      events.unshift({ type: 'hold_unloaded', shipId: ship.id, amounts });
-      log(state, `${ship.name} discharges cargo at Tallow.`, 'good');
-      return events;
+      return unloadHold(state, ship);
     }
 
     case 'build_ship': {
@@ -1516,6 +1616,7 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       }
       if (!NODE_BY_ID[job.node]?.surveyable) events.push(...revealWrecks(state, job.node));
       events.push(...signal(state, { kind: 'travel', node: job.node }));
+      if (ship.run) events.push(...continueRun(state, ship));
       return events;
     }
 
@@ -1527,13 +1628,13 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
       if (!node || !resource) {
         ship.job = { kind: 'idle' };
         log(state, `${ship.name} reports the site exhausted.`, 'warn');
-        return [];
+        return continueRun(state, ship);
       }
 
       if (hostileAt(state, job.node)) {
         ship.job = { kind: 'idle' };
         log(state, `${ship.name} halts extraction at ${NODE_BY_ID[job.node]?.name ?? job.node}: hostiles on site.`, 'warn');
-        return [];
+        return continueRun(state, ship);
       }
 
       const wanted = miningYield(state, ship);
@@ -1558,7 +1659,12 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         schedule(state, { kind: 'mine_yield', dueAt: nextYieldAt, shipId: ship.id, node: job.node });
       } else {
         ship.job = { kind: 'idle' };
-        log(state, `${ship.name} has a full hold at ${NODE_BY_ID[job.node]?.name}.`, 'warn');
+        if (ship.run) {
+          log(state, `${ship.name}'s hold is full; heading to Tallow to unload.`);
+          events.push(...continueRun(state, ship));
+        } else {
+          log(state, `${ship.name} has a full hold at ${NODE_BY_ID[job.node]?.name}.`, 'warn');
+        }
       }
       return events;
     }
