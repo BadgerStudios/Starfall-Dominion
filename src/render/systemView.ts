@@ -94,6 +94,22 @@ const SUN = new THREE.Vector3(400, 170, 300).normalize();
  */
 const WORLD = 60;
 const SITE_SCALE = 10;
+/** Map overlays, one concern each (Civilization's lenses, Oxygen Not Included's overlays). */
+export interface Lenses {
+  /** What each site holds and who is working it. */
+  yields: boolean;
+  /** Hostile strength and doctrine on held sites; quiet sites fade. */
+  danger: boolean;
+  /** Course lines of ships under way. */
+  routes: boolean;
+  /** Other players' fleets from the presence feed. */
+  players: boolean;
+}
+
+export const DEFAULT_LENSES: Lenses = { yields: false, danger: false, routes: true, players: true };
+
+const RES_SHORT: Record<string, string> = { alloy: 'Alloy', silicate: 'Silicate', volatile: 'Volatile' };
+
 /** Camera distance beyond which hull meshes give way to their markers. */
 const MODEL_LOD = 9000;
 /** Beyond this camera distance ships of a fleet wear the fleet's name, once per cluster, instead of their own. */
@@ -780,6 +796,14 @@ export class SystemView {
 
   /* ---------------------------------------------------------------- frame */
 
+  private lenses: Lenses = { ...DEFAULT_LENSES };
+
+  setLenses(lenses: Lenses): void {
+    this.lenses = { ...lenses };
+    // Labels rebuild on their next frame.
+    for (const view of this.nodes.values()) view.signature = '';
+  }
+
   frame(state: GameState, clock: number, focus: ViewFocus): void {
     this.rebuildStation(state);
     this.ensurePickets(state);
@@ -803,11 +827,21 @@ export class SystemView {
 
       const shipsHere = state.ships.filter((s) => s.node === def.id && s.job.kind !== 'travelling').length;
       const hostile = state.hostiles[def.id] !== undefined;
-      const signature = `${selected}|${shipsHere}|${hostile}|${live.surveyed}`;
+      const lens = this.lenses;
+      const force = state.hostiles[def.id];
+      const miners = lens.yields ? state.ships.filter((s) => s.job.kind === 'mining' && s.job.node === def.id).length : 0;
+      const deposit = lens.yields
+        ? Object.entries(live.deposit)
+            .filter(([, v]) => (v ?? 0) > 0)
+            .map(([k, v]) => `${RES_SHORT[k] ?? k} ${Math.round((v ?? 0) / 100) / 10}k`)
+            .join(' · ')
+        : '';
+      const signature = `${selected}|${shipsHere}|${hostile}|${live.surveyed}|${lens.yields ? `${deposit}|${miners}` : ''}|${lens.danger ? `d${force?.strength ?? 0}` : ''}`;
       if (signature !== view.signature) {
         view.signature = signature;
         view.label.classList.toggle('selected', selected);
         view.label.classList.toggle('hostile', hostile);
+        view.label.classList.toggle('lens-quiet', lens.danger && !hostile);
         view.label.innerHTML = '';
         const name = document.createElement('b');
         name.textContent = def.name;
@@ -818,6 +852,18 @@ export class SystemView {
         if (shipsHere) parts.push(`${shipsHere} ship${shipsHere > 1 ? 's' : ''}`);
         kind.textContent = parts.join(', ');
         view.label.append(name, kind);
+        if (lens.yields && (deposit || miners)) {
+          const y = document.createElement('em');
+          y.className = 'lens-yield';
+          y.textContent = `${deposit || 'worked out'}${miners ? ` · ${miners} mining` : ''}`;
+          view.label.append(y);
+        }
+        if (lens.danger && force) {
+          const d = document.createElement('em');
+          d.className = 'lens-danger';
+          d.textContent = `Strength ${force.strength}${force.doctrine ? ` · ${force.doctrine}` : ''}${force.incursion ? ' · incursion' : ''}`;
+          view.label.append(d);
+        }
       }
       this.place(view.label, view.group.position, 0, -44);
 
@@ -909,7 +955,7 @@ export class SystemView {
       if (ship.job.kind === 'travelling') {
         const end = ship.job.toAt ? toVec(ship.job.toAt) : nodeVec(ship.job.to);
         view.route.geometry.setFromPoints([pos, end.clone().add(new THREE.Vector3(0, 3, 0))]);
-        view.route.visible = true;
+        view.route.visible = this.lenses.routes || focus.selectedShip === ship.id;
         view.dest.visible = ship.job.to === SPACE;
         if (view.dest.visible) {
           view.dest.position.copy(end).add(new THREE.Vector3(0, 0.2, 0));
@@ -1176,6 +1222,9 @@ export class SystemView {
   /** Per frame: labels follow their markers; beyond MODEL_LOD only the sprite and label remain. */
   private drawPresence(): void {
     for (const ghost of this.presence.values()) {
+      ghost.group.visible = this.lenses.players;
+      ghost.label.style.display = this.lenses.players ? '' : 'none';
+      if (!this.lenses.players) continue;
       const near = this.camera.position.distanceTo(ghost.group.position) < MODEL_LOD;
       ghost.stub.visible = ghost.travelling && near;
       this.place(ghost.label, ghost.group.position, 0, 22);

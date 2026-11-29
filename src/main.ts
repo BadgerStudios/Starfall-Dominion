@@ -9,7 +9,7 @@ import '@fontsource/barlow-semi-condensed/latin-500.css';
 import '@fontsource/barlow-semi-condensed/latin-600.css';
 import { HULLS } from './content';
 import { renderHullThumbnails } from './render/hulls';
-import { SystemView, type Quality } from './render/systemView';
+import { SystemView, type Quality, DEFAULT_LENSES, type Lenses } from './render/systemView';
 import { advance, createGame, dispatch, migrate } from './sim/engine';
 import type { Command, GameState, SimEvent } from './sim/types';
 import { Ui } from './ui/app';
@@ -270,6 +270,17 @@ function boot(): void {
       setArtQuality(next);
       ui.invalidate();
     },
+    lenses: () => lenses,
+    setLens(name, on): void {
+      lenses = { ...lenses, [name]: on };
+      try {
+        window.localStorage.setItem('starfall.lenses', JSON.stringify(lenses));
+      } catch {
+        /* preference will not persist */
+      }
+      view.setLenses(lenses);
+      ui.invalidate();
+    },
     renderSize: () => view.renderSize(),
     uiSize: () => uiSize(),
     setUiSize(size): void {
@@ -302,6 +313,16 @@ function boot(): void {
   };
 
   const ui = new Ui(host, root);
+  let lenses: Lenses = (() => {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem('starfall.lenses') ?? '{}') as Partial<Lenses>;
+      const out = { ...DEFAULT_LENSES };
+      for (const k of Object.keys(out) as (keyof Lenses)[]) if (typeof raw[k] === 'boolean') out[k] = raw[k];
+      return out;
+    } catch {
+      return { ...DEFAULT_LENSES };
+    }
+  })();
   const view = new SystemView(canvas, labels, {
     onTap: (target, additive) => ui.tap(target, additive),
     onHold: (target, screen) => ui.hold(target, screen),
@@ -311,6 +332,7 @@ function boot(): void {
   let shownPresence: unknown = null;
 
   view.setQuality(quality);
+  view.setLenses(lenses);
   setArtQuality(quality);
   // Pictures arrive after first paint; panels redraw with them once the list is in.
   // Blender models: the view swaps each one in on the frame after it loads.

@@ -151,6 +151,8 @@ export interface Host {
   /** The interface zoom in effect, for the settings readout. */
   uiZoom(): number;
   hasSave(): boolean;
+  lenses(): import('../render/systemView').Lenses;
+  setLens(name: keyof import('../render/systemView').Lenses, on: boolean): void;
   /** Online play: whether a server is reachable, and who is signed in. */
   online(): { available: boolean; signedIn: boolean; name: string; status: 'ok' | 'syncing' | 'reconnecting' };
   /** Sign in or create an account. Resolves to an error message, or null on success. */

@@ -4431,3 +4431,15 @@ button.need.more {
 .chat-divider::before, .chat-divider::after { content: ''; flex: 1; height: 1px; background: rgba(227, 113, 78, 0.5); }
 .badge.urgent { background: var(--rust); }
 .report-reasons { display: grid; gap: 8px; margin-top: 12px; }
+
+/* Map overlays (lenses), at the bottom right beside the minimised chips. */
+.lens-bar { display: inline-flex; gap: 2px; padding: 3px; background: rgba(8, 12, 18, 0.86); border: 1px solid var(--rule); border-radius: 999px; backdrop-filter: blur(10px); }
+.lens { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; background: none; border: 0; border-radius: 999px; color: var(--dim); font: 500 12.5px var(--ui); cursor: pointer; }
+.lens:hover { color: var(--vellum); }
+.lens.on { background: rgba(201, 163, 92, 0.18); color: var(--brass-bright); }
+.map-label .lens-yield, .map-label .lens-danger { display: block; font: 600 11px var(--ui); font-style: normal; letter-spacing: 0.02em; }
+.map-label .lens-yield { color: var(--verdigris); }
+.map-label .lens-danger { color: var(--rust); }
+.map-label.lens-quiet { opacity: 0.38; }
+#app.titled #dock, #app.cinema #dock { display: none; }
+@media (max-width: 700px) { .lens span { display: none; } .lens { padding: 7px 9px; } }

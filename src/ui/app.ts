@@ -461,6 +461,12 @@ export class Ui {
     } else if (ui.minimized?.kind === 'modal') {
       chips.push(`<button class="dock-chip" data-act="restore">${icon('help', 16)}<span>${esc(ui.minimized.spec.title)}</span>${icon('caret', 14)}</button>`);
     }
+    const lens = this.host.lenses();
+    const lensBtn = (k: 'yields' | 'danger' | 'routes' | 'players', label: string, ic: string, why: string): string =>
+      `<button class="lens${lens[k] ? ' on' : ''}" data-act="lens" data-v="${k}" aria-pressed="${lens[k]}" title="${why}">${icon(ic, 15)}<span>${label}</span></button>`;
+    chips.push(
+      `<div class="lens-bar" role="group" aria-label="Map overlays">${lensBtn('yields', 'Yields', 'mining', 'Show what each site holds and how many ships are mining it')}${lensBtn('danger', 'Danger', 'firepower', 'Show hostile strength and doctrine; quiet sites fade')}${lensBtn('routes', 'Routes', 'speed', 'Show the course lines of every ship under way')}${this.host.online().signedIn ? lensBtn('players', 'Players', 'shelf', 'Show other players\' fleets') : ''}</div>`,
+    );
     if (ui.hidden.roster) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="roster">${icon('fleet', 16)}<span>Fleet panel</span></button>`);
     if (ui.hidden.inspector) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="inspector">${icon('scan', 16)}<span>Selection panel</span></button>`);
     return chips.join('');
@@ -1460,6 +1466,11 @@ export class Ui {
       case 'help':
         this.openHelp();
         break;
+      case 'lens': {
+        const k = v as 'yields' | 'danger' | 'routes' | 'players';
+        this.host.setLens(k, !this.host.lenses()[k]);
+        break;
+      }
       case 'next-idle':
         this.nextIdle();
         break;
