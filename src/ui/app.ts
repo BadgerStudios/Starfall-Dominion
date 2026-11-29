@@ -122,7 +122,10 @@ export class Ui {
     codexKind: '',
     tipsSeen: readList('starfall.tips'),
     tracker: false,
+    reportsRead: Number.POSITIVE_INFINITY,
   };
+  /** Which campaign `reportsRead` was loaded for. */
+  private reportsKeyLoaded = '';
   /** Control groups: digit -> ship ids, kept on this device. */
   private groups: Record<string, number[]> = readGroups();
   private lastGroupKey = { key: '', at: 0 };
@@ -303,6 +306,7 @@ export class Ui {
     this.regions.get('roster')?.classList.toggle('open', ui.sheet === 'roster');
     this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
     if (!ui.title) {
+      this.trackReports();
       this.floatGains();
       this.checkAway();
     } else {
@@ -332,6 +336,34 @@ export class Ui {
       el.style.top = `${Math.round(r.bottom - 4)}px`;
       this.root.appendChild(el);
       window.setTimeout(() => el.remove(), 1900);
+    }
+  }
+
+  /**
+   * Battle reports read, per campaign on this device. A campaign seen for the
+   * first time counts everything before now as read. Opening the Reports tab
+   * marks everything read.
+   */
+  private trackReports(): void {
+    const state = this.host.state();
+    const on = this.host.online();
+    if (on.signedIn && on.status !== 'ok') return;
+    const key = `${this.seenKey()}.reports`;
+    if (key !== this.reportsKeyLoaded) {
+      this.reportsKeyLoaded = key;
+      const saved = Number(safeGet(key) ?? NaN);
+      this.ui.reportsRead = Number.isFinite(saved) ? saved : (state.reports.at(-1)?.id ?? 0);
+      safeSet(key, String(this.ui.reportsRead));
+    }
+    const last = state.reports.at(-1)?.id ?? 0;
+    const reading = this.ui.drawer === 'overview' && this.ui.tabs['overview'] === 'reports';
+    if (reading && last > this.ui.reportsRead) {
+      // Shown once as new, then marked.
+      window.setTimeout(() => {
+        this.ui.reportsRead = last;
+        safeSet(key, String(last));
+        this.invalidate();
+      }, 4000);
     }
   }
 

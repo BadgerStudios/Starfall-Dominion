@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeCommand } from '../server/world';
-import { advance, createGame, dispatch, migrate, QUEUE_MAX } from '../src/sim/engine';
+import { CURRENT_SCHEMA, advance, createGame, dispatch, migrate, QUEUE_MAX } from '../src/sim/engine';
 import { hashState } from '../src/sim/hash';
 import type { GameState, ShipInstance, SimEvent } from '../src/sim/types';
 
@@ -102,6 +102,6 @@ describe('queued courses', () => {
     const old = JSON.parse(JSON.stringify(createGame(11))) as GameState;
     old.schema = 11;
     expect(migrate(old)).toBe(true);
-    expect(old.schema).toBe(12);
+    expect(old.schema).toBe(CURRENT_SCHEMA);
   });
 });

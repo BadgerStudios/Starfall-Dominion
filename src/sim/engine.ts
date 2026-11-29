@@ -113,7 +113,7 @@ import type {
   SimEvent,
   SlotId,
   StepResult,
-  TransferKind, Waypoint } from './types';
+  TransferKind, Waypoint, BattleReport } from './types';
 import { FORMATIONS, REFINED, RESOURCES } from './types';
 
 /**
@@ -126,7 +126,7 @@ import { FORMATIONS, REFINED, RESOURCES } from './types';
  * `dispatch` or `advance`; nothing else may write canonical fields.
  */
 
-const SCHEMA = 12;
+const SCHEMA = 13;
 
 const SHIP_NAMES = [
   'Quiet Account',
@@ -203,6 +203,15 @@ function depart(state: GameState, ship: ShipInstance, to: string, toAt?: Point):
   return [{ type: 'ship_departed', shipId: ship.id, from, to, arrivesAt }];
 }
 
+/** Most battle reports a campaign keeps. */
+export const REPORTS_KEPT = 40;
+
+function addReport(state: GameState, r: Omit<BattleReport, 'id'>): void {
+  const id = (state.reports.at(-1)?.id ?? 0) + 1;
+  state.reports.push({ id, ...r });
+  if (state.reports.length > REPORTS_KEPT) state.reports.splice(0, state.reports.length - REPORTS_KEPT);
+}
+
 function findShip(state: GameState, id: number): ShipInstance | undefined {
   return state.ships.find((s) => s.id === id);
 }
@@ -220,6 +229,7 @@ export const CURRENT_SCHEMA = SCHEMA;
  * when the save is from rules this build cannot read, in which case the
  * caller must not use it.
  *
+ * 12 -> 13: battle reports (`reports`, empty to start).
  * 11 -> 12: queued waypoints (an optional field on ships). Nothing to convert.
  * 10 -> 11: mining runs (an optional field on ships). Nothing to convert.
  * 9 -> 10: named fleets.
@@ -240,6 +250,10 @@ export function migrate(state: GameState): boolean {
   if (state.schema === 9) migrate9to10(state);
   if (state.schema === 10) state.schema = 11;
   if (state.schema === 11) state.schema = 12;
+  if (state.schema === 12) {
+    state.reports ??= [];
+    state.schema = 13;
+  }
   if (state.schema !== SCHEMA) return false;
   state.contentVersion = CONTENT_VERSION;
   return true;
@@ -332,6 +346,7 @@ export function createGame(seed = 20261128): GameState {
     drones: [],
     reclamation: Object.fromEntries(RECLAMATION_SITES.map((s) => [s.node, { stage: 0, job: null }])),
     fleets: {},
+    reports: [],
   };
 
   // Starting grant, posted through the ledger so the conservation invariant
@@ -1044,7 +1059,7 @@ function applyOrder(state: GameState, cmd: Command): SimEvent[] {
 
       dropJobsForShip(state, ship.id);
       const resolvesAt = state.time + ENGAGEMENT_ROUND_SECONDS;
-      ship.job = { kind: 'engaged', node: ship.node, resolvesAt, round: 1, formation };
+      ship.job = { kind: 'engaged', node: ship.node, resolvesAt, round: 1, formation, startHostile: hostileAt(state, ship.node)?.strength ?? 0, dealtSum: 0, takenSum: 0 };
       schedule(state, {
         kind: 'engagement_round',
         dueAt: resolvesAt,
@@ -1892,6 +1907,28 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         for (const other of mods.others) other.hp = Math.max(1, other.hp - each);
       }
 
+      const startHostile = ship.job.startHostile ?? force.strength;
+      const dealtSum = (ship.job.dealtSum ?? 0) + Math.min(dealt, Math.max(0, force.strength));
+      const takenSum = (ship.job.takenSum ?? 0) + taken;
+      const report = (won: boolean, salvage: number): void =>
+        addReport(state, {
+          at: state.time,
+          node: job.node ?? '',
+          shipId: ship.id,
+          ship: ship.name,
+          formation,
+          won,
+          rounds: round,
+          dealt: dealtSum,
+          taken: takenSum,
+          hullLeft: ship.hp,
+          hullMax: shipStats(ship).maxHp,
+          enemy: force.name,
+          ...(force.doctrine ? { doctrine: force.doctrine } : {}),
+          enemyStart: startHostile,
+          enemyLeft: Math.max(0, force.strength),
+          salvage,
+        });
       force.strength -= dealt;
       ship.hp = Math.max(1, ship.hp - taken);
       const maxHp = shipStats(ship).maxHp;
@@ -1926,6 +1963,7 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         state.research += 20;
         checkLevel(state, ship);
         log(state, `${ship.name} breaks the ${force.name.toLowerCase()} at ${place} in ${round} rounds. Salvage ${salvage} credits.`, 'good');
+        report(true, salvage);
         events.push({ type: 'engagement_resolved', shipId: ship.id, node: job.node, won: true, damage: taken, salvage });
         events.push(...signal(state, { kind: 'engage', node: job.node }));
         return events;
@@ -1938,12 +1976,13 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
         ship.xp += 20;
         checkLevel(state, ship);
         log(state, `${ship.name} breaks off at ${place} with the hull failing. ${force.name} reduced to ${force.strength}.`, 'bad');
+        report(false, 0);
         events.push({ type: 'engagement_resolved', shipId: ship.id, node: job.node, won: false, damage: taken, salvage: 0 });
         return events;
       }
 
       const resolvesAt = state.time + ENGAGEMENT_ROUND_SECONDS;
-      ship.job = { kind: 'engaged', node: job.node, resolvesAt, round: round + 1, formation };
+      ship.job = { kind: 'engaged', node: job.node, resolvesAt, round: round + 1, formation, startHostile, dealtSum, takenSum };
       schedule(state, { kind: 'engagement_round', dueAt: resolvesAt, shipId: ship.id, node: job.node });
       return events;
     }

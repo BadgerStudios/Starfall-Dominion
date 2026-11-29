@@ -80,6 +80,8 @@ export interface UiState {
   tipsSeen: string[];
   /** The objective tracker over the hint bar is open. */
   tracker: boolean;
+  /** Highest battle report id that has been on screen, for this campaign. */
+  reportsRead: number;
 }
 
 /** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */

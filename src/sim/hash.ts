@@ -43,6 +43,8 @@ export function hashState(state: GameState): string {
       .join(',')}`,
   ];
 
+  const lastReport = state.reports.at(-1);
+  parts.push(`reports:${state.reports.length}:${lastReport ? `${lastReport.id}/${lastReport.won ? 'w' : 'l'}/${lastReport.dealt}/${lastReport.taken}` : ''}`);
   for (const ship of [...state.ships].sort((a, b) => a.id - b.id)) {
     const equip = sortedEntries(ship.equip as Record<string, string>)
       .map(([k, v]) => `${k}=${v}`)

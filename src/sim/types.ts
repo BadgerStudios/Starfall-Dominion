@@ -140,7 +140,17 @@ export type ShipJob =
     }
   | { kind: 'mining'; node: string; nextYieldAt: number }
   | { kind: 'surveying'; node: string; completesAt: number }
-  | { kind: 'engaged'; node: string; resolvesAt: number; round: number; formation?: Formation }
+  | {
+      kind: 'engaged';
+      node: string;
+      resolvesAt: number;
+      round: number;
+      formation?: Formation;
+      /** Running totals for the battle report: hostile strength at the start, damage each way so far. */
+      startHostile?: number;
+      dealtSum?: number;
+      takenSum?: number;
+    }
   | { kind: 'activity'; node: string; activityId: string; startedAt: number; completesAt: number };
 
 /** One queued leg: a location by id, or a point in open space. */
@@ -258,6 +268,27 @@ export interface LogEntry {
   tone: 'info' | 'good' | 'warn' | 'bad';
 }
 
+/** A finished engagement, kept for the reports inbox. */
+export interface BattleReport {
+  id: number;
+  at: number;
+  node: string;
+  shipId: number;
+  ship: string;
+  formation: Formation;
+  won: boolean;
+  rounds: number;
+  dealt: number;
+  taken: number;
+  hullLeft: number;
+  hullMax: number;
+  enemy: string;
+  doctrine?: string;
+  enemyStart: number;
+  enemyLeft: number;
+  salvage: number;
+}
+
 export interface GameState {
   schema: number;
   contentVersion: string;
@@ -304,6 +335,8 @@ export interface GameState {
   reclamation: Record<string, ReclamationState>;
   /** Fleet id (as a string key) -> the named fleet. Ids come from `nextId`. */
   fleets: Record<string, FleetState>;
+  /** The last 40 battle reports, newest last. */
+  reports: BattleReport[];
 }
 
 export interface ReclamationState {

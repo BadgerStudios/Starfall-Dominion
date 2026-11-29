@@ -4471,3 +4471,24 @@ button.need.more {
 table.bids td.act { width: 1%; }
 @media (max-width: 700px) { .price-strip { grid-template-columns: repeat(3, 1fr); } .price-strip .spark-cell { grid-column: 1 / -1; } }
 .spark circle { fill: var(--brass-bright); }
+
+/* Battle reports. */
+.report-list { display: grid; gap: 12px; }
+.report { padding: 12px 14px; background: rgba(255, 255, 255, 0.025); border: 1px solid var(--rule); border-left: 3px solid var(--verdigris); border-radius: 3px; }
+.report.lost { border-left-color: var(--rust); }
+.report.fresh { box-shadow: 0 0 0 1px rgba(201, 163, 92, 0.35) inset; }
+.report header { display: flex; align-items: baseline; gap: 10px; }
+.report header b { font: 400 18px var(--display); }
+.report.won header b { color: var(--verdigris); }
+.report.lost header b { color: var(--rust); }
+.report header time { margin-left: auto; color: var(--faint); font: 500 12px var(--ui); }
+.report .new { padding: 1px 7px; border-radius: 999px; background: var(--brass); color: var(--ink); font: 700 10.5px var(--ui); font-style: normal; letter-spacing: 0.08em; text-transform: uppercase; }
+.report > p { margin: 6px 0; color: var(--dim); font-size: 14px; }
+.report-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.report-stats > div { padding: 6px 8px; background: rgba(0, 0, 0, 0.25); border-radius: 3px; }
+.report-stats span { display: block; color: var(--dim); font: 500 11px var(--ui); }
+.report-stats b { font: 600 15px var(--ui); }
+.report-stats .good b { color: var(--verdigris); }
+.report-stats .bad b { color: var(--rust); }
+.report .row-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 900px) { .report-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

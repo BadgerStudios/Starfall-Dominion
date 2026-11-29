@@ -25,6 +25,7 @@ import {
 } from '../content';
 import { storageCap, stationPower } from '../sim/ledger';
 import {
+  FORMATION_DEFS,
   SPACE,
   activeIncursions,
   holdUsed,
@@ -34,7 +35,7 @@ import {
 } from '../sim/rules';
 import type { GameState, LedgerEntry, ShipInstance } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
-import { RESOURCE_NAME, duration, esc, num } from './format';
+import { RESOURCE_NAME, clock, duration, esc, num } from './format';
 import { icon } from './icons';
 import { currentObjective, nodeName, shipStatus } from './panels';
 import type { Host, UiState } from './state';
@@ -68,9 +69,24 @@ export function idleShips(state: GameState): ShipInstance[] {
     .sort((a, b) => (a.node === state.station.node ? 1 : 0) - (b.node === state.station.node ? 1 : 0) || a.id - b.id);
 }
 
-/** Everything that wants the player's attention now, most urgent first. */
-export function needs(state: GameState): Need[] {
+/** Everything that wants the player's attention now, most urgent first. `reportsRead` adds a pill for unread battle reports. */
+export function needs(state: GameState, reportsRead = Number.POSITIVE_INFINITY): Need[] {
   const out: Need[] = [];
+  const unread = state.reports.filter((r) => r.id > reportsRead);
+  if (unread.length) {
+    const lost = unread.filter((r) => !r.won).length;
+    out.push({
+      id: 'reports',
+      tone: lost ? 'amber' : 'info',
+      icon: 'firepower',
+      label: unread.length === 1 ? 'Battle report' : 'Battle reports',
+      count: unread.length,
+      why: `${unread.length} new: ${unread.length - lost} won, ${lost} broken off. Tap to read them.`,
+      act: 'open-tab',
+      v: 'overview:reports',
+      sig: String(unread.at(-1)?.id ?? 0),
+    });
+  }
 
   for (const inc of activeIncursions(state)) {
     out.push({
@@ -254,7 +270,7 @@ export function needs(state: GameState): Need[] {
 /** The row of pills under the top bar. Snoozed needs stay hidden until they change. */
 export function renderNeeds(host: Host, ui: UiState): string {
   if (ui.title) return '';
-  const list = needs(host.state()).filter((n) => ui.snoozed[n.id] !== n.sig);
+  const list = needs(host.state(), ui.reportsRead).filter((n) => ui.snoozed[n.id] !== n.sig);
   if (!list.length) return '';
   const shown = list.slice(0, 6);
   const more = list.length - shown.length;
@@ -596,8 +612,45 @@ function codexTab(host: Host, ui: UiState): string {
     }</div>`;
 }
 
+/* ------------------------------------------------------- battle reports */
+
+function reportsTab(host: Host, ui: UiState): string {
+  const state = host.state();
+  const list = [...state.reports].reverse();
+  if (!list.length) {
+    return '<div class="empty-state"><h3>No battles yet</h3><p>Every engagement your ships finish is written up here: rounds, damage each way, hull left, what the enemy had before and after, and salvage.</p></div>';
+  }
+  const wins = list.filter((r) => r.won).length;
+  return `<p class="lede">${list.length} report${list.length === 1 ? '' : 's'} kept (the last 40): ${wins} won, ${list.length - wins} broken off.</p>
+    <div class="report-list">${list
+      .map((r) => {
+        const fresh = r.id > ui.reportsRead;
+        const hullPct = Math.round((r.hullLeft / Math.max(1, r.hullMax)) * 100);
+        const doctrine = r.doctrine ? DOCTRINES.find((d) => d.id === r.doctrine)?.name : undefined;
+        const alive = state.ships.some((s) => s.id === r.shipId);
+        const cell = (label: string, value: string, cls = ''): string => `<div class="${cls}"><span>${label}</span><b>${value}</b></div>`;
+        return `<article class="report ${r.won ? 'won' : 'lost'}${fresh ? ' fresh' : ''}">
+          <header><b>${r.won ? 'Victory' : 'Broke off'} at ${esc(nodeName(r.node))}</b>${fresh ? '<i class="new">New</i>' : ''}<time>${esc(clock(r.at))}</time></header>
+          <p>${esc(r.ship)} in ${esc((FORMATION_DEFS[r.formation]?.name ?? r.formation).toLowerCase())} formation against the ${esc(r.enemy.toLowerCase())}${doctrine ? ` (${esc(doctrine)})` : ''}.</p>
+          <div class="report-stats">
+            ${cell('Rounds', String(r.rounds))}
+            ${cell('Damage dealt', num(r.dealt), 'good')}
+            ${cell('Damage taken', num(r.taken), 'bad')}
+            ${cell('Hull left', `${hullPct}%`, hullPct < 40 ? 'bad' : '')}
+            ${cell('Enemy strength', `${num(r.enemyStart)} → ${num(r.enemyLeft)}`)}
+            ${cell('Salvage', r.salvage ? `${num(r.salvage)} cr` : '—', r.salvage ? 'good' : '')}
+          </div>
+          ${r.won ? '' : `<p class="fine">The damage done stays done: the next sortie starts against ${num(r.enemyLeft)}. Repair at Tallow, try another formation, or bring more ships to stand with the lead.</p>`}
+          <div class="row-acts"><button class="small" data-act="focus-node" data-v="${esc(r.node)}">Show the place</button>${alive ? `<button class="small" data-act="need-ship" data-v="${r.shipId}">Select ${esc(r.ship)}</button>` : ''}</div>
+        </article>`;
+      })
+      .join('')}</div>`;
+}
+
 export function renderOverview(host: Host, ui: UiState, tab: string): string {
   switch (tab) {
+    case 'reports':
+      return reportsTab(host, ui);
     case 'stats':
       return statsTab(host, ui);
     case 'codex':
@@ -638,6 +691,11 @@ export function awaySummary(state: GameState, since: number): string | null {
   if (missions.size) tiles.push(`<div class="away-tile"><small>Contracts settled</small><b>${missions.size}</b></div>`);
   if (acts.size) tiles.push(`<div class="away-tile"><small>Activities finished</small><b>${acts.size}</b></div>`);
   if (built) tiles.push(`<div class="away-tile"><small>Ships built</small><b>${built}</b></div>`);
+  const fights = state.reports.filter((r) => r.at > since);
+  if (fights.length) {
+    const won = fights.filter((r) => r.won).length;
+    tiles.push(`<div class="away-tile"><small>Battles (Overview, Reports)</small><b>${won} won${fights.length - won ? `, ${fights.length - won} lost` : ''}</b></div>`);
+  }
   if (entries.length === 0 && notes.length === 0) return null;
   const names = [...missions].map((id) => MISSION_BY_ID[id]?.name).filter(Boolean) as string[];
   return `<p class="away-lead">${duration(gone)} of campaign time passed.</p>
@@ -649,7 +707,7 @@ export function awaySummary(state: GameState, since: number): string | null {
 /* ------------------------------------------------------- first-visit tips */
 
 const TIPS: Record<string, string> = {
-  overview: 'Everything in one place: what needs you, everything under way with its countdown, and every ship. Statistics shows where credits and goods come from; the Codex explains every good, hull, module, place and term.',
+  overview: 'Everything in one place: what needs you, everything under way with its countdown, and every ship. Reports keeps every battle; Statistics shows where credits and goods come from; the Codex explains every good, hull, module, place and term.',
   fleet: 'Your ships and fleets. Make a fleet to move and fight several ships with one order; the flagship leads and the formation sets how they fight.',
   contracts: 'The story and side work. Accept a contract, follow its objectives (the bar at the bottom of the map always shows the next one), then settle it here for the reward.',
   activities: 'Side work at known sites: salvage, towing, archives, bounties. Each needs an idle ship at the site and pays credits or goods.',
