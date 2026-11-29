@@ -28,6 +28,7 @@ import { esc, num } from './format';
 import { icon } from './icons';
 import { morph } from './morph';
 import { GOALS, goalStates, minerAndSite, nextGoal, surveyorAndSite } from './goals';
+import { type Bookmark, renderFinder } from './finder';
 import { awaySummary, idleShips, renderNeeds, renderTracker } from './overview';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import { DEFAULT_SHELF, chatChannel, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
@@ -73,9 +74,10 @@ type RegionId =
   | 'dock'
   | 'needs'
   | 'tracker'
+  | 'finder'
   | 'title';
 
-const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'needs', 'tracker', 'title'];
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'needs', 'tracker', 'finder', 'title'];
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -125,6 +127,9 @@ export class Ui {
     tracker: false,
     reportsRead: Number.POSITIVE_INFINITY,
     goalsDone: readList('starfall.goals'),
+    finder: { open: false, query: '', index: 0 },
+    visited: readList('starfall.visited'),
+    bookmarks: readBookmarks(),
   };
   /** Goals already counted this session, so only newly reached ones are announced. */
   private goalsSeen: Set<string> | null = null;
@@ -190,12 +195,18 @@ export class Ui {
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
     window.addEventListener('keydown', (e) => this.onKey(e));
+    this.bindPanelDrag();
 
     // Shelf forms: fields are mirrored into view state as typed, so a redraw
     // never loses a half-written number and totals follow the keystrokes.
     root.addEventListener('input', (e) => {
       const el = e.target;
       if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) return;
+      if (el.dataset['field'] === 'finderQuery') {
+        this.ui.finder = { open: true, query: el.value, index: 0 };
+        this.invalidate();
+        return;
+      }
       if (el.dataset['field'] === 'codexQuery') {
         this.ui.codexQuery = el.value;
         this.invalidate();
@@ -219,6 +230,10 @@ export class Ui {
     root.addEventListener('keydown', (e) => {
       const el = e.target;
       if (!(el instanceof HTMLInputElement)) return;
+      if (el.id === 'finder-input' && this.finderKey(e)) {
+        e.stopPropagation();
+        return;
+      }
       if (e.key === 'Enter' && el.dataset['enter']) {
         e.preventDefault();
         // Redraw first so the button's enabled state and data match the field.
@@ -231,6 +246,81 @@ export class Ui {
       }
     });
   }
+
+  /**
+   * Move the Fleet and Selection panels by their grips (FFXIV's HUD layout,
+   * WoW's Edit Mode). Positions are kept per panel on this device and put back
+   * on load; Settings has a reset. Phones keep the fixed layout.
+   */
+  private bindPanelDrag(): void {
+    const apply = (): void => {
+      const saved = readPanels();
+      for (const id of ['roster', 'inspector'] as const) {
+        const el = this.regions.get(id);
+        const p = saved[id];
+        if (!el) continue;
+        if (p && window.innerWidth > 900) {
+          el.style.left = `${Math.min(window.innerWidth - 120, Math.max(0, p.left))}px`;
+          el.style.top = `${Math.min(window.innerHeight - 80, Math.max(0, p.top))}px`;
+          el.style.right = 'auto';
+          if (p.width) el.style.width = `${p.width}px`;
+        } else {
+          el.style.left = el.style.top = el.style.right = el.style.width = '';
+        }
+      }
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    this.applyPanels = apply;
+    this.root.addEventListener('pointerdown', (e) => {
+      const grip = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-drag]') : null;
+      if (!grip || window.innerWidth <= 900) return;
+      const id = grip.dataset['drag'] as 'roster' | 'inspector';
+      const el = this.regions.get(id);
+      if (!el) return;
+      e.preventDefault();
+      const box = el.getBoundingClientRect();
+      const dx = e.clientX - box.left;
+      const dy = e.clientY - box.top;
+      el.classList.add('dragging');
+      const move = (ev: PointerEvent): void => {
+        el.style.left = `${Math.min(window.innerWidth - 120, Math.max(0, ev.clientX - dx))}px`;
+        el.style.top = `${Math.min(window.innerHeight - 80, Math.max(0, ev.clientY - dy))}px`;
+        el.style.right = 'auto';
+      };
+      const up = (): void => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        el.classList.remove('dragging');
+        const saved = readPanels();
+        const r = el.getBoundingClientRect();
+        saved[id] = { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width) };
+        safeSet('starfall.panels', JSON.stringify(saved));
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    // A panel resized by its corner keeps that width.
+    for (const id of ['roster', 'inspector'] as const) {
+      const el = this.regions.get(id);
+      if (!el || typeof ResizeObserver === 'undefined') continue;
+      let timer = 0;
+      new ResizeObserver(() => {
+        if (window.innerWidth <= 900 || !el.style.width) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          const saved = readPanels();
+          const r = el.getBoundingClientRect();
+          if (saved[id]) {
+            saved[id] = { ...saved[id], width: Math.round(r.width) };
+            safeSet('starfall.panels', JSON.stringify(saved));
+          }
+        }, 300);
+      }).observe(el);
+    }
+  }
+
+  private applyPanels: () => void = () => {};
 
   /** Alliance form, checked on blur the way the server checks it. */
   private validateCreate(field: string): void {
@@ -281,10 +371,15 @@ export class Ui {
     this.paint('inspector', renderInspector(host, ui));
     this.paint('hint', renderHint(host, ui));
     this.paint('needs', renderNeeds(host, ui));
+    this.paint('finder', ui.title ? '' : renderFinder(host, ui));
     this.paint('tracker', ui.tracker && !ui.title ? renderTracker(host) : '');
     this.regions.get('tracker')?.toggleAttribute('hidden', !ui.tracker || ui.title);
     this.paint('ticker', renderTicker(host));
     this.paint('drawer', renderDrawer(host, ui));
+    if (ui.drawer && !ui.visited.includes(ui.drawer)) {
+      ui.visited = [...ui.visited, ui.drawer];
+      safeSet('starfall.visited', JSON.stringify(ui.visited));
+    }
     this.followChat();
     this.paint('modal', ui.scene ? this.sceneHtml() : ui.modal ? this.modalHtml(ui.modal) : '');
     this.paint('chatbar', ui.drawer === 'shelf' ? '' : renderChatBar(host, ui));
@@ -426,6 +521,36 @@ export class Ui {
     }
   }
 
+  /** Arrows, Enter and Esc inside the finder, wherever the focus is. */
+  private finderKey(e: KeyboardEvent): boolean {
+    if (!(this.ui.finder.open && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Escape'))) return false;
+    {
+      e.preventDefault();
+      if (e.key === 'Escape') this.ui.finder = { ...this.ui.finder, open: false };
+      else if (e.key === 'Enter') {
+        const rows = this.root.querySelectorAll<HTMLElement>('#finder .find-row');
+        const row = rows[Math.min(this.ui.finder.index, rows.length - 1)];
+        (row?.querySelector<HTMLElement>(e.shiftKey ? '.find-send' : '.find-go') ?? row?.querySelector<HTMLElement>('.find-go'))?.click();
+      } else {
+        const count = this.root.querySelectorAll('#finder .find-row').length;
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        this.ui.finder = { ...this.ui.finder, index: count ? (this.ui.finder.index + step + count) % count : 0 };
+      }
+      this.invalidate();
+      this.render(true);
+      return true;
+    }
+  }
+
+  private openFinder(): void {
+    this.ui.finder = { open: true, query: '', index: 0 };
+    this.ui.ctx = null;
+    this.ui.account = false;
+    this.invalidate();
+    this.render(true);
+    this.root.querySelector<HTMLInputElement>('#finder-input')?.focus();
+  }
+
   /** Select the next idle ship after the current one, and bring the camera to it. */
   private nextIdle(): void {
     const idle = idleShips(this.host.state());
@@ -528,7 +653,7 @@ export class Ui {
     const lensBtn = (k: 'yields' | 'danger' | 'routes' | 'players', label: string, ic: string, why: string): string =>
       `<button class="lens${lens[k] ? ' on' : ''}" data-act="lens" data-v="${k}" aria-pressed="${lens[k]}" title="${why}">${icon(ic, 15)}<span>${label}</span></button>`;
     chips.push(
-      `<div class="lens-bar" role="group" aria-label="Map overlays">${lensBtn('yields', 'Yields', 'mining', 'Show what each site holds and how many ships are mining it')}${lensBtn('danger', 'Danger', 'firepower', 'Show hostile strength and doctrine; quiet sites fade')}${lensBtn('routes', 'Routes', 'speed', 'Show the course lines of every ship under way')}${this.host.online().signedIn ? lensBtn('players', 'Players', 'shelf', 'Show other players\' fleets') : ''}</div>`,
+      `<div class="lens-bar" role="group" aria-label="Map overlays"><button class="lens" data-act="finder-open" title="Find a place, ship, bookmark or screen (G)">${icon('scan', 15)}<span>Find</span></button>${lensBtn('yields', 'Yields', 'mining', 'Show what each site holds and how many ships are mining it')}${lensBtn('danger', 'Danger', 'firepower', 'Show hostile strength and doctrine; quiet sites fade')}${lensBtn('routes', 'Routes', 'speed', 'Show the course lines of every ship under way')}${this.host.online().signedIn ? lensBtn('players', 'Players', 'shelf', 'Show other players\' fleets') : ''}</div>`,
     );
     if (ui.hidden.roster) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="roster">${icon('fleet', 16)}<span>Fleet panel</span></button>`);
     if (ui.hidden.inspector) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="inspector">${icon('scan', 16)}<span>Selection panel</span></button>`);
@@ -577,6 +702,9 @@ export class Ui {
           .join('')}
       </div>
       <p class="fine">Panels are at ${Math.round(this.host.uiZoom() * 100)}% for this window. The map always renders at full resolution.</p>
+      <h4>Layout</h4>
+      <p class="fine">Drag the Fleet and Selection panels by the ⠿ grip at their top left, and widen them from the bottom right corner. Positions are kept on this device.</p>
+      <div class="options"><button data-act="panels-reset" class="option"><b>Reset panel positions</b><span>Put both panels back where they started.</span></button></div>
       <h4>Sound</h4>
       <div class="options">
         <button data-act="mute" class="option${this.host.muted() ? '' : ' on'}"><b>${this.host.muted() ? 'Sound is off' : 'Sound is on'}</b><span>Effects and ambient music. Select to switch.</span></button>
@@ -1363,6 +1491,7 @@ export class Ui {
           ${row('<kbd>/</kbd>', 'open chat with the cursor in the box')}
           ${row('<kbd>?</kbd>', 'this page')}
           ${row('<kbd>.</kbd>', 'select the next idle ship and bring the camera to it')}
+          ${row('<kbd>G</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd>', 'find a place, ship, bookmark or screen; Enter flies there, Shift+Enter sends the selection')}
           ${row('<kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>9</kbd> · <kbd>1</kbd>–<kbd>9</kbd>', 'make a group of the selection · select the group (press twice to fly the camera to it)')}
           ${row('<kbd>+</kbd> <kbd>−</kbd> · <kbd>Space</kbd>', 'faster or slower (1x, 5x, 20x) · pause menu (campaign only)')}
           ${row('<kbd>–</kbd> on a screen or dialog', 'minimise it: it keeps its place and comes back from the chip at the bottom')}
@@ -1434,6 +1563,12 @@ export class Ui {
         this.ui.modal = null;
         this.invalidate();
       }
+      return;
+    }
+    if (this.finderKey(e)) return;
+    if ((e.key === 'g' || e.key === 'G' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'))) && !this.ui.modal && !this.ui.title) {
+      e.preventDefault();
+      this.openFinder();
       return;
     }
     if (e.key === '?' && !this.ui.modal) {
@@ -1587,6 +1722,45 @@ export class Ui {
         );
         break;
       }
+      case 'panels-reset':
+        safeSet('starfall.panels', '{}');
+        this.applyPanels();
+        this.toast('Panels are back in their places.', 'good');
+        break;
+      case 'finder-open':
+        this.openFinder();
+        break;
+      case 'finder-close':
+        ui.finder = { ...ui.finder, open: false };
+        break;
+      case 'finder-go': {
+        // Run the row's own verb through the ordinary handler, then close.
+        const goAct = target.dataset['goact'] ?? '';
+        ui.finder = { ...ui.finder, open: false };
+        const proxy = document.createElement('button');
+        proxy.dataset['act'] = goAct;
+        proxy.dataset['v'] = v;
+        for (const k of ['x', 'y', 'z']) if (target.dataset[k] !== undefined) proxy.dataset[k] = target.dataset[k];
+        proxy.hidden = true;
+        this.root.appendChild(proxy);
+        proxy.click();
+        proxy.remove();
+        break;
+      }
+      case 'bookmark-add': {
+        const point = { x: Number(target.dataset['x']), y: Number(target.dataset['y']), z: Number(target.dataset['z']) };
+        const near = nearestPlace(this.host.state(), point);
+        const name = `Mark ${ui.bookmarks.length + 1}${near ? ` near ${near}` : ''}`;
+        ui.bookmarks = [...ui.bookmarks, { id: Date.now(), name, point }];
+        safeSet('starfall.bookmarks', JSON.stringify(ui.bookmarks));
+        ui.ctx = null;
+        this.toast(`Bookmarked “${name}”. Press G to find it.`, 'good');
+        break;
+      }
+      case 'bookmark-delete':
+        ui.bookmarks = ui.bookmarks.filter((b) => b.name !== v);
+        safeSet('starfall.bookmarks', JSON.stringify(ui.bookmarks));
+        break;
       case 'next-idle':
         this.nextIdle();
         break;
@@ -2502,6 +2676,48 @@ function readGroups(): Record<string, number[]> {
     const v = JSON.parse(safeGet('starfall.groups') ?? '{}') as Record<string, unknown>;
     const out: Record<string, number[]> = {};
     for (const [k, ids] of Object.entries(v)) if (/^[1-9]$/.test(k) && Array.isArray(ids)) out[k] = ids.filter((n): n is number => Number.isInteger(n));
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function readBookmarks(): Bookmark[] {
+  try {
+    const raw = JSON.parse(safeGet('starfall.bookmarks') ?? '[]') as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((b): b is Bookmark => typeof b === 'object' && b !== null && typeof (b as Bookmark).name === 'string' && typeof (b as Bookmark).point?.x === 'number')
+      .slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+/** The name of the charted place nearest a point, for naming bookmarks. */
+function nearestPlace(state: import('../sim/types').GameState, p: Point): string {
+  let best = '';
+  let bestD = Number.POSITIVE_INFINITY;
+  for (const [id, live] of Object.entries(state.nodes)) {
+    if (!live.discovered) continue;
+    const n = nodePoint(id);
+    const d = Math.hypot(n.x - p.x, n.y - p.y, n.z - p.z);
+    if (d < bestD) {
+      bestD = d;
+      best = nodeName(id);
+    }
+  }
+  return best;
+}
+
+function readPanels(): Record<string, { left: number; top: number; width?: number }> {
+  try {
+    const raw = JSON.parse(safeGet('starfall.panels') ?? '{}') as Record<string, unknown>;
+    const out: Record<string, { left: number; top: number; width?: number }> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      const p = v as { left?: unknown; top?: unknown; width?: unknown };
+      if (typeof p?.left === 'number' && typeof p.top === 'number') out[k] = { left: p.left, top: p.top, ...(typeof p.width === 'number' ? { width: p.width } : {}) };
+    }
     return out;
   } catch {
     return {};

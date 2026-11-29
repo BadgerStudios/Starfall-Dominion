@@ -84,6 +84,12 @@ export interface UiState {
   reportsRead: number;
   /** Handbook goals reached on this device. */
   goalsDone: string[];
+  /** The finder palette (G). */
+  finder: { open: boolean; query: string; index: number };
+  /** Screens opened at least once on this device, for the New dot on newly useful ones. */
+  visited: string[];
+  /** Named points in open space, kept on this device. */
+  bookmarks: import('./finder').Bookmark[];
 }
 
 /** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */

@@ -68,8 +68,7 @@ import {
   shipPowerBudget,
   shipStats,
   stationUpgradeBlockers,
-  stationUpgradeSeconds,
-} from '../sim/rules';
+  stationUpgradeSeconds, shipPowerDraw } from '../sim/rules';
 import type { GameState, ShipInstance, SlotId } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
 import { artLayer, missionGiver, missionPlace, portraitLayer, shipLayer, type ArtGroup } from './art';
@@ -678,6 +677,7 @@ function shipyardBlueprints(host: Host): string {
           <p class="blurb">${esc(hull.blurb)}</p>
           <div class="stat-grid">${s('Hull', hull.base.maxHp)}${s('Shield', hull.base.shield)}${s('Speed', hull.base.speed)}${s('Firepower', hull.base.firepower)}${s('Cargo', hull.base.cargo)}${s('Extraction', hull.base.mining)}${s('Scan', hull.base.scan)}${s('Power', hull.base.power)}</div>
           <p class="fine">${esc(DAMAGE_NAME[hull.battery.damage])} battery, ${esc(RANGE_NAME[hull.battery.range])}</p>
+          ${hullDelta(state, hull)}
           <div class="upgrade">
             <div>${hull.storeOnly ? '' : `<div class="chips">${costChips(state, hull.cost)}${hull.parts ? `<span class="chip${hull.parts > state.parts ? ' short' : ''}">${hull.parts} components</span>` : ''}<span class="chip quiet">${duration(buildSeconds(state, hull.id))}</span></div>`}${reasons}</div>
             <button class="primary" data-act="build" data-v="${hull.id}" ${blockers.length ? 'disabled' : ''}>${hull.storeOnly ? 'Store only' : 'Lay down'}</button>
@@ -711,6 +711,47 @@ function shipyardHead(state: GameState): string {
 function moduleLine(m: ModuleDef): string {
   return `<b class="rarity r${m.rarity}">${esc(m.name)}</b>
     <span>${RARITY_NAMES[m.rarity]} · +${m.bonusPct}% ${STAT_LABEL[m.stat].toLowerCase()}${m.powerDraw ? ` · ${m.powerDraw} power` : ''}${m.battery ? ` · ${DAMAGE_NAME[m.battery.damage].toLowerCase()}, ${RANGE_NAME[m.battery.range]}` : ''}</span>`;
+}
+
+/**
+ * What fitting `moduleId` in its slot would change on `ship`, against what is
+ * fitted there now: one chip per stat that moves, green up and red down, and
+ * the power draw. Tooltip compare, the way MMOs show it.
+ */
+function fitDelta(ship: ShipInstance, moduleId: string): string {
+  const def = MODULE_BY_ID[moduleId];
+  if (!def) return '';
+  const now = shipStats(ship);
+  const trial: ShipInstance = { ...ship, equip: { ...ship.equip, [def.slot]: moduleId } };
+  const next = shipStats(trial);
+  const chips: string[] = [];
+  for (const k of Object.keys(STAT_LABEL) as StatId[]) {
+    const d = next[k] - now[k];
+    if (d) chips.push(`<span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ −'}${num(Math.abs(d))} ${esc(STAT_LABEL[k].toLowerCase())}</span>`);
+  }
+  const dp = shipPowerDraw(trial) - shipPowerDraw(ship);
+  if (dp) chips.push(`<span class="delta ${dp > 0 ? 'cost' : 'up'}">${dp > 0 ? '+' : '−'}${Math.abs(dp)} power</span>`);
+  const replaced = ship.equip[def.slot];
+  const vs = replaced ? `vs ${esc(MODULE_BY_ID[replaced]?.name ?? 'fitted')}` : 'vs empty slot';
+  return chips.length ? `<div class="deltas"><small>${vs}</small>${chips.join('')}</div>` : `<div class="deltas"><small>${vs}</small><span class="delta same">no change</span></div>`;
+}
+
+/** A hull's base stats against the best ship you own in the same role. */
+function hullDelta(state: GameState, hull: (typeof HULLS)[number]): string {
+  const peers = state.ships.filter((s) => HULL_BY_ID[s.hull]?.role === hull.role && s.hull !== hull.id);
+  if (!peers.length) return '';
+  const score = (s: ShipInstance): number => {
+    const st = shipStats(s);
+    return st.maxHp + st.shield * 2 + st.firepower * 3 + st.cargo + st.mining * 20 + st.scan * 3 + st.speed * 2;
+  };
+  const best = peers.reduce((a, b) => (score(b) > score(a) ? b : a));
+  const have = shipStats(best);
+  const chips: string[] = [];
+  for (const k of ['maxHp', 'shield', 'speed', 'firepower', 'cargo', 'mining', 'scan'] as StatId[]) {
+    const d = hull.base[k] - have[k];
+    if (Math.abs(d) >= Math.max(1, Math.round(have[k] * 0.05))) chips.push(`<span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ −'}${num(Math.abs(d))} ${esc(STAT_LABEL[k].toLowerCase())}</span>`);
+  }
+  return chips.length ? `<div class="deltas"><small>vs your ${esc(best.name)}</small>${chips.join('')}</div>` : '';
 }
 
 function refitShip(state: GameState, ui: UiState): ShipInstance | undefined {
@@ -776,7 +817,7 @@ function renderRefit(host: Host, ui: UiState, tab: string): string {
         .map(({ def, count }) => {
           const blockers = fitBlockers(state, ship, def.slot, def.id);
           const fits = hull?.slots.includes(def.slot) ?? false;
-          return `<div class="inv-row${fits ? '' : ' locked'}"><div>${moduleLine(def)}<span class="fine">${SLOT_LABEL[def.slot]} slot · ${count} in store</span>
+          return `<div class="inv-row${fits ? '' : ' locked'}"><div>${moduleLine(def)}<span class="fine">${SLOT_LABEL[def.slot]} slot · ${count} in store</span>${fits ? fitDelta(ship, def.id) : ''}
             ${blockers[0] && fits ? `<p class="fine reason">${esc(blockers[0].message)}</p>` : ''}
             ${fits ? '' : `<p class="fine reason">${esc(hull?.name ?? 'This hull')} has no ${SLOT_LABEL[def.slot].toLowerCase()} slot.</p>`}</div>
             <button class="primary" data-act="fit" data-v="${ship.id}" data-slot="${def.slot}" data-m="${def.id}" ${blockers.length ? 'disabled' : ''}>Fit</button></div>`;

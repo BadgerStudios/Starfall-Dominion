@@ -242,8 +242,20 @@ export function renderRail(host: Host, ui: UiState): string {
     : fresh
       ? `<i class="badge" title="${fresh} available">${fresh}</i>`
       : '';
-  const tab = (id: string, label: string, key: string, extra = ''): string =>
-    `<button data-act="drawer" data-v="${id}" class="${ui.drawer === id ? 'on' : ''}" aria-pressed="${ui.drawer === id}" title="${label} (${key})">${icon(id, 24)}<span>${label}</span><kbd>${key}</kbd>${extra}</button>`;
+  // Screens that are not useful yet stay on the rail but dimmed, saying what
+  // opens them; once useful and not yet visited, they carry a New dot.
+  const dormant: Record<string, string> = {};
+  if (!Object.values(state.inventory).some((n) => n > 0) && !state.ships.some((s) => Object.keys(s.equip).length)) {
+    dormant['refit'] = 'Opens properly once you hold a module: fabricate one (refinery) or earn one from contracts.';
+  }
+  if (!MISSIONS.some((m) => state.missions[m.id]?.phase === 'completed')) {
+    dormant['ledger'] = 'Fills in once you settle your first contract: standing with each faction, every credit in and out.';
+  }
+  const tab = (id: string, label: string, key: string, extra = ''): string => {
+    const why = dormant[id];
+    const fresh = !why && (id === 'refit' || id === 'ledger') && !ui.visited.includes(id);
+    return `<button data-act="drawer" data-v="${id}" class="${ui.drawer === id ? 'on' : ''}${why ? ' dormant' : ''}" aria-pressed="${ui.drawer === id}" title="${label} (${key})${why ? `. ${why}` : ''}">${icon(id, 24)}<span>${label}</span><kbd>${key}</kbd>${extra}${fresh && !extra ? '<i class="badge new" title="Newly useful">New</i>' : ''}</button>`;
+  };
   const unread = host.online().signedIn && ui.drawer !== 'shelf' ? host.social.unread : 0;
   const chatBadge = unread ? `<i class="badge" title="${unread} unread chat ${unread === 1 ? 'line' : 'lines'}">${unread > 99 ? '99+' : unread}</i>` : '';
   return `
@@ -615,7 +627,7 @@ export function renderInspector(host: Host, ui: UiState): string {
   const state = host.state();
   const ship = state.ships.find((s) => s.id === ui.selectedShip);
   const parts: string[] = [
-    `<button class="panel-fold" data-act="panel-toggle" data-v="inspector" aria-label="Fold the selection panel" title="Fold away">${icon('minimize', 16)}</button>`,
+    `<span class="panel-grip floating" data-drag="inspector" title="Drag to move this panel" aria-hidden="true">⠿</span><button class="panel-fold" data-act="panel-toggle" data-v="inspector" aria-label="Fold the selection panel" title="Fold away">${icon('minimize', 16)}</button>`,
   ];
 
   if (ship && ui.pending && ui.pending.shipId === ship.id) {

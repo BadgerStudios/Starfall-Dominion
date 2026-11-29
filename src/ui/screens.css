@@ -4519,3 +4519,39 @@ table.bids td.act { width: 1%; }
 .week-bar em.got b { color: var(--verdigris); }
 .week-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; max-width: 420px; }
 .week-list li { display: flex; justify-content: space-between; font-size: 14px; border-bottom: 1px solid var(--rule); padding: 3px 0; }
+
+/* Compare with what is fitted or owned. */
+.deltas { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0 2px; }
+.deltas small { color: var(--faint); font: 500 11.5px var(--ui); margin-right: 2px; }
+.delta { padding: 1px 7px; border-radius: 999px; font: 600 11.5px var(--ui); white-space: nowrap; }
+.delta.up { background: rgba(134, 201, 162, 0.14); color: var(--verdigris); }
+.delta.down { background: rgba(227, 113, 78, 0.14); color: var(--rust); }
+.delta.cost { background: rgba(201, 163, 92, 0.14); color: var(--brass-bright); }
+.delta.same { color: var(--dim); }
+
+/* The finder palette. */
+#finder:empty { display: none; }
+.finder { position: absolute; top: calc(var(--top) + 54px); left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); z-index: 30; background: var(--panel); border: 1px solid var(--rule-strong); border-top: 2px solid var(--brass); border-radius: 4px; box-shadow: var(--shadow); backdrop-filter: blur(16px); }
+.find-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--rule); color: var(--brass); }
+.find-head input { flex: 1; background: none; border: 0; color: var(--vellum); font: 16px var(--text); outline: none; }
+.find-list { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
+.find-row { display: flex; align-items: center; gap: 6px; border-radius: 3px; }
+.find-row.on { background: rgba(201, 163, 92, 0.12); }
+.find-go { flex: 1; display: flex; align-items: center; gap: 10px; padding: 8px; background: none; border: 0; color: var(--vellum); text-align: left; cursor: pointer; }
+.find-go svg { color: var(--brass); flex: none; }
+.find-go b { display: block; font: 600 14px var(--ui); }
+.find-go small { color: var(--dim); font: 12px var(--ui); }
+.find-empty { padding: 14px; color: var(--dim); }
+.find-foot { margin: 0; padding: 8px 12px 10px; border-top: 1px solid var(--rule); }
+
+/* Progressive reveal on the rail. */
+#rail > button.dormant { opacity: 0.42; }
+#rail > button.dormant:hover { opacity: 0.8; }
+.badge.new { background: var(--signal); color: var(--ink); font-size: 9.5px; letter-spacing: 0.04em; padding: 1px 5px; }
+/* Movable, widenable panels. */
+.panel-grip { cursor: grab; color: var(--faint); font-size: 16px; line-height: 1; padding: 2px 6px 2px 0; user-select: none; touch-action: none; }
+.panel-grip:hover { color: var(--brass-bright); }
+.panel-grip.floating { position: absolute; top: 8px; left: 8px; z-index: 3; padding: 4px; background: rgba(8, 12, 18, 0.7); border-radius: 3px; }
+#roster.dragging, #inspector.dragging { opacity: 0.9; cursor: grabbing; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7); }
+@media (min-width: 901px) { #roster, #inspector { resize: horizontal; min-width: 280px; max-width: 640px; } }
+@media (max-width: 900px) { .panel-grip { display: none; } }

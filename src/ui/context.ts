@@ -164,6 +164,7 @@ function spaceItems(state: GameState, ui: UiState, point: Point): string[] {
     );
     if (movers.some((s) => s.job.kind === 'travelling')) out.push(item('queue-point', 'Add to course', at, 'After the current leg · Shift-tap'));
   }
+  out.push(item('bookmark-add', 'Bookmark this spot', at, 'Find it again with G', 'aside'));
   out.push(item('focus-point', 'Centre camera here', at, '', 'aside'));
   return out;
 }
