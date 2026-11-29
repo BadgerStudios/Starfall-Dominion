@@ -35,6 +35,10 @@ const QUALITY_KEY = 'starfall-dominion.quality';
 const SESSION_KEY = 'starfall-dominion.session';
 /** Seconds between state refreshes from the server while idle. */
 const POLL_SECONDS = 10;
+/** Inside the Android or desktop shell the page is local, so the API lives on the public server. */
+const IN_APP_SHELL = 'Capacitor' in window || /electron/i.test(navigator.userAgent);
+const API_BASE = IN_APP_SHELL ? 'https://starfall.badgerstudios.net/' : './';
+export { IN_APP_SHELL };
 
 function loadGame(): GameState | null {
   try {
@@ -106,7 +110,7 @@ function boot(): void {
   const isOnline = (): boolean => net.token !== '';
 
   const api = async (path: string, body?: unknown, token = net.token): Promise<{ status: number; data: Record<string, unknown> }> => {
-    const res = await fetch(path, {
+    const res = await fetch(API_BASE + path.replace(/^\.\//, ''), {
       method: body === undefined ? 'GET' : 'POST',
       headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -327,7 +331,7 @@ function boot(): void {
   installAsApp();
 
   // Online play is offered only when this page is served by a game server.
-  if (window.location.protocol.startsWith('http')) {
+  if (window.location.protocol.startsWith('http') || IN_APP_SHELL) {
     api('./health', undefined, '')
       .then(({ status, data }) => {
         net.available = status === 200 && data['ok'] === true;

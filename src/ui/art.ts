@@ -41,6 +41,8 @@ export function setArtQuality(quality: 'performance' | 'high' | 'ultra'): void {
 
 /** Screens wide enough, in device pixels, to show the 4K copies at a gain. */
 function wantsFull(): boolean {
+  // The app shells ship only the 1080 copies.
+  if ('Capacitor' in window) return false;
   return full || window.innerWidth * (window.devicePixelRatio || 1) >= 2400;
 }
 
