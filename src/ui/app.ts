@@ -8,6 +8,8 @@ import {
   MISSION_BY_ID,
   MODULE_BY_ID,
   NODE_BY_ID,
+  QUIETUS_CLOSE,
+  RECLAMATION_BY_NODE,
   SCENES,
   SCENE_BY_ID,
   STATION_MODULE_BY_KEY,
@@ -515,6 +517,44 @@ export class Ui {
           this.toast(`Hostile force at ${nodeName(e.node)}, strength ${e.strength}.`, 'warn');
           play('alert');
           break;
+        case 'incursion_began':
+          this.toast(`Incursion: ${e.name} hold ${nodeName(e.node)}, strength ${e.strength}. Mining and work there stop until they are broken or leave.`, 'warn');
+          play('alert');
+          break;
+        case 'incursion_ended':
+          this.toast(`${e.name} drift off from ${nodeName(e.node)}. The site is open again.`, 'info');
+          break;
+        case 'resources_bought':
+          this.toast(`Bought ${num(e.amount)} ${e.resource} for ${num(e.credits)} credits.`, 'info');
+          play('confirm');
+          break;
+        case 'reclaim_started':
+          this.toast(`${nodeName(e.node)}: crews land for reclamation stage ${e.stage}.`, 'good');
+          play('confirm');
+          break;
+        case 'reclaimed': {
+          const site = RECLAMATION_BY_NODE[e.node];
+          if (!site) break;
+          if (e.stage < 3) {
+            this.toast(`${nodeName(e.node)}: reclamation stage ${e.stage} complete.`, 'good');
+            play('good');
+            break;
+          }
+          this.queue.push({
+            kind: 'modal',
+            spec: {
+              art: { group: 'locations', id: e.node },
+              kicker: site.capstone ? 'The Shelf is reclaimed' : 'Outpost opened',
+              title: site.outpost,
+              body: site.capstone
+                ? QUIETUS_CLOSE.map((line) => `<p>${esc(line)}</p>`).join('') + `<p class="fine">${esc(site.perk)}</p>`
+                : `<p>${esc(site.stages[2].text)}</p><h4>Permanent</h4><p>${esc(site.perk)}</p>`,
+              dismiss: 'Continue',
+            },
+          });
+          play('good');
+          break;
+        }
         case 'ship_built': {
           const ship = state.ships.find((s) => s.id === e.shipId);
           this.toast(`${HULL_BY_ID[e.hullId]?.className ?? 'Hull'} commissioned${ship ? ` as ${ship.name}` : ''}.`, 'good');
@@ -1097,6 +1137,12 @@ export class Ui {
         break;
       case 'sell':
         this.send({ type: 'sell', resource: v as ResourceId, amount: Number(target.dataset['n'] ?? 0) });
+        break;
+      case 'buy':
+        this.send({ type: 'buy', resource: v as ResourceId, amount: Number(target.dataset['n'] ?? 0) });
+        break;
+      case 'reclaim':
+        this.send({ type: 'reclaim', node: v });
         break;
       case 'craft':
         this.send({ type: 'craft_parts', count: Number(v) });

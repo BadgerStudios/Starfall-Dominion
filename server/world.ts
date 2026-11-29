@@ -11,7 +11,7 @@
  * the whole thing runs inside a test with simulated time.
  */
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { HULL_BY_ID, MISSION_BY_ID, MODULE_BY_ID, NODE_BY_ID, STATION_MODULE_BY_KEY, WRECK_BY_ID } from '../src/content';
+import { HULL_BY_ID, MISSION_BY_ID, MODULE_BY_ID, NODE_BY_ID, RECLAMATION_BY_NODE, STATION_MODULE_BY_KEY, WRECK_BY_ID } from '../src/content';
 import { advance, createGame, dispatch, migrate } from '../src/sim/engine';
 import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
@@ -140,10 +140,13 @@ export function sanitizeCommand(raw: unknown): Command | null {
     case 'accept_mission':
     case 'claim_mission':
       return isId(c['missionId'], MISSION_BY_ID) ? { type: c['type'], missionId: c['missionId'] } : null;
-    case 'sell': {
+    case 'sell':
+    case 'buy': {
       const resource = RESOURCES.find((r) => r === c['resource']);
-      return resource && isInt(c['amount']) && c['amount'] > 0 ? { type: 'sell', resource, amount: c['amount'] } : null;
+      return resource && isInt(c['amount']) && c['amount'] > 0 ? { type: c['type'], resource, amount: c['amount'] } : null;
     }
+    case 'reclaim':
+      return isId(c['node'], RECLAMATION_BY_NODE) ? { type: 'reclaim', node: c['node'] } : null;
     case 'fabricate':
       return isId(c['moduleId'], MODULE_BY_ID) ? { type: 'fabricate', moduleId: c['moduleId'] } : null;
     case 'start_activity':

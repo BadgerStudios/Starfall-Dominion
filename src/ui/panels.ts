@@ -4,6 +4,7 @@ import { storageCap, stationPower } from '../sim/ledger';
 import {
   MINE_INTERVAL_SECONDS,
   XP_PER_LEVEL,
+  activeIncursions,
   activityBlockers,
   FORMATION_DEFS,
   bestFormation,
@@ -640,14 +641,24 @@ export function renderHint(host: Host): string {
     return `<b>${esc(active.name)}</b><span>${esc(text)}</span>${where ? `<button data-act="focus-node" data-v="${where}">Show</button>` : ''}`;
   }
 
+  const incursion = activeIncursions(state)[0];
+  if (incursion) {
+    const left = (incursion.force.until ?? state.time) - state.time;
+    return `<b>Incursion at ${esc(nodeName(incursion.node))}</b><span>${esc(incursion.force.name)}, strength ${incursion.force.strength}. The site is closed; they leave in ${duration(left)} if unanswered.</span>
+      <button data-act="focus-node" data-v="${incursion.node}">Show</button>`;
+  }
   const open = MISSIONS.find((m) => state.missions[m.id]?.phase === 'available');
   if (open) {
     return `<b>Contract available</b><span>${esc(open.name)} is waiting at Tallow.</span>
       <button data-act="drawer" data-v="contracts">Open contracts</button>`;
   }
-  if (state.flags.includes('chapter_3_complete')) {
-    return `<b>The ledger is settled</b><span>The story is complete. The Shelf, your fleet and ${ACTIVITIES.length} activities remain.</span>
+  if (state.flags.includes('shelf_reclaimed')) {
+    return `<b>The Shelf is whole</b><span>Every derelict is a working outpost. Incursions and ${ACTIVITIES.length} activities remain.</span>
       <button data-act="drawer" data-v="activities">Activities</button>`;
+  }
+  if (state.flags.includes('chapter_3_complete')) {
+    return `<b>The ledger is settled</b><span>The story is complete. The derelicts can now be reclaimed as outposts (Station, Reclamation).</span>
+      <button data-act="drawer" data-v="station">Station</button>`;
   }
   const locked = MISSIONS.filter((m) => m.type === 'main').find((m) => state.missions[m.id]?.phase === 'locked');
   if (locked?.stationPrereq) {
