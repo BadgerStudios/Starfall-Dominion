@@ -29,6 +29,11 @@ LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_resource_l
 
 GAME_TO_BLENDER = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 
+# Load rules for this shared PC: Cycles on the CPU with this many threads, and no export or render
+# starts while less than MIN_FREE_GB of RAM is free (the guard waits up to 5 minutes, then aborts).
+THREADS = 6
+MIN_FREE_GB = 6.0
+
 
 def g2b(v):
     """Game coords -> Blender coords."""
@@ -74,16 +79,16 @@ def log(msg):
 
 
 def guard(step):
-    """Before a heavy step: need >= 4 GB free RAM; wait up to 5 minutes, else abort."""
+    """Before a heavy step: need >= MIN_FREE_GB free RAM; wait up to 5 minutes, else abort."""
     t0 = time.time()
     while True:
         ram = free_ram_gb()
         cpu = cpu_load()
         log(f"guard[{step}] free_ram={ram:.1f}GB cpu={cpu:.0f}%")
-        if ram >= 4.0:
+        if ram >= MIN_FREE_GB:
             return
         if time.time() - t0 > 300:
-            log(f"ABORT: free RAM stayed below 4 GB for 5 minutes before {step}")
+            log(f"ABORT: free RAM stayed below {MIN_FREE_GB:g} GB for 5 minutes before {step}")
             sys.exit(3)
         time.sleep(20)
 
@@ -329,7 +334,9 @@ FINISH = {
     "rare":      dict(grime=0.18, variance=0.025, patches=0.02, chips=0.15, coat=0.0, streaks=0.3),
     "epic":      dict(grime=0.1, variance=0.03, patches=0.0, chips=0.06, coat=0.15, streaks=0.2),
     "legendary": dict(grime=0.02, variance=0.025, patches=0.0, chips=0.0, coat=0.35, streaks=0.0),
-    "ultra":     dict(grime=0.03, variance=0.03, patches=0.0, chips=0.0, coat=0.8, streaks=0.0),
+    # ultra: the coat used to be 0.8, which turned the dark red lacquer grey under a strong key light.
+    # A lighter coat over a brighter, more saturated red keeps the hue readable at any size.
+    "ultra":     dict(grime=0.03, variance=0.03, patches=0.0, chips=0.0, coat=0.3, streaks=0.0),
 }
 
 MANUFACTURER = {
@@ -355,7 +362,8 @@ class Look:
         patch_cols = [srgb(c) for c in patch_cols] if patch_cols else             [srgb("#ddd5c1"), srgb("#cfc8b6"), srgb("#c4b796"), srgb("#e8e2d4")]
         chip = srgb("#3a3d40")
         if rarity == "ultra":
-            paint, accent, metal = "#2e0d10", "#5c161a", "#2a2224"
+            # oxide-red lacquer: bright enough that diffuse red beats the specular wash
+            paint, accent, metal = "#8e151c", "#5a0e14", "#332426"
         pa = L.albedo(srgb(paint), seed + 1, f["variance"], f["grime"], f["patches"], patch_cols, f["chips"],
                       chip, f["streaks"])
         small = tex // 2
@@ -368,7 +376,7 @@ class Look:
         nrm2 = make_image(f"nrm2_{seed}", L2.normal_pixels(2.5), "Non-Color")
         d = density
         rough_paint = {"common": 0.62, "uncommon": 0.55, "rare": 0.5, "epic": 0.45, "legendary": 0.38,
-                       "ultra": 0.3}[rarity]
+                       "ultra": 0.4}[rarity]
         self.paint = make_mat("paint", srgb(paint), 0.08, rough_paint, make_image(f"paint_{seed}", pa), nrm, 0.6,
                               coat=f["coat"], uv_scale=d)
         self.accent = make_mat("accent", srgb(accent), 0.25, rough_paint, make_image(f"accent_{seed}", ac), nrm2,
@@ -378,8 +386,13 @@ class Look:
         self.dark = make_mat("dark", srgb("#222a32"), 0.5, 0.5, uv_scale=d)
         if trim is None:
             trim = {"common": ("#9a7f4c", 0.55), "uncommon": ("#b08f55", 0.45), "rare": ("#c9a35c", 0.38),
-                    "epic": ("#c9a35c", 0.3), "legendary": ("#e6bb5e", 0.18), "ultra": ("#c42a22", 0.3)}[rarity]
-        self.trim = make_mat("trim", srgb(trim[0]), 1.0, trim[1], coat=f["coat"] * 0.5)
+                    "epic": ("#c9a35c", 0.3), "legendary": ("#e6bb5e", 0.18), "ultra": ("#d8322a", 0.28)}[rarity]
+        if rarity == "ultra":
+            # red trim glows faintly so it stays red in direct key light and in the game's unlit shadows
+            self.trim = make_mat("trim", srgb(trim[0]), 1.0, trim[1], coat=f["coat"] * 0.5, emit=srgb("#ff2d1c"),
+                                 estrength=1.6)
+        else:
+            self.trim = make_mat("trim", srgb(trim[0]), 1.0, trim[1], coat=f["coat"] * 0.5)
         self.hazard = make_mat("hazard", (0.8, 0.6, 0.2), 0.1, 0.6, make_image(f"hazard_{seed}", hazard_pixels()),
                                uv_scale=d * 6)
         win = make_image(f"window_{seed}", window_pixels(seed=seed))
@@ -397,6 +410,8 @@ class Look:
         self.light_white = make_mat("light_white", (1, 1, 1), 0.0, 0.4, emit=(1, 1, 1), estrength=10.0)
         self.light_gold = make_mat("light_gold", srgb("#ecca86"), 0.0, 0.4, emit=srgb("#ffd890"), estrength=6.0)
         self.light_cyan_soft = make_mat("light_cyan", srgb("#6fd6e6"), 0.0, 0.4, emit=srgb("#6fd6e6"), estrength=5.0)
+        # dim red trim strips / glow rings (ultra lacquer, Syndic hulls); a glow line, not a beacon
+        self.light_red_soft = make_mat("light_red_soft", srgb("#8a1c16"), 0.0, 0.4, emit=srgb("#ff3a1a"), estrength=2.0)
 
 
 # ---------------------------------------------------------------- geometry
@@ -715,31 +730,33 @@ class Kit:
     def windows(self, size, pos, rot=(0, 0, 0), mirror=False, part="hull"):
         self.box(self.L.window, size, pos, rot, mirror=mirror, part=part)
 
-    def engine(self, r, pos, length=None, mirror=False, style="bell", collar_mat=None, part_suffix=""):
-        """Engine bell exhausting toward -Z, throat at pos (z), exit at z - length."""
+    def engine(self, r, pos, length=None, mirror=False, style="bell", collar_mat=None, part_suffix="", segs=20):
+        """Engine bell exhausting toward -Z, throat at pos (z), exit at z - length. `segs` sets the bell
+        resolution (20 for hulls; hostiles use fewer to stay inside their budget)."""
         L = self.L
         length = length or r * 1.5
         x, y, z = pos
         hp = "hull" + part_suffix
         ep = "engine" + part_suffix
         cm = collar_mat or L.trim
+        s16 = max(8, segs * 4 // 5)
         # thrust mount / collar
-        self.cyl(L.metal, r * 0.72, r * 0.9, r * 0.5, (x, y, z + r * 0.2), segs=16, mirror=mirror, part=hp)
-        self.cyl(cm, r * 0.92, r * 0.92, r * 0.12, (x, y, z - r * 0.02), segs=20, mirror=mirror, part=hp)
+        self.cyl(L.metal, r * 0.72, r * 0.9, r * 0.5, (x, y, z + r * 0.2), segs=s16, mirror=mirror, part=hp)
+        self.cyl(cm, r * 0.92, r * 0.92, r * 0.12, (x, y, z - r * 0.02), segs=segs, mirror=mirror, part=hp)
         # bell shell (outer + inner wall)
         prof = [(r * 0.58, -0.05 * length), (r * 0.66, -0.3 * length), (r * 0.82, -0.62 * length),
                 (r * 1.0, -length), (r * 0.94, -length), (r * 0.78, -0.64 * length), (r * 0.6, -0.33 * length),
                 (r * 0.5, -0.08 * length)]
         self.lathe(L.dark if style == "bell" else L.metal, [(a, z + t) for a, t in prof], (x, 0, 0),
-                   segs=20, mirror=mirror, part=hp, matrix=Matrix.Translation((x, y, 0)))
+                   segs=segs, mirror=mirror, part=hp, matrix=Matrix.Translation((x, y, 0)))
         # reinforcing rings on the bell
         for t, rr in ((-0.45, 0.72), (-0.8, 0.9)):
-            self.cyl(L.metal, r * rr + r * 0.03, r * rr + r * 0.03, r * 0.07, (x, y, z + t * length), segs=20,
+            self.cyl(L.metal, r * rr + r * 0.03, r * rr + r * 0.03, r * 0.07, (x, y, z + t * length), segs=segs,
                      mirror=mirror, part=hp)
         # glowing throat + inner wall
         glow = [(0, -0.1 * length), (r * 0.48, -0.1 * length), (r * 0.57, -0.34 * length),
                 (r * 0.74, -0.64 * length), (r * 0.88, -0.93 * length)]
-        self.lathe(L.engine, [(a, z + t) for a, t in glow], segs=20, mirror=mirror, part=ep,
+        self.lathe(L.engine, [(a, z + t) for a, t in glow], segs=segs, mirror=mirror, part=ep,
                    matrix=Matrix.Translation((x, y, 0)))
         # gimbal actuators
         for a in (0.6, 2.2, 3.8, 5.3):
@@ -838,25 +855,28 @@ class Kit:
                  mirror=mirror)
 
     def turret(self, r, pos, barrels=2, blen=None, mat=None, brl=None, part="hull", mirror=False, yaw=0.0,
-               bmat=None):
+               bmat=None, segs=None):
+        """Turret on a ring base; `yaw` turns the whole mount (mantlet and barrels) about the pivot."""
         L = self.L
         mat = mat or L.accent
         blen = blen or r * 3.2
-        x, y, z = pos
-        self.cyl(L.metal, r * 1.15, r * 1.2, r * 0.25, (x, y + r * 0.12, z), segs=16, axis="y", part=part,
-                 mirror=mirror)
+        M = _mtx(pos, (0, yaw, 0))
+        bs = 16 if segs is None else segs
+        self.cyl(L.metal, r * 1.15, r * 1.2, r * 0.25, matrix=M @ _mtx((0, r * 0.12, 0)), segs=bs, axis="y",
+                 part=part, mirror=mirror)
         self.lathe(mat, [(r * 1.0, 0), (r * 0.98, r * 0.45), (r * 0.7, r * 0.75), (0, r * 0.78)],
-                   matrix=_mtx((x, y + r * 0.22, z), (-math.pi / 2, 0, yaw)), segs=12, part=part, mirror=mirror)
+                   matrix=M @ _mtx((0, r * 0.22, 0), (-math.pi / 2, 0, 0)), segs=max(8, bs * 3 // 4), part=part,
+                   mirror=mirror)
         # mantlet
-        self.box(mat, (r * 1.1, r * 0.55, r * 0.6), (x, y + r * 0.6, z + r * 0.55), (0, yaw, 0), bevel=r * 0.08,
+        self.box(mat, (r * 1.1, r * 0.55, r * 0.6), matrix=M @ _mtx((0, r * 0.6, r * 0.55)), bevel=r * 0.08,
                  part=part, mirror=mirror)
         sp = r * 0.32
         for i in range(barrels):
-            bx = x + (i - (barrels - 1) / 2) * sp
-            self.cyl(bmat or L.metal, r * 0.11, r * 0.11, blen, (bx, y + r * 0.62, z + r * 0.6 + blen / 2),
+            bx = (i - (barrels - 1) / 2) * sp
+            self.cyl(bmat or L.metal, r * 0.11, r * 0.11, blen, matrix=M @ _mtx((bx, r * 0.62, r * 0.6 + blen / 2)),
                      segs=8, part=part, mirror=mirror)
-            self.cyl(L.dark, r * 0.15, r * 0.15, r * 0.35, (bx, y + r * 0.62, z + r * 0.6 + blen - r * 0.2),
-                     segs=8, part=part, mirror=mirror)
+            self.cyl(L.dark, r * 0.15, r * 0.15, r * 0.35,
+                     matrix=M @ _mtx((bx, r * 0.62, r * 0.6 + blen - r * 0.2)), segs=8, part=part, mirror=mirror)
 
     def hazard_strip(self, size, pos, rot=(0, 0, 0), mirror=False, part="hull"):
         self.box(self.L.hazard, size, pos, rot, mirror=mirror, part=part)
@@ -864,8 +884,14 @@ class Kit:
 
 # ------------------------------------------------------------ finalize
 
-def finalize(kit, sharp_deg=32.0):
-    """Create Blender objects from the kit's parts. Returns list of objects (incl. empties)."""
+def finalize(kit, sharp_deg=50.0, weighted=True):
+    """Create Blender objects from the kit's parts. Returns list of objects (incl. empties).
+
+    Edges sharper than `sharp_deg` are marked sharp; the rest (including the single-segment 45-degree
+    chamfers of box/slab/loft) are shaded smooth. A Weighted Normal modifier (face-area weighted, keeps
+    sharp edges) then lets the large flat plates keep their normal while the narrow chamfer faces take
+    the gradient, so chamfers read as soft bevels instead of dark facets. The modifier is applied by
+    the glTF exporter (export_apply) and by Cycles, so the exported normals already include it."""
     objs = {}
     out = []
     for name, part in kit.parts.items():
@@ -912,6 +938,15 @@ def finalize(kit, sharp_deg=32.0):
         me.transform(GAME_TO_BLENDER)
         ob = bpy.data.objects.new(name, me)
         bpy.context.scene.collection.objects.link(ob)
+        if weighted:
+            try:
+                wn = ob.modifiers.new("weighted_normal", "WEIGHTED_NORMAL")
+                wn.mode = "FACE_AREA"
+                wn.weight = 80
+                wn.keep_sharp = True
+                wn.thresh = 0.01
+            except Exception as ex:  # noqa
+                print("weighted normal modifier unavailable:", ex)
         objs[name] = ob
         out.append(ob)
     for name, part in kit.parts.items():
@@ -978,7 +1013,7 @@ def setup_cycles(res=(3840, 2160), samples=96):
         print("prefs", ex)
     sc.cycles.device = "CPU"
     sc.render.threads_mode = "FIXED"
-    sc.render.threads = 8
+    sc.render.threads = THREADS
     sc.cycles.samples = samples
     sc.cycles.use_adaptive_sampling = True
     sc.cycles.use_denoising = True

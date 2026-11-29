@@ -1,7 +1,7 @@
 """
 Player hulls for Starfall: Dominion.
 
-    blender -b -t 8 --python art/blender/hulls.py -- [--only HULL-TERN,HULL-DRAY] [--render none|preview|final]
+    blender -b -t 6 --python art/blender/hulls.py -- [--only HULL-TERN,HULL-DRAY] [--render none|preview|final]
             [--out <dir for previews>] [--samples N] [--noexport]
 
 Each hull is built in GAME coordinates (bow +Z, up +Y, ~1 unit long, as
@@ -407,6 +407,22 @@ def build_ember(k):
         p0 = Vector((math.sin(a) * 0.03, 0.08, 0.14))
         p1 = Vector((math.sin(a) * 0.05, 0.12 - abs(a) * 0.04, 0.2))
         k.rod(L.trim, p0, p1, 0.004, 5, r2=0.0008)
+    # red emissive trim lines (light_red, in the `light` node) so the hull reads red under any key light
+    R = L.light_red_soft
+    flank = [(0.034, 0.012, 0.44), (0.064, 0.02, 0.16), (0.082, 0.022, -0.2), (0.08, 0.02, -0.37)]
+    for p0, p1 in zip(flank, flank[1:]):
+        k.beam(R, p0, p1, 0.004, 0.004, part="light", mirror=True)
+    edge = [(0.046, 0.0085, 0.12), (0.106, 0.0085, -0.08), (0.226, 0.0085, -0.33)]
+    for p0, p1 in zip(edge, edge[1:]):
+        k.beam(R, p0, p1, 0.003, 0.003, part="light", mirror=True)
+    k.beam(R, (0.028, 0.071, 0.17), (0.028, 0.075, -0.01), 0.003, 0.003, part="light", mirror=True)
+    k.beam(R, (0.028, 0.0755, -0.11), (0.028, 0.0755, -0.23), 0.003, 0.003, part="light", mirror=True)
+    k.beam(R, (0.0605, 0.0, 0.3), (0.0445, 0.0, 0.6), 0.003, 0.005, part="light", mirror=True)
+    k.box(R, (0.011, 0.004, 0.1), (0.1446, 0.1322, -0.3224), rot=(-0.3, 0, -0.35), part="light", mirror=True)
+    for (x, y, z, r) in ((0.08, 0.005, -0.39, 0.062), (0.0, 0.035, -0.37, 0.035)):
+        k.torus(R, r * 0.95, r * 0.03, (x, y, z + r * 0.08), seg=24, segr=6, part="light", mirror=x > 0)
+    for z in (0.4, 0.5, 0.58):
+        k.torus(L.light_red, 0.04 - (z - 0.4) * 0.08, 0.0015, (0, 0, z + 0.0045), seg=20, segr=4, part="light")
 
 
 # =================================================================== TENDER
@@ -506,92 +522,162 @@ def build_asphodel(k):
 
 # ================================================================== FRIGATE
 
-def build_frigate(k, siege=False):
+def frigate_tower(k, z0, z1, hw, top, tall, dish_x=-0.035):
+    """Bridge tower shared by the frigates: base, bridge deck with windows, sensor mast, dish, antenna."""
     L = k.L
-    g = 1.12 if siege else 1.0   # bulk factor
-    k.loft(L.paint, [(0.63, 0.008, 0.012, -0.01, 0.5), (0.52, 0.04 * g, 0.04, -0.035, 0.5), (0.2, 0.085 * g, 0.06, -0.06, 0.45),
-                     (-0.1, 0.11 * g, 0.065, -0.065, 0.45), (-0.3, 0.13 * g, 0.07, -0.07, 0.45),
-                     (-0.5, 0.13 * g, 0.068, -0.068, 0.45), (-0.56, 0.1 * g, 0.06, -0.06, 0.45)])
-    k.loft(L.accent, [(0.5, 0.044 * g, -0.012, -0.04, 0.5), (0.2, 0.09 * g, -0.012, -0.066, 0.45),
-                      (-0.1, 0.115 * g, -0.012, -0.07, 0.45), (-0.5, 0.135 * g, -0.012, -0.074, 0.45)])
-    k.slab(L.paint, [(0.08 * g, 0.05), (0.21 * g, -0.27), (0.215 * g, -0.47), (0.18 * g, -0.5), (0.1 * g, -0.5)],
-           0.05, y=-0.01, bevel=0.006)
-    k.slab(L.accent, [(0.09 * g, 0.0), (0.2 * g, -0.27), (0.205 * g, -0.46), (0.1 * g, -0.46)], 0.012, y=0.019,
-           bevel=0.003)
-    k.beam(L.trim, (0.082 * g, 0.016, 0.05), (0.212 * g, 0.016, -0.27), 0.006, 0.008, mirror=True)
-    for i in range(6):
-        z = 0.3 - i * 0.12
-        hw = 0.06 + (0.3 - z) * 0.075
-        k.box(L.paint if i % 2 else L.accent, (0.012, 0.06, 0.1), (min(hw, 0.13) * g + 0.006, 0.0, z),
-              bevel=0.003, mirror=True)
-    k.loft(L.metal, [(0.44, 0.03, 0.06, 0.04, 0.5), (0.3, 0.05, 0.095, 0.04, 0.5), (-0.1, 0.07, 0.11, 0.04, 0.5),
-                     (-0.3, 0.13, 0.11, 0.04, 0.5), (-0.46, 0.13, 0.1, 0.04, 0.5), (-0.5, 0.1, 0.09, 0.04, 0.5)])
-    k.loft(L.paint, [(-0.07, 0.04, 0.12, 0.1, 0.4), (-0.09, 0.05, 0.2, 0.1, 0.4), (-0.24, 0.05, 0.21, 0.1, 0.4),
-                     (-0.26, 0.04, 0.19, 0.1, 0.4)])
-    k.loft(L.paint, [(-0.1, 0.06, 0.21, 0.19, 0.4), (-0.115, 0.065, 0.235, 0.19, 0.4), (-0.2, 0.06, 0.235, 0.19, 0.4)])
-    k.box(L.window, (0.11, 0.008, 0.004), (0, 0.213, -0.103), rot=(-0.3, 0, 0))
-    k.windows((0.004, 0.008, 0.08), (0.0655, 0.215, -0.15), mirror=True)
-    k.box(L.metal, (0.06, 0.03, 0.1), (0, 0.25, -0.17), bevel=0.006)
-    k.windows((0.004, 0.012, 0.4), (0.088 * g, 0.03, 0.16), mirror=True)
-    deck_greebles(k, -0.3, -0.48, 0.065, 0.11, 61, 12, 0.012, w=0.05, mirror=True)
-    deck_greebles(k, 0.3, 0.05, 0, 0.1, 62, 10, 0.01, w=0.03)
-    side_greebles(k, -0.5, -0.1, 0.13 * g, 0.03, 63, 10, 0.008, ev=0.025)
-    k.truss(L.metal, (0.02, 0.265, -0.2), (0.02, 0.38, -0.2), 0.012, 0.0018)
-    k.light("white", (0.02, 0.39, -0.2), 0.006, housing=False)
-    antenna(k, (-0.03, 0.25, -0.2), (-0.035, 0.33, -0.22))
-    k.dish(L.paint, 0.03, (-0.035, 0.24, -0.12), aim=(-0.3, 1, 0.8), depth=0.3, segs=14, rings=3, feed=False)
-    sr = 0.03 if not siege else 0.04
-    sz0, sz1 = (0.0, 0.74) if not siege else (-0.05, 0.82)
-    y = -0.085 if not siege else -0.095
-    k.cyl(L.dark, sr * 0.85, sr, sz1 - sz0, (0, y, (sz0 + sz1) / 2), segs=16)
-    k.beam(L.metal, (0, y + sr * 0.6, sz0), (0, y + sr * 0.6, sz1 - 0.05), sr * 1.1, sr * 0.6, bevel=0.003)
-    n = 5 if not siege else 8
-    for i in range(n):
-        z = sz0 + 0.08 + i * (sz1 - sz0 - 0.14) / (n - 1)
-        k.cyl(L.trim if i % 2 == 0 else L.metal, sr * 1.3, sr * 1.3, 0.016, (0, y, z), segs=16, bevel=0.002)
-    k.cyl(L.metal, sr * 1.25, sr * 1.15, 0.04, (0, y, sz1), segs=16, bevel=0.003)
-    k.cyl(L.engine, sr * 0.6, sr * 0.6, 0.004, (0, y, sz1 + 0.02), segs=12, part="engine")
-    if siege:
-        for i in range(6):
-            k.torus(L.metal, sr * 1.55, 0.008, (0, y, 0.1 + i * 0.1), seg=20, segr=6)
-        k.box(L.metal, (0.05, 0.04, 0.3), (0.06, y + 0.01, 0.25), bevel=0.006, mirror=True)
-        for i in range(5):
-            k.cyl(L.trim, 0.008, 0.008, 0.03, (0.06, y - 0.012, 0.13 + i * 0.06), segs=8, axis="x", mirror=True)
-    k.turret(0.042 * g, (0, 0.095, 0.24), barrels=2 if not siege else 3, blen=0.17)
-    k.turret(0.034 * g, (0.1 * g, 0.105, -0.34), barrels=2, blen=0.12, mirror=True)
-    if siege:
-        k.turret(0.036, (0, 0.105, 0.08), barrels=2, blen=0.14)
-        for i in range(4):
-            for j in range(2):
-                k.box(L.metal, (0.022, 0.006, 0.022), (0.04 + j * 0.026, 0.108, -0.36 - i * 0.026), bevel=0.002,
-                      mirror=True)
-        k.hazard_strip((0.06, 0.004, 0.006), (0.053, 0.111, -0.335), mirror=True)
-        k.slab(L.metal, [(0.12, -0.12), (0.21 * g, -0.29), (0.21 * g, -0.42), (0.12, -0.42)], 0.012, y=0.03,
-               bevel=0.003)
-    k.box(L.accent, (0.01, 0.16, 0.16), (0.19 * g, 0.08, -0.42), rot=(-0.25, 0, -0.12), bevel=0.003, mirror=True)
-    k.box(L.trim, (0.012, 0.014, 0.15), (0.2 * g, 0.16, -0.44), rot=(-0.25, 0, -0.12), mirror=True)
-    k.box(L.metal, (0.05, 0.05, 0.22), (0.2 * g, -0.03, -0.2), bevel=0.006, mirror=True)
-    rcs(k, (0.06, 0.04, 0.45), 0.01)
-    rcs(k, (0.23 * g, 0.03, -0.47), 0.01)
-    k.box(L.metal, (0.3 * g, 0.1, 0.05), (0, 0.0, -0.55), bevel=0.008)
-    if not siege:
-        k.engine(0.066, (0.115, 0.0, -0.57), 0.085, mirror=True)
-        k.engine(0.05, (0.0, 0.05, -0.565), 0.065)
-    else:
-        k.engine(0.06, (0.075, 0.035, -0.57), 0.08, mirror=True)
-        k.engine(0.06, (0.075, -0.045, -0.57), 0.08, mirror=True)
-        k.engine(0.045, (0.2, 0.0, -0.56), 0.06, mirror=True)
-    k.light("nav", (0.23 * g, 0.0, -0.4), 0.004, mirror=True, housing=False)
-    k.light("work", (0.0, 0.13, -0.03), 0.004, housing=False)
-    k.flood((0.05, -0.05, 0.5), (0.2, -0.3, 1), 0.007, mirror=True)
+    zm = (z0 + z1) / 2
+    k.loft(L.paint, [(z0 + 0.02, hw * 0.8, 0.12, 0.1, 0.4), (z0, hw, top, 0.1, 0.4), (z1, hw, top + 0.01, 0.1, 0.4),
+                     (z1 - 0.02, hw * 0.8, top - 0.01, 0.1, 0.4)])
+    k.loft(L.paint, [(z0 - 0.01, hw * 1.2, top + 0.01, top - 0.01, 0.4), (z0 - 0.025, hw * 1.3, top + 0.035, top - 0.01, 0.4),
+                     (z1 + 0.04, hw * 1.2, top + 0.035, top - 0.01, 0.4)])
+    k.box(L.window, (hw * 2.2, 0.008, 0.004), (0, top + 0.013, z0 - 0.013), rot=(-0.3, 0, 0))
+    k.windows((0.004, 0.008, (z0 - z1) * 0.5), (hw * 1.3 + 0.0005, top + 0.015, zm), mirror=True)
+    k.box(L.metal, (hw * 1.2, 0.03, 0.1), (0, top + 0.05, zm), bevel=0.006)
+    k.truss(L.metal, (0.02, top + 0.065, zm), (0.02, top + 0.065 + tall, zm), 0.012, 0.0018)
+    k.light("white", (0.02, top + 0.075 + tall, zm), 0.006, housing=False)
+    antenna(k, (-0.03, top + 0.05, zm), (-0.035, top + 0.13, zm - 0.02))
+    k.dish(L.paint, 0.03, (dish_x, top + 0.04, z0 - 0.02), aim=(-0.3, 1, 0.8), depth=0.3, segs=14, rings=3, feed=False)
 
+
+# ---- SABLE: slim line frigate built around one very long spinal railgun -------------------------------
 
 def build_sable(k):
-    build_frigate(k)
+    L = k.L
+    g = 0.8
+    k.loft(L.paint, [(0.66, 0.006, 0.01, -0.008, 0.5), (0.55, 0.03, 0.036, -0.03, 0.5), (0.2, 0.07, 0.058, -0.055, 0.45),
+                     (-0.1, 0.09, 0.064, -0.062, 0.45), (-0.3, 0.1, 0.068, -0.066, 0.45),
+                     (-0.5, 0.1, 0.066, -0.064, 0.45), (-0.56, 0.08, 0.058, -0.056, 0.45)])
+    k.loft(L.accent, [(0.53, 0.034, -0.012, -0.034, 0.5), (0.2, 0.075, -0.012, -0.06, 0.45),
+                      (-0.1, 0.095, -0.012, -0.067, 0.45), (-0.5, 0.105, -0.012, -0.07, 0.45)])
+    # swept wings, thin
+    wing = [(0.07, 0.05), (0.19, -0.27), (0.195, -0.47), (0.16, -0.5), (0.08, -0.5)]
+    k.slab(L.paint, wing, 0.04, y=-0.01, bevel=0.006)
+    k.slab(L.accent, [(0.08, 0.0), (0.18, -0.27), (0.185, -0.46), (0.09, -0.46)], 0.012, y=0.016, bevel=0.003)
+    k.beam(L.trim, (0.072, 0.012, 0.05), (0.192, 0.012, -0.27), 0.006, 0.008, mirror=True)
+    for i in range(6):
+        z = 0.3 - i * 0.12
+        hw = 0.05 + (0.3 - z) * 0.07
+        k.box(L.paint if i % 2 else L.accent, (0.012, 0.055, 0.1), (min(hw, 0.1) + 0.006, 0.0, z), bevel=0.003,
+              mirror=True)
+    # dorsal spine and tower
+    k.loft(L.metal, [(0.44, 0.024, 0.055, 0.04, 0.5), (0.3, 0.04, 0.09, 0.04, 0.5), (-0.1, 0.055, 0.1, 0.04, 0.5),
+                     (-0.3, 0.1, 0.1, 0.04, 0.5), (-0.46, 0.1, 0.095, 0.04, 0.5), (-0.5, 0.08, 0.085, 0.04, 0.5)])
+    frigate_tower(k, -0.09, -0.24, 0.045, 0.2, 0.14)
+    k.windows((0.004, 0.012, 0.4), (0.088 * g + 0.004, 0.03, 0.16), mirror=True)
+    deck_greebles(k, -0.3, -0.48, 0.055, 0.1, 61, 12, 0.012, w=0.04, mirror=True)
+    deck_greebles(k, 0.3, 0.05, 0, 0.095, 62, 10, 0.01, w=0.03)
+    side_greebles(k, -0.5, -0.1, 0.1, 0.03, 63, 10, 0.008, ev=0.025)
+    # the spinal railgun: long dark barrel under the keel, two launch rails, trim rings, muzzle
+    sr = 0.028
+    y = -0.082
+    sz0, sz1 = -0.2, 0.9
+    k.cyl(L.dark, sr * 0.85, sr, sz1 - sz0, (0, y, (sz0 + sz1) / 2), segs=16)
+    k.beam(L.metal, (0, y + sr * 0.6, sz0), (0, y + sr * 0.6, 0.6), sr * 1.1, sr * 0.6, bevel=0.003)
+    k.box(L.metal, (0.09, 0.045, 0.22), (0, y + 0.01, -0.08), bevel=0.006)
+    k.hazard_strip((0.092, 0.006, 0.01), (0, y + 0.01, 0.02))
+    for i in range(7):
+        z = sz0 + 0.1 + i * (sz1 - sz0 - 0.2) / 6
+        k.cyl(L.trim if i % 2 == 0 else L.metal, sr * 1.3, sr * 1.3, 0.016, (0, y, z), segs=16, bevel=0.002)
+    for sgn in (1, -1):
+        k.beam(L.metal, (sgn * sr * 1.15, y, 0.1), (sgn * sr * 1.15, y, 0.82), 0.012, 0.02, bevel=0.002)
+        k.beam(L.light_cyan_soft, (sgn * sr * 1.15 + sgn * 0.007, y, 0.3), (sgn * sr * 1.15 + sgn * 0.007, y, 0.8),
+               0.002, 0.004, part="light")
+    k.cyl(L.metal, sr * 1.3, sr * 1.15, 0.05, (0, y, sz1), segs=16, bevel=0.003)
+    k.cyl(L.engine, sr * 0.6, sr * 0.6, 0.004, (0, y, sz1 + 0.025), segs=12, part="engine")
+    # turrets: one twin forward, twin wing turrets aft
+    k.turret(0.036, (0, 0.092, 0.26), barrels=2, blen=0.17)
+    k.turret(0.03, (0.085, 0.102, -0.34), barrels=2, blen=0.12, mirror=True)
+    # fins, pods, rcs
+    k.box(L.accent, (0.01, 0.16, 0.16), (0.16, 0.08, -0.42), rot=(-0.25, 0, -0.12), bevel=0.003, mirror=True)
+    k.box(L.trim, (0.012, 0.014, 0.15), (0.17, 0.16, -0.44), rot=(-0.25, 0, -0.12), mirror=True)
+    k.box(L.metal, (0.05, 0.05, 0.22), (0.17, -0.03, -0.2), bevel=0.006, mirror=True)
+    rcs(k, (0.045, 0.04, 0.5), 0.01)
+    rcs(k, (0.2, 0.03, -0.47), 0.01)
+    # drive: two main bells, one dorsal
+    k.box(L.metal, (0.24, 0.1, 0.05), (0, 0.0, -0.55), bevel=0.008)
+    k.engine(0.06, (0.09, 0.0, -0.57), 0.085, mirror=True)
+    k.engine(0.045, (0.0, 0.05, -0.565), 0.065)
+    k.light("nav", (0.2, 0.0, -0.4), 0.004, mirror=True, housing=False)
+    k.light("work", (0.0, 0.125, -0.03), 0.004, housing=False)
+    k.light("nav", (0.0, y - sr * 1.3, 0.3), 0.003, housing=False)
+    k.flood((0.04, -0.045, 0.5), (0.2, -0.3, 1), 0.007, mirror=True)
 
+
+# ---- GLAIVE: broad siege frigate, coil rings around the bow, big-bore centreline gun, lateral drive pods --
 
 def build_glaive(k):
-    build_frigate(k, siege=True)
+    L = k.L
+    secs = [(0.5, 0.06, 0.05, -0.05, 0.6), (0.42, 0.1, 0.055, -0.055, 0.5), (0.15, 0.15, 0.075, -0.075, 0.45),
+            (-0.1, 0.17, 0.08, -0.08, 0.45), (-0.35, 0.175, 0.08, -0.08, 0.45), (-0.5, 0.16, 0.075, -0.075, 0.45),
+            (-0.56, 0.12, 0.065, -0.065, 0.45)]
+    k.loft(L.paint, secs)
+    # pale accent belt on the lower half
+    k.loft(L.accent, [(0.42, 0.104, 0.0, -0.06, 0.45), (0.15, 0.155, 0.0, -0.08, 0.45),
+                      (-0.1, 0.175, 0.0, -0.085, 0.45), (-0.35, 0.18, 0.0, -0.085, 0.45), (-0.5, 0.164, 0.0, -0.08, 0.45)])
+    # thick layered flank armour
+    for i in range(6):
+        z = 0.1 - i * 0.11
+        hw = 0.15 + min(0.025, (0.15 - z) * 0.1)
+        k.box(L.paint, (0.016, 0.07, 0.09), (hw + 0.008, 0.03, z), bevel=0.004, mirror=True)
+        k.box(L.accent if i % 2 else L.paint, (0.012, 0.04, 0.07), (hw + 0.02, 0.035, z), bevel=0.002, mirror=True)
+        k.box(L.trim, (0.014, 0.006, 0.09), (hw + 0.012, 0.068, z), mirror=True)
+    # centreline siege gun: emerges from the blunt bow
+    sr = 0.05
+    k.cyl(L.dark, sr * 0.9, sr, 0.8, (0, 0, 0.4), segs=20)
+    for i in range(4):
+        z = 0.54 + i * 0.06
+        k.torus(L.metal, sr * 1.5, 0.011, (0, 0, z), seg=24, segr=6)
+        k.torus(L.trim, sr * 1.5, 0.004, (0, 0, z + 0.014), seg=24, segr=4)
+    for a in (PI / 4, 3 * PI / 4, 5 * PI / 4, 7 * PI / 4):
+        k.beam(L.metal, (math.cos(a) * sr * 1.5, math.sin(a) * sr * 1.5, 0.52), (math.cos(a) * sr * 1.5, math.sin(a) * sr * 1.5, 0.74),
+               0.012, 0.012, bevel=0.002)
+    k.cyl(L.metal, sr * 1.35, sr * 1.2, 0.06, (0, 0, 0.78), segs=20, bevel=0.004)
+    k.cyl(L.engine, sr * 0.7, sr * 0.7, 0.004, (0, 0, 0.81), segs=14, part="engine")
+    # coil rings around the forward hull (accelerator stages): metal ring, brass trim, soft cyan glow, struts
+    for z, R in ((0.36, 0.145), (0.26, 0.165), (0.16, 0.185)):
+        k.torus(L.metal, R, 0.014, (0, 0, z), seg=40, segr=8, scale_r=(1.0, 1.4))
+        k.torus(L.trim, R + 0.012, 0.004, (0, 0, z), seg=40, segr=5)
+        k.torus(L.light_cyan_soft, R - 0.0125, 0.0025, (0, 0, z), seg=40, segr=5, part="light")
+        for a in (PI / 4, 3 * PI / 4, 5 * PI / 4, 7 * PI / 4):
+            k.box(L.metal, (0.08, 0.016, 0.02), (math.cos(a) * (R - 0.04), math.sin(a) * (R - 0.04), z), rot=(0, 0, a))
+    # dorsal spine, wide low tower
+    k.loft(L.metal, [(0.1, 0.04, 0.09, 0.05, 0.5), (0.0, 0.06, 0.1, 0.05, 0.5), (-0.3, 0.12, 0.105, 0.05, 0.5),
+                     (-0.48, 0.12, 0.1, 0.05, 0.5), (-0.52, 0.09, 0.09, 0.05, 0.5)])
+    frigate_tower(k, -0.14, -0.3, 0.065, 0.18, 0.1, dish_x=-0.05)
+    k.windows((0.004, 0.012, 0.3), (0.1705, 0.04, -0.05), mirror=True)
+    deck_greebles(k, -0.36, -0.5, 0.07, 0.105, 61, 12, 0.012, w=0.04, mirror=True)
+    deck_greebles(k, 0.1, -0.05, 0.09, 0.095, 62, 8, 0.01, w=0.03, mirror=True)
+    side_greebles(k, -0.5, -0.2, 0.17, 0.04, 63, 8, 0.008, ev=0.02)
+    # turrets: triple forward of the tower, twin pairs abeam and aft, siege missile cells
+    k.turret(0.05, (0, 0.1, 0.02), barrels=3, blen=0.18)
+    k.turret(0.036, (0.1, 0.105, -0.2), barrels=2, blen=0.13, mirror=True)
+    k.turret(0.034, (0.1, 0.105, -0.42), barrels=2, blen=0.12, mirror=True)
+    for i in range(4):
+        for j in range(3):
+            k.box(L.metal, (0.022, 0.008, 0.022), (0.03 + j * 0.026, 0.104, 0.3 - i * 0.026), bevel=0.002, mirror=True)
+    k.hazard_strip((0.09, 0.004, 0.006), (0.056, 0.106, 0.33), mirror=True)
+    # lateral drive pods on pylons
+    px, py = 0.27, -0.005
+    k.lathe(L.paint, [(0, 0.12), (0.04, 0.07), (0.062, 0.0), (0.066, -0.2), (0.066, -0.44), (0.058, -0.5), (0.05, -0.5)],
+            segs=20, mirror=True, matrix=Matrix.Translation((px, py, 0)))
+    for z in (-0.06, -0.22, -0.4):
+        k.cyl(L.trim, 0.068, 0.068, 0.012, (px, py, z), segs=20, mirror=True)
+    k.box(L.paint, (0.1, 0.034, 0.14), (0.205, 0.01, -0.3), bevel=0.005, mirror=True)
+    k.box(L.paint, (0.09, 0.028, 0.1), (0.205, 0.02, -0.06), bevel=0.005, mirror=True)
+    k.box(L.trim, (0.1, 0.004, 0.14), (0.205, 0.029, -0.3), mirror=True)
+    k.box(L.accent, (0.012, 0.09, 0.12), (px + 0.06, py + 0.03, -0.46), rot=(-0.2, 0, -0.1), bevel=0.003, mirror=True)
+    k.engine(0.058, (px, py, -0.5), 0.08, mirror=True)
+    k.light("nav", (px, py + 0.07, 0.0), 0.004, mirror=True, housing=False)
+    k.light("red", (px, py, 0.125), 0.004, mirror=True, housing=False)
+    # central drive and lights
+    k.box(L.metal, (0.3, 0.12, 0.05), (0, 0.0, -0.56), bevel=0.008)
+    k.engine(0.06, (0.08, 0.0, -0.58), 0.08, mirror=True)
+    rcs(k, (0.08, 0.055, 0.42), 0.011)
+    rcs(k, (0.17, 0.06, -0.48), 0.011)
+    k.light("work", (0.0, 0.135, -0.03), 0.004, housing=False)
+    k.light("work", (0.0, 0.11, 0.2), 0.004, housing=False)
+    k.light("nav", (0.186, 0.05, -0.3), 0.004, mirror=True, housing=False)
+    k.flood((0.06, -0.06, 0.44), (0.2, -0.3, 1), 0.007, mirror=True)
 
 
 BUILDERS = {"HULL-TERN": build_tern, "HULL-MATTOCK": build_mattock, "HULL-DRAY": build_dray,
@@ -599,11 +685,17 @@ BUILDERS = {"HULL-TERN": build_tern, "HULL-MATTOCK": build_mattock, "HULL-DRAY":
             "HULL-GLAIVE": build_glaive, "HULL-ASPHODEL": build_asphodel, "HULL-EMBER": build_ember}
 
 
+# Per-hull plate tones (art-bible palette). The Glaive wears ink-slate plates with a vellum belt so it
+# cannot be mistaken for the vellum-plated Sable at thumbnail size.
+LOOK_OVERRIDE = {
+    "HULL-GLAIVE": dict(paint="#303d49", accent="#d9d1bd"),
+}
+
+
 def build(hid):
     man, rar, sil, scale = HULLS[hid]
-    seed = abs(hash(hid)) % 1000 + 1
     seed = sum(ord(c) for c in hid)
-    look = S.Look(rar, man, seed=seed, density=0.5 * scale)
+    look = S.Look(rar, man, seed=seed, density=0.5 * scale, **LOOK_OVERRIDE.get(hid, {}))
     k = S.Kit(look)
     BUILDERS[hid](k)
     return k

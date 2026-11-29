@@ -1,7 +1,7 @@
 """
 Hostile craft: hostile-raider, hostile-sentry, hostile-gunline.
 
-    blender -b -t 8 --python art/blender/hostiles.py -- [--only hostile-raider] [--render none|preview]
+    blender -b -t 6 --python art/blender/hostiles.py -- [--only hostile-raider] [--render none|preview]
 
 Authored at ~1 unit and exported in WORLD units (kit.scale) so they drop in
 1:1 for the picket craft in src/render/systemView.ts ensurePickets() (a 4.6
@@ -134,46 +134,140 @@ def build_sentry(k):
 
 # ================================================================= gunline
 
-def build_gunline(k):
-    """Heavy armoured line ship: slab armour, three turrets, broad drive block."""
+HULL_SECS = [(0.6, 0.012, 0.02, -0.05), (0.5, 0.06, 0.05, -0.065), (0.3, 0.11, 0.075, -0.075),
+             (0.1, 0.13, 0.08, -0.08), (-0.3, 0.14, 0.08, -0.08), (-0.42, 0.12, 0.07, -0.07)]
+
+
+def hull_at(secs, z):
+    """(half-width, top, bottom) of a loft at z by linear interpolation of its sections."""
+    for (z0, w0, t0, b0), (z1, w1, t1, b1) in zip(secs, secs[1:]):
+        if z1 <= z <= z0:
+            f = (z0 - z) / (z0 - z1)
+            return w0 + (w1 - w0) * f, t0 + (t1 - t0) * f, b0 + (b1 - b0) * f
+    return secs[-1][1:] if z < secs[-1][0] else secs[0][1:]
+
+
+def pd_mount(k, pos, yaw=0.0, mirror=False):
+    """Point-defence gun: squat box housing on a ring, one short barrel. Cheap (~55 tris)."""
     L = k.L
-    k.loft(L.metal, [(0.6, 0.012, 0.02, -0.05, 0.4), (0.5, 0.06, 0.05, -0.065, 0.4), (0.3, 0.11, 0.075, -0.075, 0.35),
-                     (0.1, 0.13, 0.08, -0.08, 0.35), (-0.3, 0.14, 0.08, -0.08, 0.35), (-0.42, 0.12, 0.07, -0.07, 0.4)])
-    # armoured ram prow and keel
+    M = S._mtx(pos, (0, yaw, 0))
+    k.cyl(L.dark, 0.014, 0.014, 0.005, matrix=M @ S._mtx((0, 0.0025, 0)), segs=6, axis="y", mirror=mirror)
+    k.box(L.metal, (0.018, 0.014, 0.02), matrix=M @ S._mtx((0, 0.012, 0)), mirror=mirror)
+    k.cyl(L.dark, 0.0025, 0.0025, 0.04, matrix=M @ S._mtx((0, 0.014, 0.028)), segs=6, mirror=mirror, caps=False)
+    k.box(L.accent, (0.02, 0.004, 0.012), matrix=M @ S._mtx((0, 0.021, -0.002)), mirror=mirror)
+
+
+def broadside_mount(k, pos, yaw, mirror=True):
+    """Twin broadside mount: ring base, bevelled housing, two open-ended barrels (~110 tris)."""
+    L = k.L
+    M = S._mtx(pos, (0, yaw, 0))
+    k.cyl(L.metal, 0.026, 0.027, 0.006, matrix=M @ S._mtx((0, 0.003, 0)), segs=8, axis="y", mirror=mirror)
+    k.box(L.metal, (0.04, 0.022, 0.034), matrix=M @ S._mtx((0, 0.017, -0.002)), bevel=0.004, mirror=mirror)
+    k.box(L.accent, (0.03, 0.012, 0.012), matrix=M @ S._mtx((0, 0.018, 0.02)), mirror=mirror)
+    for bx in (-0.008, 0.008):
+        k.cyl(L.dark, 0.003, 0.003, 0.08, matrix=M @ S._mtx((bx, 0.018, 0.06)), segs=6, mirror=mirror, caps=False)
+        k.cyl(L.dark, 0.0045, 0.0045, 0.012, matrix=M @ S._mtx((bx, 0.018, 0.094)), segs=6, mirror=mirror)
+
+
+def build_gunline(k):
+    """Heavy Syndic line ship: layered slab armour, two superfiring triple turrets, a broadside sponson with
+    four twin mounts a side, point-defence, a tiered bridge tower with sensor masts, broad drive block."""
+    L = k.L
+
+    def red(k_, pos, r, mirror=False):   # cheap 20-tri lights; this hull has many
+        k_.ico(L.light_red, r, pos, 0, "light", mirror)
+    secs = [(z, w, t, b, 0.35) for (z, w, t, b) in HULL_SECS]
+    k.loft(L.metal, secs)
+    # armoured ram prow and keel, with keel plates and a lower armour belt
     k.loft(L.accent, [(0.64, 0.006, -0.03, -0.07, 0.3), (0.5, 0.05, -0.02, -0.09, 0.3), (0.2, 0.08, -0.03, -0.1, 0.3),
                       (-0.38, 0.08, -0.03, -0.1, 0.3)])
     for z in (0.36, 0.2, 0.04, -0.12, -0.28):
-        k.box(L.paint, (0.17, 0.012, 0.1), (0, -0.104, z), bevel=0.003)
-    # armour slabs stepped along the flanks
-    for i in range(5):
-        z = 0.32 - i * 0.16
-        hw = min(0.14, 0.06 + (0.5 - z) * 0.12)
-        k.box(L.paint, (0.022, 0.12, 0.15), (hw + 0.008, 0.0, z), rot=(0, 0, 0.12), bevel=0.006, mirror=True)
-        k.box(L.accent, (0.024, 0.012, 0.15), (hw + 0.012, 0.06, z), rot=(0, 0, 0.12), mirror=True)
+        k.box(L.paint, (0.17, 0.012, 0.1), (0, -0.104, z))
+        k.box(L.dark, (0.12, 0.006, 0.07), (0, -0.112, z))
+    # broadside sponson: a flat belt through the hull that sticks out both flanks
+    k.loft(L.metal, [(0.4, 0.1, 0.03, -0.012, 0.3), (0.3, 0.135, 0.032, -0.014, 0.3), (0.0, 0.165, 0.032, -0.014, 0.3),
+                     (-0.3, 0.17, 0.03, -0.012, 0.3), (-0.38, 0.14, 0.026, -0.01, 0.3)])
+    k.loft(L.accent, [(0.3, 0.138, -0.012, -0.03, 0.3), (0.0, 0.168, -0.012, -0.03, 0.3), (-0.3, 0.173, -0.012, -0.03, 0.3)])
+    # layered flank armour above the sponson: outer plate, inset second plate, top lip
+    for i in range(6):
+        z = 0.3 - i * 0.12
+        hw, yt, _ = hull_at(HULL_SECS, z)
+        k.box(L.paint, (0.016, 0.044, 0.1), (hw + 0.008, 0.056, z), bevel=0.004, mirror=True)
+        k.box(L.accent if i % 2 else L.paint, (0.01, 0.028, 0.07), (hw + 0.02, 0.05, z + 0.006), mirror=True)
+        k.box(L.accent, (0.02, 0.006, 0.1), (hw + 0.01, 0.081, z), mirror=True)
+        if i % 2 == 0:
+            red(k, (hw + 0.026, 0.05, z - 0.045), 0.005, mirror=True)
+    # broadside mounts: four twin mounts a side on the sponson, trained outboard, casemates between them
+    SP = [(0.4, 0.1, 0, 0), (0.3, 0.135, 0, 0), (0.0, 0.165, 0, 0), (-0.3, 0.17, 0, 0)]
+    for j, z in enumerate((0.26, 0.12, -0.02, -0.16)):
+        hw = hull_at(SP, z)[0]
+        broadside_mount(k, (hw - 0.03, 0.032, z), PI / 2)
+        if j < 3:
+            zc = z - 0.07
+            hwc = hull_at(SP, zc)[0]
+            k.box(L.dark, (0.03, 0.03, 0.04), (hwc - 0.022, 0.046, zc), mirror=True)
+            k.cyl(L.dark, 0.004, 0.004, 0.05, (hwc - 0.01, 0.05, zc), segs=6, axis="x", mirror=True, caps=False)
+    # upper deck plate and a raised centreline spine
     k.slab(L.paint, [(0.015, 0.56), (0.08, 0.42), (0.125, 0.05), (0.13, -0.35), (0.04, -0.38)], 0.02, y=0.085,
            bevel=0.006, taper=0.9)
-    # superstructure
-    k.loft(L.metal, [(-0.05, 0.05, 0.1, 0.09, 0.4), (-0.08, 0.06, 0.19, 0.09, 0.4), (-0.24, 0.06, 0.19, 0.09, 0.4),
-                     (-0.26, 0.05, 0.16, 0.09, 0.4)])
-    k.box(L.light_red, (0.09, 0.008, 0.004), (0, 0.17, -0.073), part="light")
-    k.box(L.paint, (0.14, 0.02, 0.12), (0, 0.2, -0.17), bevel=0.006)
-    k.rod(L.metal, (0.02, 0.2, -0.2), (0.02, 0.32, -0.2), 0.004, 4)
-    red(k, (0.02, 0.325, -0.2), 0.008)
-    # turrets
-    for z, r in ((0.3, 0.05), (0.14, 0.045)):
-        k.turret(r, (0, 0.095, z), barrels=3, blen=0.2, mat=L.metal)
-    k.turret(0.04, (0, 0.095, -0.34), barrels=2, blen=0.14, mat=L.metal, yaw=PI)
-    # side batteries
-    for z in (0.15, 0.0, -0.15):
-        k.cyl(L.dark, 0.008, 0.008, 0.06, (0.17, -0.03, z + 0.03), segs=6, mirror=True)
-    # drive block
+    k.loft(L.metal, [(0.46, 0.02, 0.105, 0.09, 0.4), (0.38, 0.035, 0.11, 0.09, 0.4), (-0.05, 0.04, 0.11, 0.09, 0.4),
+                     (-0.1, 0.03, 0.105, 0.09, 0.4)])
+    for z in (0.42, 0.34, 0.24):
+        k.box(L.accent, (0.09, 0.004, 0.012), (0, 0.096, z))
+    # main battery: two superfiring triple turrets forward (the second on a barbette), a twin aft facing astern
+    k.turret(0.05, (0, 0.095, 0.3), barrels=3, blen=0.2, mat=L.metal, segs=12)
+    k.cyl(L.metal, 0.058, 0.06, 0.035, (0, 0.11, 0.12), segs=12, axis="y")
+    k.turret(0.045, (0, 0.125, 0.12), barrels=3, blen=0.18, mat=L.metal, segs=12)
+    k.turret(0.04, (0, 0.095, -0.36), barrels=2, blen=0.14, mat=L.metal, yaw=PI, segs=12)
+    # point defence along the deck edges and on the sponson corners
+    pd_mount(k, (0.1, 0.095, 0.0), yaw=0.6, mirror=True)
+    pd_mount(k, (0.108, 0.095, -0.27), yaw=2.2, mirror=True)
+    pd_mount(k, (0.06, 0.095, 0.46), yaw=0.3, mirror=True)
+    pd_mount(k, (0.13, 0.032, 0.36), yaw=1.2, mirror=True)
+    # bridge tower: three tiers, lookout wings, red viewing slit
+    k.loft(L.metal, [(-0.04, 0.055, 0.1, 0.09, 0.4), (-0.07, 0.07, 0.165, 0.09, 0.4), (-0.26, 0.07, 0.165, 0.09, 0.4),
+                     (-0.3, 0.055, 0.14, 0.09, 0.4)])
+    k.loft(L.paint, [(-0.08, 0.05, 0.165, 0.15, 0.4), (-0.1, 0.056, 0.215, 0.15, 0.4), (-0.24, 0.056, 0.215, 0.15, 0.4),
+                     (-0.26, 0.045, 0.2, 0.15, 0.4)])
+    k.loft(L.metal, [(-0.1, 0.038, 0.215, 0.2, 0.4), (-0.115, 0.044, 0.25, 0.2, 0.4), (-0.2, 0.044, 0.25, 0.2, 0.4),
+                     (-0.215, 0.036, 0.24, 0.2, 0.4)])
+    k.box(L.light_red, (0.07, 0.006, 0.004), (0, 0.236, -0.114), part="light")
+    k.box(L.light_red, (0.09, 0.005, 0.004), (0, 0.19, -0.098), part="light")
+    k.box(L.light_red, (0.004, 0.005, 0.1), (0.0565, 0.19, -0.17), part="light", mirror=True)
+    k.box(L.paint, (0.05, 0.012, 0.07), (0.085, 0.2, -0.18), bevel=0.003, mirror=True)
+    k.box(L.metal, (0.008, 0.03, 0.05), (0.072, 0.18, -0.18), mirror=True)
+    red(k, (0.108, 0.208, -0.15), 0.005, mirror=True)
+    for i in range(6):
+        k.box(L.dark, (0.1, 0.006, 0.006), (0, 0.11 + i * 0.012, -0.065 - i * 0.002))
+    # sensor masts: lattice main mast, whip antennas, dish, and an aft pole
+    k.truss(L.metal, (0, 0.25, -0.16), (0, 0.4, -0.16), 0.016, 0.0024, bays=2)
+    k.box(L.dark, (0.04, 0.012, 0.03), (0, 0.405, -0.16), bevel=0.003)
+    k.rod(L.metal, (0, 0.41, -0.16), (0, 0.48, -0.16), 0.0025, 5)
+    red(k, (0, 0.485, -0.16), 0.008)
+    k.box(L.metal, (0.07, 0.006, 0.01), (0, 0.38, -0.16))
+    k.box(L.dark, (0.012, 0.03, 0.012), (0.035, 0.395, -0.16), mirror=True)
+    red(k, (0.035, 0.415, -0.16), 0.004, mirror=True)
+    k.rod(L.metal, (0.03, 0.25, -0.12), (0.045, 0.36, -0.1), 0.0022, 5)
+    k.rod(L.metal, (-0.03, 0.25, -0.12), (-0.04, 0.33, -0.1), 0.0022, 5)
+    red(k, (0.045, 0.362, -0.1), 0.0045)
+    k.dish(L.metal, 0.035, (-0.02, 0.255, -0.23), aim=(-0.2, 1, -0.6), depth=0.3, segs=10, rings=2, feed=False)
+    k.rod(L.metal, (0.02, 0.1, -0.4), (0.02, 0.2, -0.4), 0.0035, 5)
+    red(k, (0.02, 0.205, -0.4), 0.007)
+    k.box(L.metal, (0.03, 0.004, 0.004), (0.02, 0.17, -0.4))
+    # radiators and vents on the aft deck
+    k.radiator((0.07, 0.09, -0.25), (0.05, 0.004, 0.1), fins=4, mirror=True)
+    k.greebles((0, 0.09, -0.3), (1, 0, 0), (0, 0, 1), (0, 1, 0), 0.03, 0.05, 4, 0.014, 9)
+    # drive block: armoured box with plate layers, four engines, red stern lights
     k.box(L.metal, (0.3, 0.16, 0.08), (0, 0, -0.44), bevel=0.01)
     k.box(L.accent, (0.31, 0.02, 0.06), (0, 0.06, -0.44))
+    k.box(L.paint, (0.26, 0.012, 0.07), (0, 0.082, -0.44), bevel=0.003)
+    k.box(L.paint, (0.012, 0.11, 0.07), (0.153, 0.0, -0.44), bevel=0.003, mirror=True)
     for x, y in ((0.08, 0.035), (0.08, -0.04)):
-        k.engine(0.05, (x, y, -0.48), 0.07, mirror=True, collar_mat=L.accent)
+        k.engine(0.05, (x, y, -0.48), 0.07, mirror=True, collar_mat=L.accent, segs=12)
     red(k, (0.16, 0.0, -0.42), 0.008, mirror=True)
+    red(k, (0.0, 0.09, -0.47), 0.006)
     red(k, (0.15, 0.0, 0.2), 0.007, mirror=True)
-    k.greebles((0, 0.095, -0.3), (1, 0, 0), (0, 0, 1), (0, 1, 0), 0.1, 0.04, 6, 0.015, 9)
+    red(k, (0.0, -0.075, 0.62), 0.006)
 
 
 BUILDERS = {"hostile-raider": build_raider, "hostile-sentry": build_sentry, "hostile-gunline": build_gunline}

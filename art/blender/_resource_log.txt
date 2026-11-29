@@ -211,3 +211,44 @@
 20:11:49 exported station-dronebay: 3220 tris, 468 KB
 20:11:51 guard[render station-tallow.png] free_ram=5.4GB cpu=29%
 20:14:07 rendered C:\Users\micha\starfall-art\masters\ships\station-tallow.png in 137s; free_ram=10.8GB
+21:44:14 HULL-EMBER: 8472 tris
+21:44:15 guard[render HULL-EMBER.png] free_ram=14.1GB cpu=18%
+21:44:26 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\HULL-EMBER.png in 11s; free_ram=12.0GB
+21:46:23 hostile-gunline: 12024 tris
+21:46:24 guard[render hostile-gunline.png] free_ram=13.2GB cpu=12%
+21:46:32 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\hostile-gunline.png in 8s; free_ram=11.7GB
+21:48:29 hostile-gunline: 8544 tris
+21:48:30 guard[render hostile-gunline.png] free_ram=6.8GB cpu=18%
+21:48:41 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\hostile-gunline.png in 11s; free_ram=5.8GB
+21:50:52 hostile-gunline: 7883 tris
+21:50:57 HULL-SABLE: 10236 tris
+21:50:58 guard[render HULL-SABLE.png] free_ram=16.1GB cpu=49%
+21:51:09 rendered C:\Users\micha\AppData\Local\Temp\claude\C--WINDOWS-system32\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\HULL-SABLE.png in 11s; free_ram=15.7GB
+21:51:10 HULL-GLAIVE: 19332 tris
+21:51:10 guard[render HULL-GLAIVE.png] free_ram=15.6GB cpu=57%
+22:05:04 HULL-SABLE: 10236 tris
+22:05:05 guard[render HULL-SABLE.png] free_ram=15.5GB cpu=10%
+22:05:18 rendered C:\Users\micha\AppData\Local\Temp\claude\9519414f725d5b3e\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\HULL-SABLE.png in 13s; free_ram=15.4GB
+22:05:18 HULL-GLAIVE: 19332 tris
+22:05:19 guard[render HULL-GLAIVE.png] free_ram=15.4GB cpu=7%
+22:05:35 rendered C:\Users\micha\AppData\Local\Temp\claude\9519414f725d5b3e\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\HULL-GLAIVE.png in 16s; free_ram=15.3GB
+22:06:09 HULL-EMBER: 8472 tris
+22:06:09 guard[export HULL-EMBER] free_ram=14.1GB cpu=50%
+22:06:11 exported HULL-EMBER: 8472 tris, 568 KB
+22:06:11 guard[render HULL-EMBER.png] free_ram=14.1GB cpu=50%
+22:09:37 rendered C:\Users\micha\starfall-art\masters\ships\HULL-EMBER.png in 206s; free_ram=13.5GB
+22:10:15 HULL-SABLE: 10236 tris
+22:10:16 guard[export HULL-SABLE] free_ram=15.2GB cpu=54%
+22:10:16 exported HULL-SABLE: 10236 tris, 700 KB
+22:10:17 guard[render HULL-SABLE.png] free_ram=15.1GB cpu=61%
+22:12:39 rendered C:\Users\micha\starfall-art\masters\ships\HULL-SABLE.png in 142s; free_ram=14.4GB
+22:12:53 HULL-GLAIVE: 19332 tris
+22:12:54 guard[export HULL-GLAIVE] free_ram=14.7GB cpu=19%
+22:12:54 exported HULL-GLAIVE: 19332 tris, 1022 KB
+22:12:55 guard[render HULL-GLAIVE.png] free_ram=15.3GB cpu=15%
+22:16:25 rendered C:\Users\micha\starfall-art\masters\ships\HULL-GLAIVE.png in 210s; free_ram=15.4GB
+22:16:39 hostile-gunline: 7883 tris
+22:16:40 guard[export hostile-gunline] free_ram=15.7GB cpu=14%
+22:16:40 exported hostile-gunline: 7883 tris, 478 KB
+22:16:41 guard[render hostile-gunline.png] free_ram=15.7GB cpu=17%
+22:16:54 rendered C:\Users\micha\AppData\Local\Temp\claude\9519414f725d5b3e\19a7e492-dbf4-4146-94ad-61611f3771df\scratchpad\prev2\hostile-gunline.png in 13s; free_ram=15.8GB
