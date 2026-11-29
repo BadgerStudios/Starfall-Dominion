@@ -3,7 +3,7 @@ import type { Command, GameState, Point, SimEvent, SlotId } from '../sim/types';
 import type { ArtGroup } from './art';
 import type { GoodKind, SocialClient } from './social';
 
-export type DrawerId = 'fleet' | 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf';
+export type DrawerId = 'overview' | 'fleet' | 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf';
 
 export interface ModalSpec {
   title: string;
@@ -71,6 +71,15 @@ export interface UiState {
   renaming: number | null;
   /** Ship whose "Assign to" picker is open on the Ships tab. */
   assignPick: number | null;
+  /** Need id -> the situation it was dismissed in; it comes back when that changes. */
+  snoozed: Record<string, string>;
+  statWindow: string;
+  codexQuery: string;
+  codexKind: string;
+  /** First-visit tips already read. */
+  tipsSeen: string[];
+  /** The objective tracker over the hint bar is open. */
+  tracker: boolean;
 }
 
 /** Shelf screen view state. Form fields are kept as typed, so a half-written number survives a redraw. */

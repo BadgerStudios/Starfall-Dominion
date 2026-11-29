@@ -27,6 +27,7 @@ import { fleetsOf, nextFleetName, renderFleetPanel, selectedFleet, selectionIds 
 import { esc, num } from './format';
 import { icon } from './icons';
 import { morph } from './morph';
+import { awaySummary, idleShips, renderNeeds, renderTracker } from './overview';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import { DEFAULT_SHELF, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
 import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type ProfileView, type SocialResult } from './social';
@@ -67,9 +68,11 @@ type RegionId =
   | 'ctxmenu'
   | 'chatbar'
   | 'dock'
+  | 'needs'
+  | 'tracker'
   | 'title';
 
-const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'title'];
+const REGIONS: readonly RegionId[] = ['topbar', 'rail', 'roster', 'inspector', 'hint', 'ticker', 'drawer', 'modal', 'mobilenav', 'ctxmenu', 'chatbar', 'dock', 'needs', 'tracker', 'title'];
 
 type Queued =
   | { kind: 'scene'; id: string; choiceOnly?: boolean }
@@ -111,7 +114,21 @@ export class Ui {
     folded: [],
     renaming: null,
     assignPick: null,
+    snoozed: {},
+    statWindow: '1h',
+    codexQuery: '',
+    codexKind: '',
+    tipsSeen: readList('starfall.tips'),
+    tracker: false,
   };
+  /** Control groups: digit -> ship ids, kept on this device. */
+  private groups: Record<string, number[]> = readGroups();
+  private lastGroupKey = { key: '', at: 0 };
+  /** Last top-bar values, for the floating gains. */
+  private lastGauges: Record<string, number> | null = null;
+  /** The away summary has been considered for this session of play. */
+  private awayChecked = false;
+  private lastSeenWrite = 0;
 
   private readonly regions = new Map<RegionId, HTMLElement>();
   private readonly cache = new Map<RegionId, string>();
@@ -170,6 +187,11 @@ export class Ui {
     root.addEventListener('input', (e) => {
       const el = e.target;
       if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement)) return;
+      if (el.dataset['field'] === 'codexQuery') {
+        this.ui.codexQuery = el.value;
+        this.invalidate();
+        return;
+      }
       const field = el.dataset['field'] as keyof ShelfState | undefined;
       if (!field || !SHELF_FIELDS.has(field)) return;
       if (field === 'createTag') el.value = el.value.toUpperCase();
@@ -248,7 +270,10 @@ export class Ui {
     this.paint('title', ui.title ? this.titleHtml() : '');
     this.paint('roster', renderFleetPanel(host, ui));
     this.paint('inspector', renderInspector(host, ui));
-    this.paint('hint', renderHint(host));
+    this.paint('hint', renderHint(host, ui));
+    this.paint('needs', renderNeeds(host, ui));
+    this.paint('tracker', ui.tracker && !ui.title ? renderTracker(host) : '');
+    this.regions.get('tracker')?.toggleAttribute('hidden', !ui.tracker || ui.title);
     this.paint('ticker', renderTicker(host));
     this.paint('drawer', renderDrawer(host, ui));
     this.followChat();
@@ -275,6 +300,113 @@ export class Ui {
     this.regions.get('inspector')?.classList.toggle('collapsed', ui.hidden.inspector);
     this.regions.get('roster')?.classList.toggle('open', ui.sheet === 'roster');
     this.regions.get('inspector')?.classList.toggle('open', ui.sheet === 'inspector');
+    if (!ui.title) {
+      this.floatGains();
+      this.checkAway();
+    } else {
+      this.lastGauges = null;
+    }
+  }
+
+  /* ------------------------------------------------- gains, return summary */
+
+  /** Numbers that rise off the top-bar gauges when credits or stock change. */
+  private floatGains(): void {
+    const state = this.host.state();
+    const now: Record<string, number> = { credits: state.credits, alloy: state.stock.alloy, silicate: state.stock.silicate, volatile: state.stock.volatile };
+    const before = this.lastGauges;
+    this.lastGauges = now;
+    if (!before || this.ui.modal || this.ui.scene) return;
+    for (const key of Object.keys(now)) {
+      const delta = (now[key] ?? 0) - (before[key] ?? 0);
+      if (!delta) continue;
+      const gauge = this.root.querySelector<HTMLElement>(`#topbar .gauge.${key}`);
+      if (!gauge) continue;
+      const r = gauge.getBoundingClientRect();
+      const el = document.createElement('span');
+      el.className = `gain ${delta > 0 ? 'up' : 'down'}`;
+      el.textContent = `${delta > 0 ? '+' : '−'}${num(Math.abs(delta))}`;
+      el.style.left = `${Math.round(r.left + 30)}px`;
+      el.style.top = `${Math.round(r.bottom - 4)}px`;
+      this.root.appendChild(el);
+      window.setTimeout(() => el.remove(), 1900);
+    }
+  }
+
+  /** Which campaign the "last seen" mark belongs to. */
+  private seenKey(): string {
+    const on = this.host.online();
+    return on.signedIn ? `starfall.seen.online.${on.name}` : 'starfall.seen.offline';
+  }
+
+  /**
+   * Once per session, when the campaign is on screen, show what happened since
+   * the player last looked; then keep the mark current.
+   */
+  private checkAway(): void {
+    const state = this.host.state();
+    const on = this.host.online();
+    if (on.signedIn && on.status !== 'ok') return;
+    const key = this.seenKey();
+    if (!this.awayChecked) {
+      this.awayChecked = true;
+      const since = Number(safeGet(key) ?? NaN);
+      const body = Number.isFinite(since) && since < state.time ? awaySummary(state, since) : null;
+      if (body) {
+        this.queue.push({ kind: 'modal', spec: { kicker: 'Welcome back', title: 'While you were away', body, dismiss: 'Collect and carry on' } });
+      }
+    }
+    const now = performance.now();
+    if (now - this.lastSeenWrite > 5000) {
+      this.lastSeenWrite = now;
+      safeSet(key, String(state.time));
+    }
+  }
+
+  /** Select the next idle ship after the current one, and bring the camera to it. */
+  private nextIdle(): void {
+    const idle = idleShips(this.host.state());
+    if (!idle.length) {
+      this.toast('Every ship has orders.', 'good');
+      return;
+    }
+    const at = idle.findIndex((s) => s.id === this.ui.selectedShip);
+    const ship = idle[(at + 1) % idle.length]!;
+    this.pickShip(ship.id);
+    this.ui.drawer = null;
+    this.host.focusShip(ship.id);
+  }
+
+  /** Ctrl+digit binds the selection to a group; the digit selects it; twice quickly focuses it. */
+  private groupKey(digit: string, bind: boolean): void {
+    const ui = this.ui;
+    if (bind) {
+      const ids = ui.selectedShip !== null ? [ui.selectedShip, ...ui.group.filter((g) => g !== ui.selectedShip)] : [];
+      if (!ids.length) {
+        this.toast('Select ships first, then Ctrl and a number to make a group.', 'warn');
+        return;
+      }
+      this.groups[digit] = ids;
+      safeSet('starfall.groups', JSON.stringify(this.groups));
+      this.toast(`Group ${digit}: ${ids.length} ship${ids.length === 1 ? '' : 's'}. Press ${digit} to select it.`, 'good');
+      return;
+    }
+    const ships = this.host.state().ships;
+    const ids = (this.groups[digit] ?? []).filter((id) => ships.some((s) => s.id === id));
+    if (!ids.length) {
+      this.toast(`Group ${digit} is empty. Select ships and press Ctrl+${digit}.`, 'warn');
+      return;
+    }
+    const now = performance.now();
+    const again = this.lastGroupKey.key === digit && now - this.lastGroupKey.at < 450;
+    this.lastGroupKey = { key: digit, at: now };
+    ui.selectedShip = ids[0]!;
+    ui.group = ids.slice(1);
+    ui.selectedNode = null;
+    ui.pending = null;
+    ui.sheet = 'inspector';
+    play('click');
+    if (again) this.host.focusShip(ids[0]!);
   }
 
   /** Newest chat line at the bottom: scroll there when the log appears or grows. */
@@ -1107,6 +1239,7 @@ export class Ui {
       title: 'Where everything is',
       wide: true,
       body: `<div class="help-places">
+          ${place('overview', 'Overview', 'O', 'What needs you, everything under way with countdowns, every ship; statistics of income and spending; the Codex of every good, hull, place and term.')}
           ${place('fleet', 'Fleet', 'F', 'Name fleets, pick flagships and formations, send a whole fleet with one order.')}
           ${place('contracts', 'Contracts', 'C', 'The story and side work. Accept, follow the objectives, settle for rewards.')}
           ${place('activities', 'Activities', 'A', 'Repeatable jobs at each place. Send an idle ship that meets the requirement.')}
@@ -1129,10 +1262,18 @@ export class Ui {
           ${row('<kbd>Esc</kbd>', 'closes the top-most thing: menu, dialog, chat, screen, selection; then pauses')}
           ${row('<kbd>/</kbd>', 'open chat with the cursor in the box')}
           ${row('<kbd>?</kbd>', 'this page')}
-          ${row('<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> · <kbd>Space</kbd>', 'speed 1x 5x 20x · pause menu (campaign only)')}
+          ${row('<kbd>.</kbd>', 'select the next idle ship and bring the camera to it')}
+          ${row('<kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>9</kbd> · <kbd>1</kbd>–<kbd>9</kbd>', 'make a group of the selection · select the group (press twice to fly the camera to it)')}
+          ${row('<kbd>+</kbd> <kbd>−</kbd> · <kbd>Space</kbd>', 'faster or slower (1x, 5x, 20x) · pause menu (campaign only)')}
           ${row('<kbd>–</kbd> on a screen or dialog', 'minimise it: it keeps its place and comes back from the chip at the bottom')}
         </table>
-        <p class="fine">Your account menu is under the avatar at the top right: profile, friends, chat, settings, sign in or out.</p>`,
+        <h4>On the map's edges</h4>
+        <table class="help-keys">
+          ${row('Pills under the top bar', 'what needs you: idle ships, damage, contracts to settle, full storage. Tap one to go to it; × hides it until it changes')}
+          ${row('Bar at the bottom', 'the next step of your contract; the list button beside it shows every objective')}
+          ${row('Numbers rising off the top bar', 'credits and goods arriving or being spent')}
+        </table>
+        <p class="fine">Your account menu is under the avatar at the top right: profile, friends, chat, settings, sign in or out. <button class="link" data-act="tips-reset">Show the screen tips again</button></p>`,
       dismiss: 'Close',
     };
   }
@@ -1235,8 +1376,18 @@ export class Ui {
     } else if (!this.ui.modal && (e.key === 's' || e.key === 'S')) {
       this.allStop();
       this.invalidate();
-    } else if (!this.ui.modal && ['1', '2', '3'].includes(e.key)) {
-      this.host.setSpeed(e.key === '1' ? 1 : e.key === '2' ? 5 : 20);
+    } else if (!this.ui.modal && e.key === '.') {
+      this.nextIdle();
+      this.invalidate();
+    } else if (!this.ui.modal && /^Digit[1-9]$/.test(e.code) && !e.altKey) {
+      e.preventDefault();
+      this.groupKey(e.code.slice(5), e.ctrlKey || e.metaKey);
+      this.invalidate();
+    } else if (!this.ui.modal && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_')) {
+      const steps = [1, 5, 20];
+      const cur = Math.max(0, steps.indexOf(this.host.speed()));
+      const next = e.key === '-' || e.key === '_' ? Math.max(0, cur - 1) : Math.min(steps.length - 1, cur + 1);
+      this.host.setSpeed(steps[next]!);
       this.invalidate();
     }
   }
@@ -1308,6 +1459,57 @@ export class Ui {
         break;
       case 'help':
         this.openHelp();
+        break;
+      case 'next-idle':
+        this.nextIdle();
+        break;
+      case 'need-ship': {
+        const id = Number(v);
+        if (this.host.state().ships.some((s) => s.id === id)) {
+          this.pickShip(id);
+          ui.drawer = null;
+          this.host.focusShip(id);
+        }
+        break;
+      }
+      case 'open-tab': {
+        const [d, t] = v.split(':');
+        if (d && SCREENS.some((sc) => sc.id === d)) {
+          ui.drawer = d as DrawerId;
+          if (t) ui.tabs = { ...ui.tabs, [d]: t };
+        }
+        break;
+      }
+      case 'open-mission':
+        ui.mission = v;
+        ui.drawer = 'contracts';
+        break;
+      case 'snooze':
+        ui.snoozed = { ...ui.snoozed, [v]: target.dataset['sig'] ?? '' };
+        break;
+      case 'unsnooze': {
+        const next = { ...ui.snoozed };
+        delete next[v];
+        ui.snoozed = next;
+        break;
+      }
+      case 'stat-window':
+        ui.statWindow = v;
+        break;
+      case 'codex-kind':
+        ui.codexKind = v;
+        break;
+      case 'tip-seen':
+        ui.tipsSeen = [...ui.tipsSeen, v];
+        safeSet('starfall.tips', JSON.stringify(ui.tipsSeen));
+        break;
+      case 'tips-reset':
+        ui.tipsSeen = [];
+        safeSet('starfall.tips', '[]');
+        this.toast('Screen tips will show again.', 'good');
+        break;
+      case 'tracker':
+        ui.tracker = !ui.tracker;
         break;
       case 'open-friends':
         ui.tabs = { ...ui.tabs, shelf: 'friends' };
@@ -2046,3 +2248,41 @@ export class Ui {
   }
 }
 
+
+/* ------------------------------------------------------- device storage */
+
+function safeGet(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSet(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* private mode or full: these are conveniences only */
+  }
+}
+
+function readList(key: string): string[] {
+  try {
+    const v = JSON.parse(safeGet(key) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function readGroups(): Record<string, number[]> {
+  try {
+    const v = JSON.parse(safeGet('starfall.groups') ?? '{}') as Record<string, unknown>;
+    const out: Record<string, number[]> = {};
+    for (const [k, ids] of Object.entries(v)) if (/^[1-9]$/.test(k) && Array.isArray(ids)) out[k] = ids.filter((n): n is number => Number.isInteger(n));
+    return out;
+  } catch {
+    return {};
+  }
+}

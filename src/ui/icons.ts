@@ -22,6 +22,9 @@ const PATHS: Record<string, string> = {
   fleet:
     '<path d="M12 3.5l2.6 5.5v5l-2.6 1.6-2.6-1.6v-5z"/><path d="M5.5 10l2 4v3.5l-2 1.2-2-1.2V14z"/><path d="M18.5 10l2 4v3.5l-2 1.2-2-1.2V14z"/><path d="M9.4 12.5L7.5 14M14.6 12.5l1.9 1.5"/>',
   minimize: '<path d="M6 12h12"/>',
+  overview:
+    '<rect x="3.5" y="4" width="7" height="7" rx="1"/><rect x="13.5" y="4" width="7" height="4" rx="1"/><rect x="13.5" y="11" width="7" height="9" rx="1"/><rect x="3.5" y="14" width="7" height="6" rx="1"/>',
+  target: '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   caret: '<path d="M7 10l5 5 5-5"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/>',
   flag: '<path d="M6 21V4"/><path d="M6 4.5h11l-2.5 3.5 2.5 3.5H6z" fill="currentColor"/>',

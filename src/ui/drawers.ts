@@ -1,4 +1,5 @@
 import { emblem, portrait } from '../assets/portraits';
+import { overviewHead, renderOverview, renderTip } from './overview';
 import {
   ACTIVITIES,
   ACTIVITIES_BY_NODE,
@@ -103,6 +104,7 @@ const SLOT_LABEL: Record<SlotId, string> = {
 
 /** The seven screens, in rail order, with their keyboard shortcut. */
 export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = [
+  { id: 'overview', title: 'Overview', key: 'O' },
   { id: 'fleet', title: 'Fleet', key: 'F' },
   { id: 'contracts', title: 'Contracts', key: 'C' },
   { id: 'activities', title: 'Activities', key: 'A' },
@@ -115,6 +117,11 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
 
 /** Sub-sections of each screen. The first is the default. */
 export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string }[]>> = {
+  overview: [
+    { id: 'now', label: 'Now' },
+    { id: 'stats', label: 'Statistics' },
+    { id: 'codex', label: 'Codex' },
+  ],
   fleet: [
     { id: 'fleets', label: 'Fleets' },
     { id: 'ships', label: 'Ships' },
@@ -944,6 +951,8 @@ function activitiesHead(state: GameState): string {
 /** Banner art behind each screen's header. */
 function bannerFor(state: GameState, ui: UiState, id: DrawerId): [ArtGroup, string] {
   switch (id) {
+    case 'overview':
+      return ['facilities', 'command'];
     case 'fleet':
       return ['facilities', 'shipyard'];
     case 'contracts': {
@@ -973,6 +982,10 @@ export function renderDrawer(host: Host, ui: UiState): string {
   let body = '';
   let head = '';
   switch (id) {
+    case 'overview':
+      body = renderOverview(host, ui, tab);
+      head = overviewHead(host);
+      break;
     case 'fleet':
       body = renderFleetScreen(host, ui, tab);
       head = fleetHead(host);
@@ -1031,6 +1044,6 @@ export function renderDrawer(host: Host, ui: UiState): string {
             .join('')}</nav>`
         : ''
     }
-    <div class="screen-body" data-scroll="drawer" data-key="body-${id}-${tab}">${body}</div>
+    <div class="screen-body" data-scroll="drawer" data-key="body-${id}-${tab}">${renderTip(id, tab, ui.tipsSeen)}${body}</div>
   </div>`;
 }

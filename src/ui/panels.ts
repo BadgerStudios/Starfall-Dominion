@@ -34,6 +34,7 @@ import { DAMAGE_NAME, RANGE_NAME, RESOURCE_NAME, bar, clock, costChips, duration
 import { artLayer, shipLayer } from './art';
 import { emblemGlyph } from './emblems';
 import { icon } from './icons';
+import { lastHour, needs } from './overview';
 import type { Host, UiState } from './state';
 
 export function nodeName(id: string): string {
@@ -157,7 +158,7 @@ export function renderTopbar(host: Host, ui: UiState): string {
     </div>`;
 
   const res = RESOURCES.map((r) =>
-    gauge(r, RESOURCE_NAME[r], state.stock[r], cap, state.stock[r] >= cap, `${RESOURCE_NAME[r]}: ${num(state.stock[r])} of ${num(cap)} storage`),
+    gauge(r, RESOURCE_NAME[r], state.stock[r], cap, state.stock[r] >= cap, `${RESOURCE_NAME[r]}: ${num(state.stock[r])} of ${num(cap)} storage. ${lastHour(state, r)}`),
   ).join('');
 
   const speedIcon: Record<number, string> = { 0: 'pause', 1: 'play', 5: 'fast', 20: 'faster' };
@@ -172,7 +173,7 @@ export function renderTopbar(host: Host, ui: UiState): string {
   return `
     <div class="brand">${BRAND_MARK}<div><b>Starfall: Dominion</b><span>The Vantor Shelf</span></div></div>
     <div class="gauges">
-      ${gauge('credits', 'Credits', state.credits, null, false, 'Credits')}
+      ${gauge('credits', 'Credits', state.credits, null, false, `Credits. ${lastHour(state, 'credits')}`)}
       ${res}
       <div class="gauge power${power.net < 0 ? ' warn' : ''}" title="Station power: ${power.draw} drawn of ${power.supply} supplied">
         ${icon('power', 20)}<div><b>${power.draw}<small> / ${power.supply}</small></b><span>Power</span></div>
@@ -227,6 +228,7 @@ const BRAND_MARK = `<svg class="mark" viewBox="0 0 48 48" width="34" height="34"
 
 export function renderRail(host: Host, ui: UiState): string {
   const state = host.state();
+  const needCount = needs(state).filter((n) => n.tone === 'red' || n.tone === 'go').length;
   const claimable = MISSIONS.filter((m) => state.missions[m.id]?.phase === 'objectives_complete').length;
   const fresh = MISSIONS.filter((m) => state.missions[m.id]?.phase === 'available').length;
   const badge = claimable
@@ -239,6 +241,7 @@ export function renderRail(host: Host, ui: UiState): string {
   const unread = host.online().signedIn && ui.drawer !== 'shelf' ? host.social.unread : 0;
   const chatBadge = unread ? `<i class="badge" title="${unread} unread chat ${unread === 1 ? 'line' : 'lines'}">${unread > 99 ? '99+' : unread}</i>` : '';
   return `
+    ${tab('overview', 'Overview', 'O', needCount ? `<i class="badge" title="${needCount} need you now">${needCount}</i>` : '')}
     ${tab('fleet', 'Fleet', 'F')}
     ${tab('contracts', 'Contracts', 'C', badge)}
     ${tab('activities', 'Activities', 'A')}
@@ -607,7 +610,18 @@ export function renderInspector(host: Host, ui: UiState): string {
 /* --------------------------------------------------------------- hint line */
 
 /** One line telling the player what would move the campaign forward. */
-export function renderHint(host: Host): string {
+export function renderHint(host: Host, ui: UiState): string {
+  const active = MISSIONS.filter((m) => {
+    const phase = host.state().missions[m.id]?.phase;
+    return phase === 'active' || phase === 'objectives_complete';
+  }).length;
+  const toggle = active
+    ? `<button class="hint-list${ui.tracker ? ' on' : ''}" data-act="tracker" aria-expanded="${ui.tracker}" title="Every objective of every contract under way">${icon('contracts', 16)}<b>${active}</b></button>`
+    : '';
+  return hintBody(host) + toggle;
+}
+
+function hintBody(host: Host): string {
   const state = host.state();
   const claim = MISSIONS.find((m) => state.missions[m.id]?.phase === 'objectives_complete');
   if (claim) {
