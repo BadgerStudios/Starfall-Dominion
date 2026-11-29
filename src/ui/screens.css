@@ -4459,3 +4459,15 @@ button.need.more {
 .course-card li.now { color: var(--vellum); font-weight: 600; }
 .course-card li:not(.now) { color: var(--dim); }
 .course-card button { justify-self: start; }
+
+/* Market: prices at a glance, bids, buy orders. */
+.price-strip { display: grid; grid-template-columns: repeat(3, minmax(90px, auto)) 1fr; gap: 10px 16px; align-items: center; margin: 10px 0 14px; padding: 10px 12px; background: rgba(255, 255, 255, 0.025); border: 1px solid var(--rule); border-radius: 3px; }
+.price-strip > div > span { display: block; color: var(--dim); font: 500 11.5px var(--ui); letter-spacing: 0.04em; }
+.price-strip > div > b { font: 600 16px var(--ui); }
+.price-strip .spark-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.spark path { fill: none; stroke: var(--brass-bright); stroke-width: 1.8; }
+.spark .range { stroke: rgba(201, 163, 92, 0.35); stroke-width: 3; stroke-linecap: round; }
+.price-strip.quiet { display: block; }
+table.bids td.act { width: 1%; }
+@media (max-width: 700px) { .price-strip { grid-template-columns: repeat(3, 1fr); } .price-strip .spark-cell { grid-column: 1 / -1; } }
+.spark circle { fill: var(--brass-bright); }

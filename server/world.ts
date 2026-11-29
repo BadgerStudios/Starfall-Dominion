@@ -17,7 +17,7 @@ import { ledgerBalanced } from '../src/sim/ledger';
 import type { Command, GameState, SimEvent } from '../src/sim/types';
 import { FORMATIONS, RESOURCES, SLOTS } from '../src/sim/types';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow, ProfileStore } from './profiles';
-import type { AllianceRow, ChatRow, InviteRow, ListingRow, MemberRow, SocialStore } from './social';
+import type { AllianceRow, ChatRow, GoodKind, InviteRow, ListingRow, MemberRow, OrderRow, SocialStore, TradeRow } from './social';
 
 export interface Account {
   id: number;
@@ -545,6 +545,8 @@ export class MemoryStore implements Store {
   private members: MemberRow[] = [];
   private invites: InviteRow[] = [];
   private listings: ListingRow[] = [];
+  private orders: OrderRow[] = [];
+  private trades: TradeRow[] = [];
   private sink = 0;
   private profiles: ProfileRow[] = [];
   private friendRequests: FriendRequestRow[] = [];
@@ -568,6 +570,8 @@ export class MemoryStore implements Store {
       members: structuredClone(this.members),
       invites: structuredClone(this.invites),
       listings: structuredClone(this.listings),
+      orders: structuredClone(this.orders),
+      trades: structuredClone(this.trades),
       sink: this.sink,
       profiles: structuredClone(this.profiles),
       friendRequests: structuredClone(this.friendRequests),
@@ -586,6 +590,8 @@ export class MemoryStore implements Store {
       this.members = snap.members;
       this.invites = snap.invites;
       this.listings = snap.listings;
+      this.orders = snap.orders;
+      this.trades = snap.trades;
       this.sink = snap.sink;
       this.profiles = snap.profiles;
       this.friendRequests = snap.friendRequests;
@@ -719,6 +725,31 @@ export class MemoryStore implements Store {
   }
   sinkTotal(): number {
     return this.sink;
+  }
+  orderInsert(row: Omit<OrderRow, 'id'>): OrderRow {
+    const full = { ...row, id: (this.orders[this.orders.length - 1]?.id ?? 0) + 1 };
+    this.orders.push(full);
+    return { ...full };
+  }
+  orderById(id: number): OrderRow | undefined {
+    const o = this.orders.find((r) => r.id === id);
+    return o ? { ...o } : undefined;
+  }
+  orderUpdate(row: OrderRow): void {
+    const i = this.orders.findIndex((o) => o.id === row.id);
+    if (i >= 0) this.orders[i] = { ...row };
+  }
+  ordersOpen(): OrderRow[] {
+    return this.orders.filter((o) => o.status === 'open').map((o) => ({ ...o }));
+  }
+  ordersByBuyer(accountId: number): OrderRow[] {
+    return this.orders.filter((o) => o.buyer === accountId).map((o) => ({ ...o }));
+  }
+  tradeInsert(row: Omit<TradeRow, 'id'>): void {
+    this.trades.push({ ...row, id: (this.trades[this.trades.length - 1]?.id ?? 0) + 1 });
+  }
+  tradesFor(kind: GoodKind, itemId: string, since: number): TradeRow[] {
+    return this.trades.filter((t) => t.kind === kind && t.itemId === itemId && t.at >= since).map((t) => ({ ...t }));
   }
 
   /* ------------------------------------------- profiles, friends, blocks */

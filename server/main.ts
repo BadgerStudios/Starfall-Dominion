@@ -28,7 +28,7 @@ import type { GameState } from '../src/sim/types';
 import { Profiles } from './profiles';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow } from './profiles';
 import { Social } from './social';
-import type { AllianceRow, ChatRow, InviteRow, ListingRow, MemberRow } from './social';
+import type { AllianceRow, ChatRow, GoodKind, InviteRow, ListingRow, MemberRow, OrderRow, TradeRow } from './social';
 import { World } from './world';
 import type { Account, AuditRow, Result, Store } from './world';
 
@@ -134,6 +134,29 @@ class SqliteStore implements Store {
       );
       CREATE INDEX IF NOT EXISTS listings_status ON listings(status, expires_at);
       CREATE INDEX IF NOT EXISTS listings_seller ON listings(seller);
+      CREATE TABLE IF NOT EXISTS orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        buyer INTEGER NOT NULL REFERENCES accounts(id),
+        kind TEXT NOT NULL,
+        item_id TEXT NOT NULL DEFAULT '',
+        quantity INTEGER NOT NULL,
+        remaining INTEGER NOT NULL,
+        price INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        status TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS orders_status ON orders(status, expires_at);
+      CREATE INDEX IF NOT EXISTS orders_buyer ON orders(buyer);
+      CREATE TABLE IF NOT EXISTS trades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        item_id TEXT NOT NULL DEFAULT '',
+        amount INTEGER NOT NULL,
+        price INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS trades_good ON trades(kind, item_id, at);
       CREATE TABLE IF NOT EXISTS social_meta (
         key TEXT PRIMARY KEY,
         value INTEGER NOT NULL
@@ -437,6 +460,52 @@ class SqliteStore implements Store {
   sinkTotal(): number {
     const r = this.db.prepare("SELECT value FROM social_meta WHERE key = 'fee_sink'").get() as { value: number } | undefined;
     return r ? Number(r.value) : 0;
+  }
+  private orderRow(r: Record<string, unknown>): OrderRow {
+    return {
+      id: Number(r['id']),
+      buyer: Number(r['buyer']),
+      kind: String(r['kind']) as OrderRow['kind'],
+      itemId: String(r['item_id']),
+      quantity: Number(r['quantity']),
+      remaining: Number(r['remaining']),
+      price: Number(r['price']),
+      createdAt: Number(r['created_at']),
+      expiresAt: Number(r['expires_at']),
+      status: String(r['status']) as OrderRow['status'],
+    };
+  }
+  orderInsert(row: Omit<OrderRow, 'id'>): OrderRow {
+    const info = this.db
+      .prepare('INSERT INTO orders (buyer, kind, item_id, quantity, remaining, price, created_at, expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(row.buyer, row.kind, row.itemId, row.quantity, row.remaining, row.price, row.createdAt, row.expiresAt, row.status);
+    return { ...row, id: Number(info.lastInsertRowid) };
+  }
+  orderById(id: number): OrderRow | undefined {
+    const r = this.db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? this.orderRow(r) : undefined;
+  }
+  orderUpdate(row: OrderRow): void {
+    this.db.prepare('UPDATE orders SET remaining = ?, status = ? WHERE id = ?').run(row.remaining, row.status, row.id);
+  }
+  ordersOpen(): OrderRow[] {
+    return (this.db.prepare("SELECT * FROM orders WHERE status = 'open' ORDER BY id").all() as Record<string, unknown>[]).map((r) => this.orderRow(r));
+  }
+  ordersByBuyer(accountId: number): OrderRow[] {
+    return (this.db.prepare('SELECT * FROM orders WHERE buyer = ? ORDER BY id').all(accountId) as Record<string, unknown>[]).map((r) => this.orderRow(r));
+  }
+  tradeInsert(row: Omit<TradeRow, 'id'>): void {
+    this.db.prepare('INSERT INTO trades (at, kind, item_id, amount, price) VALUES (?, ?, ?, ?, ?)').run(row.at, row.kind, row.itemId, row.amount, row.price);
+  }
+  tradesFor(kind: GoodKind, itemId: string, since: number): TradeRow[] {
+    return (this.db.prepare('SELECT * FROM trades WHERE kind = ? AND item_id = ? AND at >= ? ORDER BY id').all(kind, itemId, since) as Record<string, unknown>[]).map((r) => ({
+      id: Number(r['id']),
+      at: Number(r['at']),
+      kind: String(r['kind']) as GoodKind,
+      itemId: String(r['item_id']),
+      amount: Number(r['amount']),
+      price: Number(r['price']),
+    }));
   }
 
   /* ------------------------------------------- profiles, friends, blocks */
@@ -756,6 +825,8 @@ const handler: RequestListener = (req, res) => {
         if (rest.startsWith('dm/')) return reply(res, social.dmWith(token, decodeURIComponent(rest.slice(3))));
         if (rest === 'alliance') return reply(res, social.alliance(token));
         if (rest === 'market') return reply(res, social.listings(token, url.searchParams.get('kind') ?? undefined, url.searchParams.get('id') ?? undefined));
+        if (rest === 'market/orders') return reply(res, social.orders(token, url.searchParams.get('kind') ?? undefined, url.searchParams.get('id') ?? undefined));
+        if (rest === 'market/prices') return reply(res, social.prices(token, url.searchParams.get('kind') ?? undefined, url.searchParams.get('id') ?? undefined));
         if (rest === 'profile') return reply(res, profiles.profile(token, ''));
         if (rest.startsWith('profile/')) return reply(res, profiles.profile(token, decodeURIComponent(rest.slice(8))));
         if (rest === 'friends') return reply(res, profiles.friends(token));
@@ -791,6 +862,12 @@ const handler: RequestListener = (req, res) => {
           return reply(res, social.buy(token, body['listingId'], body['amount']));
         case 'market/cancel':
           return reply(res, social.cancel(token, body['listingId']));
+        case 'market/order':
+          return reply(res, social.createOrder(token, body['kind'], body['id'], body['amount'], body['price']));
+        case 'market/fill':
+          return reply(res, social.fill(token, body['orderId'], body['amount']));
+        case 'market/order-cancel':
+          return reply(res, social.cancelOrder(token, body['orderId']));
         case 'profile':
           return reply(res, profiles.edit(token, body['bio'], body['emblem'], body['title']));
         case 'friends/request':

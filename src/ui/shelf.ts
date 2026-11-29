@@ -57,6 +57,8 @@ export const DEFAULT_SHELF: ShelfState = {
   sellItem: '',
   sellAmount: '',
   sellPrice: '',
+  orderAmount: '',
+  orderPrice: '',
   donate: '',
   payoutTo: '',
   payoutAmount: '',
@@ -469,6 +471,73 @@ function listingItem(l: ListingView, on: boolean, now: number): string {
   </button>`;
 }
 
+
+/** Best ask, best bid, last trade and a two-week line of daily average prices. */
+function priceStrip(host: Host, kind: GoodKind, itemId: string): string {
+  const p = host.social.pricesFor(kind, itemId);
+  if (!p) return '<div class="price-strip quiet"><span class="fine">Reading prices…</span></div>';
+  const cell = (label: string, v: number | null, cls = ''): string => `<div class="${cls}"><span>${label}</span><b>${v === null ? '—' : `${num(v)} cr`}</b></div>`;
+  let spark = '<span class="fine">No trades in the last two weeks.</span>';
+  if (p.days.length) {
+    const w = 180;
+    const h = 40;
+    const lo = Math.min(...p.days.map((d) => d.low));
+    const hi = Math.max(...p.days.map((d) => d.high));
+    const span = Math.max(1, hi - lo);
+    const x = (i: number): number => (p.days.length === 1 ? w / 2 : (i / (p.days.length - 1)) * (w - 8) + 4);
+    const y = (v: number): number => h - 4 - ((v - lo) / span) * (h - 8);
+    const bars = p.days.map((d, i) => `<line x1="${x(i)}" x2="${x(i)}" y1="${y(d.high)}" y2="${y(d.low)}" class="range"/>`).join('');
+    const line = p.days.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(d.avg).toFixed(1)}`).join('');
+    const dots = p.days.map((d, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(d.avg).toFixed(1)}" r="2.6"/>`).join('');
+    const vol = p.days.reduce((t, d) => t + d.volume, 0);
+    spark = `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Daily average price over ${p.days.length} days">${bars}<path d="${line}"/>${dots}</svg><span class="fine">${p.days.length} day${p.days.length === 1 ? '' : 's'} · ${num(vol)} traded · range ${num(lo)}–${num(hi)} cr</span>`;
+  }
+  return `<div class="price-strip">${cell('Cheapest offer', p.bestAsk)}${cell('Best bid', p.bestBid)}${cell('Last trade', p.last)}<div class="spark-cell">${spark}</div></div>`;
+}
+
+/** Buy orders for one good that the player could sell into. */
+function bidsFor(host: Host, kind: GoodKind, itemId: string, have: number): string {
+  const bids = host.social.bids.filter((o) => o.kind === kind && o.itemId === itemId && !o.mine);
+  if (!bids.length) return '<p class="fine">Nobody is bidding for this right now. List it below and buyers come to you.</p>';
+  return `<div class="table-wrap"><table class="listings bids">
+    <thead><tr><th>Buyer</th><th>Wants</th><th>Pays each</th><th></th></tr></thead>
+    <tbody>${bids
+      .slice(0, 6)
+      .map((o) => {
+        const n = Math.min(have, o.remaining);
+        return `<tr><td>${esc(o.buyer)}</td><td class="n">${num(o.remaining)}</td><td class="n">${num(o.price)} cr</td>
+          <td class="act"><button class="primary small" data-act="market-fill" data-v="${o.id}" data-n="${n}" ${n > 0 ? '' : 'disabled'}>Sell ${num(n)}</button></td></tr>`;
+      })
+      .join('')}</tbody></table></div>`;
+}
+
+/** Post a standing buy order for a good. */
+function orderForm(host: Host, ui: UiState, kind: GoodKind, itemId: string): string {
+  const state = host.state();
+  const shelf = ui.shelf;
+  const amount = toInt(shelf.orderAmount);
+  const price = toInt(shelf.orderPrice);
+  const total = amount * price;
+  const reasons: string[] = [];
+  if (amount <= 0) reasons.push('Order a positive whole number of units.');
+  if (price <= 0) reasons.push('Offer a positive whole number of credits per unit.');
+  if (total > state.credits) reasons.push(`Holds ${num(total)} credits; you have ${num(state.credits)}.`);
+  return `<h4>Or post a buy order</h4>
+    <div class="row-form three">
+      <label for="order-amount">Units</label>
+      <input id="order-amount" type="number" inputmode="numeric" min="1" step="1" data-field="orderAmount" value="${esc(shelf.orderAmount)}" />
+      <span></span>
+    </div>
+    <div class="row-form three">
+      <label for="order-price">Pay each</label>
+      <input id="order-price" type="number" inputmode="numeric" min="1" step="1" data-field="orderPrice" data-enter="market-order" value="${esc(shelf.orderPrice)}" />
+      <span class="fine">Sellers fill it when they like your price.</span>
+    </div>
+    ${amount > 0 && price > 0 ? reasons.map((r) => `<p class="fine reason">${esc(r)}</p>`).join('') : ''}
+    <div class="detail-cta"><button data-act="market-order" data-v="${kind}" data-m="${esc(itemId)}" data-n="${amount}" data-p="${price}" ${reasons.length ? 'disabled' : ''}>Post order: ${num(amount)} at ${num(price)} cr (${num(total)} held)</button></div>
+    <p class="fine">The credits leave your campaign into escrow now and the goods arrive as sellers fill it. Orders run 72 hours; what is unfilled comes back. Up to 10 at once.</p>`;
+}
+
 function renderBuy(host: Host, ui: UiState, now: number): string {
   const social = host.social;
   const state = host.state();
@@ -479,7 +548,12 @@ function renderBuy(host: Host, ui: UiState, now: number): string {
   </div>`;
   const listings = social.listings.filter((l) => !shelf.marketKind || l.kind === shelf.marketKind);
   if (!listings.length) {
-    return kinds + empty('Nothing on offer', shelf.marketKind ? `No open listings for ${KIND_LABEL[shelf.marketKind].toLowerCase()} right now. Tallow still sells raw stock at 2.5x on the Station screen.` : 'No open listings right now. Be the first: list from the Sell tab.');
+    const k = shelf.marketKind && shelf.marketKind !== 'module' ? shelf.marketKind : '';
+    return (
+      kinds +
+      empty('Nothing on offer', shelf.marketKind ? `No open listings for ${KIND_LABEL[shelf.marketKind].toLowerCase()} right now. Post a buy order and sellers come to you; Tallow still sells raw stock at 2.5x on the Station screen.` : 'No open listings right now. Pick a good above to post a buy order, or list from the Sell tab.') +
+      (k ? `<article class="panel buy-card">${priceStrip(host, k, '')}${orderForm(host, ui, k, '')}</article>` : '')
+    );
   }
   const picked = listings.find((l) => l.id === shelf.buyListing) ?? listings[0];
   if (!picked) return kinds;
@@ -501,6 +575,7 @@ function renderBuy(host: Host, ui: UiState, now: number): string {
     <div class="split-detail">
       <article class="panel buy-card" data-key="buy-${picked.id}">
         <header class="panel-head"><h3>${goodIcon(picked.kind, 22)} ${esc(goodName(picked.kind, picked.itemId))}</h3><span>${timeLeft(picked.expiresAt, now) || 'lapsed'}</span></header>
+        ${priceStrip(host, picked.kind, picked.itemId)}
         ${module ? `<p class="fine">${RARITY_NAMES[module.rarity]} ${esc(module.slot)} module · +${module.bonusPct}% ${esc(module.stat)}</p>` : ''}
         <div class="stat-grid four">
           <div><span>Per unit</span><b>${num(picked.price)} cr</b></div>
@@ -518,6 +593,7 @@ function renderBuy(host: Host, ui: UiState, now: number): string {
         ${reasons.map((r) => `<p class="fine reason">${esc(r)}</p>`).join('')}
         <div class="detail-cta"><button class="primary big" data-act="market-buy" data-v="${picked.id}" data-n="${amount}" ${reasons.length ? 'disabled' : ''}>Buy ${num(amount)} for ${num(total)} cr</button></div>
         <p class="fine">Credits leave your campaign and the goods arrive in the warehouse as soon as the server confirms. Partial lots are fine: the rest stays listed.</p>
+        ${orderForm(host, ui, picked.kind, picked.itemId)}
       </article>
     </div>
   </div>`;
@@ -568,6 +644,10 @@ function renderSell(host: Host, ui: UiState): string {
       <article class="panel sell-card" data-key="sell-${picked.kind}-${esc(picked.itemId)}">
         <header class="panel-head"><h3>${goodIcon(picked.kind, 22)} List ${esc(name)}</h3><span>${num(picked.count)} held</span></header>
         ${module ? `<p class="fine">${RARITY_NAMES[module.rarity]} ${esc(module.slot)} module · +${module.bonusPct}% ${esc(module.stat)}</p>` : ''}
+        ${priceStrip(host, picked.kind, picked.itemId)}
+        <h4>Sell now to a buy order</h4>
+        ${bidsFor(host, picked.kind, picked.itemId, picked.count)}
+        <h4>Or list it</h4>
         <div class="row-form three">
           <label for="sell-amount">Units</label>
           <input id="sell-amount" type="number" inputmode="numeric" min="1" max="${picked.count}" step="1" data-field="sellAmount" placeholder="${num(picked.count)}" value="${esc(shelf.sellAmount)}" />
@@ -592,6 +672,25 @@ function renderSell(host: Host, ui: UiState): string {
 }
 
 function renderMine(host: Host, now: number): string {
+  return renderMyListings(host, now) + renderMyOrders(host, now);
+}
+
+function renderMyOrders(host: Host, now: number): string {
+  const mine = host.social.myBids;
+  if (!mine.length) return '<h3 class="list-head">Your buy orders</h3><p class="fine">None up. Post one from the Buy tab: pick a good, set units and a price.</p>';
+  const rows = mine
+    .map(
+      (o) => `<tr><td>${goodIcon(o.kind, 16)} ${esc(goodName(o.kind, o.itemId))}</td><td class="n">${num(o.remaining)}</td><td class="n">${num(o.price)} cr</td>
+        <td class="n">${num(o.remaining * o.price)} cr</td><td>${timeLeft(o.expiresAt, now) || 'lapsed'}</td>
+        <td class="act"><button class="small" data-act="market-order-cancel" data-v="${o.id}">Withdraw</button></td></tr>`,
+    )
+    .join('');
+  return `<h3 class="list-head">Your buy orders</h3><div class="table-wrap"><table class="listings">
+    <thead><tr><th>Good</th><th>Still wanted</th><th>Pays each</th><th>Held</th><th>Expires</th><th></th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+function renderMyListings(host: Host, now: number): string {
   const mine = host.social.mine;
   if (!mine.length) return empty('No listings of yours', 'List goods from the Sell tab. They stay up for 72 hours.');
   const rows = mine
@@ -619,7 +718,7 @@ function renderMarket(host: Host, ui: UiState): string {
   const seg = (id: 'buy' | 'sell' | 'mine', label: string, badge = 0): string =>
     `<button class="${sub === id ? 'on' : ''}" data-act="shelf-market" data-v="${id}" aria-pressed="${sub === id}">${esc(label)}${badge ? `<i>${badge}</i>` : ''}</button>`;
   const body = sub === 'sell' ? renderSell(host, ui) : sub === 'mine' ? renderMine(host, now) : renderBuy(host, ui, now);
-  return `<div class="seg-tabs" role="tablist">${seg('buy', 'Buy')}${seg('sell', 'Sell')}${seg('mine', 'My listings', host.social.mine.length)}</div>${body}`;
+  return `<div class="seg-tabs" role="tablist">${seg('buy', 'Buy')}${seg('sell', 'Sell')}${seg('mine', 'Mine', host.social.mine.length + host.social.myBids.length)}</div>${body}`;
 }
 
 

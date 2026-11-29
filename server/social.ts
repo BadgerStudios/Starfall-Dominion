@@ -87,6 +87,32 @@ export interface ListingRow {
   status: ListingStatus;
 }
 
+export type OrderStatus = 'open' | 'filled' | 'cancelled' | 'expired';
+
+/** A standing buy order: credits for `remaining` units at `price` each are held in escrow. */
+export interface OrderRow {
+  id: number;
+  buyer: number;
+  kind: GoodKind;
+  itemId: string;
+  quantity: number;
+  remaining: number;
+  price: number;
+  createdAt: number;
+  expiresAt: number;
+  status: OrderStatus;
+}
+
+/** One completed trade, for price history. */
+export interface TradeRow {
+  id: number;
+  at: number;
+  kind: GoodKind;
+  itemId: string;
+  amount: number;
+  price: number;
+}
+
 /** Persistence the shared layer needs. `Store` in world.ts extends it. */
 export interface SocialStore {
   /** Run `fn` atomically: everything it writes is kept or none of it is. */
@@ -128,6 +154,16 @@ export interface SocialStore {
   listingsBySeller(accountId: number): ListingRow[];
   sinkAdd(amount: number): void;
   sinkTotal(): number;
+
+  orderInsert(row: Omit<OrderRow, 'id'>): OrderRow;
+  orderById(id: number): OrderRow | undefined;
+  orderUpdate(row: OrderRow): void;
+  /** Every order still holding escrow (status open), lapsed or not. */
+  ordersOpen(): OrderRow[];
+  ordersByBuyer(accountId: number): OrderRow[];
+  tradeInsert(row: Omit<TradeRow, 'id'>): void;
+  /** Trades in one good since `since`, oldest first. */
+  tradesFor(kind: GoodKind, itemId: string, since: number): TradeRow[];
 }
 
 /* --------------------------------------------------------------- limits */
@@ -138,6 +174,9 @@ export const CHAT_KEEP = 500;
 export const CHAT_PAGE = 100;
 export const ALLIANCE_MAX_MEMBERS = 50;
 export const LISTINGS_PER_ACCOUNT = 20;
+export const ORDERS_PER_ACCOUNT = 10;
+/** Days of price history the market screen shows. */
+export const HISTORY_DAYS = 14;
 export const LISTING_HOURS = 72;
 /** Market fee in percent, destroyed on every sale. */
 export const MARKET_FEE_PCT = 5;
@@ -249,6 +288,28 @@ export interface ListingView {
   expiresAt: number;
   status: ListingStatus;
   mine: boolean;
+}
+
+export interface OrderView {
+  id: number;
+  buyer: string;
+  kind: GoodKind;
+  itemId: string;
+  remaining: number;
+  price: number;
+  expiresAt: number;
+  status: OrderStatus;
+  mine: boolean;
+}
+
+/** One good's market at a glance, and its history by day. */
+export interface PriceView {
+  kind: GoodKind;
+  itemId: string;
+  bestAsk: number | null;
+  bestBid: number | null;
+  last: number | null;
+  days: { day: number; low: number; high: number; avg: number; volume: number }[];
 }
 
 export interface ConservationLine {
@@ -695,6 +756,15 @@ export class Social {
    * cancels it once there is room.
    */
   private sweep(now: number): void {
+    for (const o of this.store.ordersOpen()) {
+      if (o.expiresAt > now) continue;
+      const r = this.run(() => {
+        if (o.remaining > 0) this.move(o.buyer, { type: 'transfer_in', kind: 'credits', amount: o.remaining * o.price });
+        o.status = 'expired';
+        this.store.orderUpdate(o);
+      });
+      if (r.ok) this.store.audit({ at: now, accountId: o.buyer, type: 'order_expire', accepted: true, detail: String(o.id) });
+    }
     for (const l of this.store.listingsOpen()) {
       if (l.expiresAt > now) continue;
       const r = this.run(() => {
@@ -805,6 +875,7 @@ export class Social {
       l.remaining -= amount;
       if (l.remaining === 0) l.status = 'sold';
       this.store.listingUpdate(l);
+      this.store.tradeInsert({ at: now, kind: l.kind, itemId: l.itemId, amount, price: l.price });
       this.store.audit({ at: now, accountId: account.id, type: 'listing_buy', accepted: true, detail: `${l.id}:${amount}:${total}:${fee}` });
       return { listing: this.listingView(l, account.id), paid: total, fee };
     });
@@ -826,6 +897,160 @@ export class Social {
       this.store.audit({ at: this.clock(), accountId: account.id, type: 'listing_cancel', accepted: true, detail: String(l.id) });
       return this.listingView(l, account.id);
     });
+  }
+
+  /* ---------------------------------------------------------- buy orders */
+
+  private orderView(o: OrderRow, viewer: number): OrderView {
+    return { id: o.id, buyer: this.nameOf(o.buyer), kind: o.kind, itemId: o.itemId, remaining: o.remaining, price: o.price, expiresAt: o.expiresAt, status: o.status, mine: o.buyer === viewer };
+  }
+
+  /** Open buy orders, best price first, plus the caller's own. */
+  orders(token: unknown, kind: unknown, itemId: unknown): Result<{ orders: OrderView[]; mine: OrderView[] }> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const now = this.clock();
+    this.sweep(now);
+    const filterKind = GOOD_KINDS.find((k) => k === kind);
+    const filterId = typeof itemId === 'string' && itemId.length <= 40 ? itemId : undefined;
+    const open = this.store
+      .ordersOpen()
+      .filter((o) => o.expiresAt > now && (!filterKind || o.kind === filterKind) && (!filterId || o.itemId === filterId))
+      .sort((a, b) => b.price - a.price || a.id - b.id)
+      .slice(0, 200);
+    const mine = this.store
+      .ordersByBuyer(auth.value.id)
+      .filter((o) => o.status === 'open')
+      .sort((a, b) => b.id - a.id);
+    return { ok: true, value: { orders: open.map((o) => this.orderView(o, auth.value.id)), mine: mine.map((o) => this.orderView(o, auth.value.id)) } };
+  }
+
+  /** Post a buy order: the credits for every unit leave the buyer's campaign into escrow now. */
+  createOrder(token: unknown, kind: unknown, itemId: unknown, amount: unknown, price: unknown): Result<OrderView> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const account = auth.value;
+    const good = GOOD_KINDS.find((k) => k === kind);
+    if (!good) return fail(400, 'Only stock, refined materials, hull components and modules can be ordered.');
+    let id = '';
+    if (good === 'module') {
+      if (typeof itemId !== 'string' || itemId.length > 40 || !Object.prototype.hasOwnProperty.call(MODULE_BY_ID, itemId)) return fail(400, 'No such module.');
+      id = itemId;
+    } else if (itemId !== undefined && itemId !== '') {
+      return fail(400, 'Only modules carry an id.');
+    }
+    if (!isInt(amount, 1, LISTING_MAX_UNITS)) return fail(400, 'Order a positive whole number of units.');
+    if (!isInt(price, 1, LISTING_MAX_PRICE)) return fail(400, 'Price is a positive whole number of credits per unit.');
+    const escrow = amount * price;
+    if (!Number.isSafeInteger(escrow)) return fail(400, 'That order is too large.');
+    const now = this.clock();
+    this.sweep(now);
+    return this.run(() => {
+      const open = this.store.ordersByBuyer(account.id).filter((o) => o.status === 'open').length;
+      if (open >= ORDERS_PER_ACCOUNT) return refuse(409, `You already have ${ORDERS_PER_ACCOUNT} buy orders up.`);
+      this.move(account.id, { type: 'transfer_out', kind: 'credits', amount: escrow });
+      const row = this.store.orderInsert({
+        buyer: account.id,
+        kind: good,
+        itemId: id,
+        quantity: amount,
+        remaining: amount,
+        price,
+        createdAt: now,
+        expiresAt: now + LISTING_HOURS * 3600_000,
+        status: 'open',
+      });
+      this.store.audit({ at: now, accountId: account.id, type: 'order_create', accepted: true, detail: `${row.id}:${good}${id ? ':' + id : ''}:${amount}@${price}` });
+      return this.orderView(row, account.id);
+    });
+  }
+
+  /**
+   * Sell into a buy order. The seller's goods go to the buyer; the escrowed
+   * credits go to the seller less the fee, which is destroyed. If the goods
+   * will not fit in the buyer's warehouse, nothing moves.
+   */
+  fill(token: unknown, orderId: unknown, amount: unknown): Result<{ order: OrderView; earned: number; fee: number }> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const account = auth.value;
+    if (!isInt(orderId, 1, 2 ** 31)) return fail(400, 'Which order?');
+    if (!isInt(amount, 1, LISTING_MAX_UNITS)) return fail(400, 'Sell a positive whole number of units.');
+    const now = this.clock();
+    this.sweep(now);
+    return this.run(() => {
+      const o = this.store.orderById(orderId);
+      if (!o || o.status !== 'open' || o.expiresAt <= now) return refuse(404, 'That order is gone.');
+      if (o.buyer === account.id) return refuse(400, 'That is your own order. Cancel it instead.');
+      if (amount > o.remaining) return refuse(400, `They only want ${o.remaining} more.`);
+      const total = o.price * amount;
+      const fee = Math.floor((total * MARKET_FEE_PCT) / 100);
+      this.move(account.id, { type: 'transfer_out', ...this.goods(o.kind, o.itemId, amount) });
+      const delivered = this.world.transfer(o.buyer, { type: 'transfer_in', ...this.goods(o.kind, o.itemId, amount) });
+      if (!delivered.ok) refuse(409, 'The buyer has no room for that right now.');
+      if (total - fee > 0) this.move(account.id, { type: 'transfer_in', kind: 'credits', amount: total - fee });
+      this.store.sinkAdd(fee);
+      o.remaining -= amount;
+      if (o.remaining === 0) o.status = 'filled';
+      this.store.orderUpdate(o);
+      this.store.tradeInsert({ at: now, kind: o.kind, itemId: o.itemId, amount, price: o.price });
+      this.store.audit({ at: now, accountId: account.id, type: 'order_fill', accepted: true, detail: `${o.id}:${amount}:${total}:${fee}` });
+      return { order: this.orderView(o, account.id), earned: total - fee, fee };
+    });
+  }
+
+  /** Withdraw a buy order and return the credits still in escrow. */
+  cancelOrder(token: unknown, orderId: unknown): Result<OrderView> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const account = auth.value;
+    if (!isInt(orderId, 1, 2 ** 31)) return fail(400, 'Which order?');
+    return this.run(() => {
+      const o = this.store.orderById(orderId);
+      if (!o || o.buyer !== account.id) return refuse(404, 'No such order of yours.');
+      if (o.status !== 'open') return refuse(409, 'That order is already closed.');
+      if (o.remaining > 0) this.move(account.id, { type: 'transfer_in', kind: 'credits', amount: o.remaining * o.price });
+      o.status = 'cancelled';
+      this.store.orderUpdate(o);
+      this.store.audit({ at: this.clock(), accountId: account.id, type: 'order_cancel', accepted: true, detail: String(o.id) });
+      return this.orderView(o, account.id);
+    });
+  }
+
+  /** Best ask, best bid, last trade and daily history for one good. */
+  prices(token: unknown, kind: unknown, itemId: unknown): Result<PriceView> {
+    const auth = this.world.authenticate(token);
+    if (!auth.ok) return auth;
+    const good = GOOD_KINDS.find((k) => k === kind);
+    if (!good) return fail(400, 'Which good?');
+    const id = good === 'module' && typeof itemId === 'string' && itemId.length <= 40 ? itemId : '';
+    const now = this.clock();
+    this.sweep(now);
+    const asks = this.store.listingsOpen().filter((l) => l.kind === good && l.itemId === id && l.expiresAt > now);
+    const bids = this.store.ordersOpen().filter((o) => o.kind === good && o.itemId === id && o.expiresAt > now);
+    const DAY = 86_400_000;
+    const trades = this.store.tradesFor(good, id, now - HISTORY_DAYS * DAY);
+    const byDay = new Map<number, { low: number; high: number; value: number; volume: number }>();
+    for (const t of trades) {
+      const day = Math.floor(t.at / DAY) * DAY;
+      const d = byDay.get(day) ?? { low: t.price, high: t.price, value: 0, volume: 0 };
+      d.low = Math.min(d.low, t.price);
+      d.high = Math.max(d.high, t.price);
+      d.value += t.price * t.amount;
+      d.volume += t.amount;
+      byDay.set(day, d);
+    }
+    return {
+      ok: true,
+      value: {
+        kind: good,
+        itemId: id,
+        bestAsk: asks.length ? Math.min(...asks.map((l) => l.price)) : null,
+        bestBid: bids.length ? Math.max(...bids.map((o) => o.price)) : null,
+        last: trades.at(-1)?.price ?? null,
+        days: [...byDay].sort((a, b) => a[0] - b[0]).map(([day, d]) => ({ day, low: d.low, high: d.high, avg: Math.round(d.value / d.volume), volume: d.volume })),
+      },
+    };
   }
 
   /* -------------------------------------------------------- conservation */
@@ -858,6 +1083,7 @@ export class Social {
     add(held, 'credits', this.store.sinkTotal());
     for (const a of this.store.allAlliances()) add(held, 'credits', a.treasury);
     for (const l of this.store.listingsOpen()) add(held, l.kind === 'module' ? `module:${l.itemId}` : l.kind, l.remaining);
+    for (const o of this.store.ordersOpen()) add(held, 'credits', o.remaining * o.price);
     const keys = [...new Set([...campaigns.keys(), ...held.keys()])].sort();
     const lines = keys.map((kind) => ({ kind, campaigns: campaigns.get(kind) ?? 0, held: held.get(kind) ?? 0 }));
     return { ok: lines.every((l) => l.campaigns === l.held), lines };

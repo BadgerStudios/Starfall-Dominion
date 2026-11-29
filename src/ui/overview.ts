@@ -664,7 +664,7 @@ const TIPS: Record<string, string> = {
   'refit:fit': 'Fit modules into a ship\'s slots. Each module draws power; the bar shows what the hull can supply.',
   'refit:fabricate': 'Make modules from refined materials. Better modules need a higher refinery level.',
   ledger: 'Every credit and unit that has ever moved, and your standing with each faction.',
-  shelf: 'The online world: chat, other players, alliances and the market. Sign in from the avatar menu at the top right.',
+  shelf: 'The online world: chat and direct messages, other players, alliances, and the market, where you can buy, sell, or post buy orders. Tap any name for their profile. Offline players sign in from the avatar menu at the top right.',
 };
 
 export function tipKey(drawer: string, tab: string): string {

@@ -14,9 +14,9 @@
  * server, which pushes the campaign's new state on the next sync.
  */
 import type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, PresenceView, ProfileView } from '../../server/profiles';
-import type { AllianceView, ChatMessage, DmThread, GoodKind, InviteView, ListingView, PlayerView, Role } from '../../server/social';
+import type { AllianceView, ChatMessage, DmThread, GoodKind, InviteView, ListingView, OrderView, PlayerView, PriceView, Role } from '../../server/social';
 
-export type { AllianceView, ChatMessage, DmThread, GoodKind, InviteView, ListingView, PlayerView, Role };
+export type { AllianceView, ChatMessage, DmThread, GoodKind, InviteView, ListingView, OrderView, PlayerView, PriceView, Role };
 export type { FleetView, FriendEntry, FriendState, FriendsView, LastSeenBand, PresenceView, ProfileView };
 
 export const BIO_MAX_CHARS = 280;
@@ -90,6 +90,11 @@ export class SocialClient {
   invites: InviteView[] = [];
   listings: ListingView[] = [];
   mine: ListingView[] = [];
+  /** Open buy orders from everyone, best price first, and the player's own. */
+  bids: OrderView[] = [];
+  myBids: OrderView[] = [];
+  /** Price summaries by `kind:itemId`, with when each was read. */
+  private readonly priceCache = new Map<string, { at: number; view: PriceView }>();
   /** Last filter the market was fetched with. */
   marketKind: GoodKind | '' = '';
   /** Friends, requests both ways and blocks; null until first read. */
@@ -131,6 +136,9 @@ export class SocialClient {
     this.listings = [];
     this.mine = [];
     this.marketKind = '';
+    this.bids = [];
+    this.myBids = [];
+    this.priceCache.clear();
     this.friends = null;
     this.profiles.clear();
     this.me = null;
@@ -395,10 +403,64 @@ export class SocialClient {
     return r;
   }
 
+  async refreshOrders(): Promise<SocialResult<{ orders: OrderView[]; mine: OrderView[] }>> {
+    const key = 'orders';
+    if (this.inflight.has(key)) return { ok: true, value: { orders: this.bids, mine: this.myBids } };
+    this.inflight.add(key);
+    const r = await this.call('./api/social/market/orders', undefined, (d) => ({
+      orders: Array.isArray(d['orders']) ? (d['orders'] as OrderView[]) : [],
+      mine: Array.isArray(d['mine']) ? (d['mine'] as OrderView[]) : [],
+    }));
+    this.inflight.delete(key);
+    this.fetchedAt.set(key, Date.now());
+    if (r.ok) {
+      this.bids = r.value.orders;
+      this.myBids = r.value.mine;
+      this.hooks.changed();
+    }
+    return r;
+  }
+
+  /**
+   * The price summary for one good, from cache. A missing or stale one is
+   * fetched in the background and the screen redraws when it arrives.
+   */
+  pricesFor(kind: GoodKind, itemId: string): PriceView | null {
+    const key = `${kind}:${itemId}`;
+    const hit = this.priceCache.get(key);
+    const inflight = `prices:${key}`;
+    if ((!hit || Date.now() - hit.at > DATA_POLL_MS) && !this.inflight.has(inflight) && this.hooks.signedIn()) {
+      this.inflight.add(inflight);
+      const q = `?kind=${encodeURIComponent(kind)}${itemId ? `&id=${encodeURIComponent(itemId)}` : ''}`;
+      void this.call(`./api/social/market/prices${q}`, undefined, (d) => d as unknown as PriceView).then((r) => {
+        this.inflight.delete(inflight);
+        if (r.ok) {
+          this.priceCache.set(key, { at: Date.now(), view: r.value });
+          this.hooks.changed();
+        }
+      });
+    }
+    return hit?.view ?? null;
+  }
+
   private async marketAction<T>(path: string, body: unknown): Promise<SocialResult<T>> {
     const r = await this.call<T>(`./api/social/market/${path}`, body, (d) => d as unknown as T);
+    this.priceCache.clear();
     void this.refreshMarket();
+    void this.refreshOrders();
     return r;
+  }
+
+  createOrder(kind: GoodKind, id: string, amount: number, price: number): Promise<SocialResult<OrderView>> {
+    return this.marketAction('order', kind === 'module' ? { kind, id, amount, price } : { kind, amount, price });
+  }
+
+  fill(orderId: number, amount: number): Promise<SocialResult<{ order: OrderView; earned: number; fee: number }>> {
+    return this.marketAction('fill', { orderId, amount });
+  }
+
+  cancelOrder(orderId: number): Promise<SocialResult<OrderView>> {
+    return this.marketAction('order-cancel', { orderId });
   }
 
   createListing(kind: GoodKind, id: string, amount: number, price: number): Promise<SocialResult<ListingView>> {
@@ -568,6 +630,7 @@ export class SocialClient {
       if (due('alliance', focus.tab === 'alliance' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('alliance')) void this.refreshAlliance();
       if (due('players', focus.tab === 'players' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('players')) void this.refreshPlayers();
       if (due('market', focus.tab === 'market' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('market')) void this.refreshMarket();
+      if (focus.tab === 'market' && (due('orders', DATA_POLL_MS) || !this.fetchedAt.has('orders'))) void this.refreshOrders();
       if (due('friends', focus.tab === 'friends' ? DATA_POLL_MS : Infinity) || !this.fetchedAt.has('friends')) void this.refreshFriends();
       // The Friends tab shows the player's own profile card at the top.
       if (focus.tab === 'friends' && !this.fetchedAt.has('profile:')) void this.profile('');

@@ -11,6 +11,7 @@ import {
   LISTINGS_PER_ACCOUNT,
   LISTING_HOURS,
   MARKET_FEE_PCT,
+  ORDERS_PER_ACCOUNT,
   Social,
 } from '../server/social';
 import { Profiles } from '../server/profiles';
@@ -392,6 +393,72 @@ describe('alliances', () => {
 });
 
 /* --------------------------------------------------------------- market */
+
+describe('buy orders and prices', () => {
+  it('escrow credits, fill from sellers less the fee, refund on cancel, and conserve everything', () => {
+    const { social, world } = setup();
+    const buyer = join(world, 'Bidder');
+    const seller = join(world, 'Filler');
+    const b0 = stateOf(world, buyer);
+    const s0 = stateOf(world, seller);
+
+    expect(status(social.createOrder(buyer, 'credits', undefined, 10, 1))).toBe(400);
+    expect(status(social.createOrder(buyer, 'alloy', undefined, 0, 5))).toBe(400);
+    expect(status(social.createOrder(buyer, 'alloy', undefined, 10, 0))).toBe(400);
+    expect(status(social.createOrder(buyer, 'alloy', undefined, 10, 1_000_000))).toBe(400);
+
+    const order = ok(social.createOrder(buyer, 'alloy', undefined, 50, 7));
+    expect(stateOf(world, buyer).credits).toBe(b0.credits - 350);
+    expect(social.conservation().ok).toBe(true);
+    expect(ok(social.orders(seller, 'alloy', undefined)).orders.map((o) => o.id)).toEqual([order.id]);
+    expect(ok(social.orders(buyer, undefined, undefined)).mine.length).toBe(1);
+
+    expect(status(social.fill(buyer, order.id, 5))).toBe(400);
+    expect(status(social.fill(seller, order.id, 51))).toBe(400);
+    expect(status(social.fill(seller, 999, 1))).toBe(404);
+    const part = ok(social.fill(seller, order.id, 20));
+    const fee = Math.floor((140 * MARKET_FEE_PCT) / 100);
+    expect(part.fee).toBe(fee);
+    expect(part.earned).toBe(140 - fee);
+    expect(part.order.remaining).toBe(30);
+    expect(stateOf(world, seller).stock.alloy).toBe(s0.stock.alloy - 20);
+    expect(stateOf(world, seller).credits).toBe(s0.credits + 140 - fee);
+    expect(stateOf(world, buyer).stock.alloy).toBe(b0.stock.alloy + 20);
+    expect(social.conservation().ok).toBe(true);
+
+    expect(status(social.cancelOrder(seller, order.id))).toBe(404);
+    ok(social.cancelOrder(buyer, order.id));
+    expect(stateOf(world, buyer).credits).toBe(b0.credits - 140);
+    expect(status(social.cancelOrder(buyer, order.id))).toBe(409);
+    expect(status(social.fill(seller, order.id, 1))).toBe(404);
+    expect(social.conservation().ok).toBe(true);
+  });
+
+  it('cap open orders, expire with a refund, and report best ask, best bid, last trade and daily history', () => {
+    const { social, world, clock } = setup();
+    const buyer = join(world, 'Bidder');
+    const seller = join(world, 'Filler');
+    const b0 = stateOf(world, buyer);
+    for (let i = 0; i < ORDERS_PER_ACCOUNT; i += 1) ok(social.createOrder(buyer, 'silicate', undefined, 1, 2 + i));
+    expect(status(social.createOrder(buyer, 'silicate', undefined, 1, 2))).toBe(409);
+    ok(social.createListing(seller, 'silicate', undefined, 10, 9));
+    ok(social.fill(seller, ok(social.orders(seller, 'silicate', undefined)).orders[0]!.id, 1));
+    const p = ok(social.prices(buyer, 'silicate', undefined));
+    expect(p.bestAsk).toBe(9);
+    expect(p.bestBid).toBe(2 + ORDERS_PER_ACCOUNT - 2);
+    expect(p.last).toBe(2 + ORDERS_PER_ACCOUNT - 1);
+    expect(p.days.length).toBe(1);
+    expect(p.days[0]?.volume).toBe(1);
+    expect(status(social.prices(buyer, 'credits', undefined))).toBe(400);
+
+    clock.now += 73 * 3600_000;
+    ok(social.orders(buyer, undefined, undefined));
+    expect(ok(social.orders(buyer, undefined, undefined)).mine).toEqual([]);
+    const spent = 2 + ORDERS_PER_ACCOUNT - 1;
+    expect(stateOf(world, buyer).credits).toBe(b0.credits - spent);
+    expect(social.conservation().ok).toBe(true);
+  });
+});
 
 describe('market', () => {
   it('escrows on listing, pays the seller less the fee, and conserves everything', () => {

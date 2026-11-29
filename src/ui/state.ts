@@ -98,6 +98,9 @@ export interface ShelfState {
   sellItem: string;
   sellAmount: string;
   sellPrice: string;
+  /** Buy-order form on the Buy view. */
+  orderAmount: string;
+  orderPrice: string;
   donate: string;
   payoutTo: string;
   payoutAmount: string;

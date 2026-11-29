@@ -40,6 +40,8 @@ const SHELF_FIELDS = new Set<keyof ShelfState>([
   'buyAmount',
   'sellAmount',
   'sellPrice',
+  'orderAmount',
+  'orderPrice',
   'donate',
   'payoutTo',
   'payoutAmount',
@@ -2212,6 +2214,27 @@ export class Ui {
         });
         break;
       }
+      case 'market-order': {
+        const price = Number(target.dataset['p'] ?? 0);
+        if (!n || !price) break;
+        this.social(social.createOrder(v as GoodKind, target.dataset['m'] ?? '', n, price), (o) => {
+          this.setField('orderAmount', '');
+          this.setField('orderPrice', '');
+          this.toast(`Buy order up: ${num(n)} ${goodName(o.kind, o.itemId).toLowerCase()} at ${num(price)} credits each. ${num(n * price)} credits held until it fills.`, 'good');
+          play('confirm');
+        });
+        break;
+      }
+      case 'market-fill':
+        if (!n) break;
+        this.social(social.fill(Number(v), n), (r) => {
+          this.toast(`Sold ${num(n)} ${goodName(r.order.kind, r.order.itemId).toLowerCase()} to ${r.order.buyer} for ${num(r.earned)} credits after the fee.`, 'good');
+          play('confirm');
+        });
+        break;
+      case 'market-order-cancel':
+        this.social(social.cancelOrder(Number(v)), (o) => this.toast(`Buy order withdrawn: ${num(o.remaining * o.price)} credits back.`, 'info'));
+        break;
       case 'market-cancel':
         this.social(social.cancel(Number(v)), (l) => this.toast(`${goodName(l.kind, l.itemId)}: ${num(l.remaining)} back in the warehouse.`, 'info'));
         break;
