@@ -11,28 +11,38 @@ This file is the handoff between sessions. Versions 0.1 to 0.9 were built in cha
 - Combat (new in 0.10): three damage types, three range bands, four formations, and a doctrine for every hostile force. The player picks a formation when committing; the forecast is shown per formation.
 - Server: accounts, server-run rules, SQLite storage, audit log, rate limits, admin routes. New in 0.10: `MAX_ACCOUNTS` cap for a closed alpha, optional HTTPS (`TLS_CERT`, `TLS_KEY`), and campaigns saved under 0.9 are migrated on load.
 - Online play: the client signs in, sends orders, and adopts the server's state. Each player has a solo campaign on the server. No shared world yet.
-- 80 tests passed at 0.10, including the Phase 1 exit test (`tests/twentyhour.test.ts`); 107 after the late-game pass below. Tested on Linux only at 0.10. **Nothing has been built or run on Android yet.**
+- 80 tests passed at 0.10, including the Phase 1 exit test (`tests/twentyhour.test.ts`); 120 at 0.11 on Windows. **Nothing has been built or run on Android yet.**
 
-## Version 0.11 in progress (Windows session, Main-PC)
+## Version 0.11 (28 November 2026, Windows session on Main-PC): live
 
-Done and verified on Windows (88 tests pass; controls driven in headless Chrome):
+Everything below is merged on `main`, built, and running on the public alpha at https://starfall.badgerstudios.net. 120 tests pass on Windows (`npm test`, ~40 s).
 
-- The public alpha runs on Main-PC: `host\start-public-alpha.bat` worked unchanged; the Cloudflare tunnel's public hostname must point at `http://localhost:8787` (it was set to HTTPS, which gave 502). Players' camera lag was Chrome running with hardware acceleration off, not the game.
-- Free flight (schema 8): `order_move` sends a ship to any whole-unit point inside `SPACE_RADIUS`. A ship holding in open space has `node === SPACE` and `at` set, so every on-station rule refuses there without special cases. `order_travel` and `order_move` now redirect a ship under way from the point it has reached (`shipPoint`, linear and integer); an `order_move` to that same point is "all stop". The renderer interpolates linearly to match, so redirects never jump.
-- Map controls: one gesture model in `SystemView.bindPointer`. Tap selects; with a ship selected, tap a location or open space to send it and its group there. Hold (450 ms) or right-click anything for the hold menu (`src/ui/context.ts`); on phones it is a bottom sheet. S stops the selection. Picking is in screen space (`resolve`), so small ships are easy to hit on touch.
+- **Hosting.** `host\start-public-alpha.bat` runs the alpha from `%USERPROFILE%\starfall\starfall-dominion-main` (a copy; the git working copy is `%USERPROFILE%\starfall-dominion`). The Cloudflare tunnel's public hostname must be **HTTP** `localhost:8787` (HTTPS gave 502). The server does not start itself after a reboot until the logon task below exists. **Deploy procedure:** build in the working copy (`npm run build && npm run server:build`), stop the node process on 8787, copy `data\alpha.db*`, `dist\index.html` and `server\dist\server.mjs` to `backups\<timestamp>\`, robocopy `dist\` over, copy `server.mjs`, start the bat again, check `/health` locally and publicly. The server reads `dist/` from disk per request (ETag, Brotli), so art and models need no restart; code does.
+- **Free flight and controls** (schema 8): `order_move` to any point inside `SPACE_RADIUS`; ships under way can be redirected or stopped (`shipPoint`). One gesture model (`SystemView.bindPointer`): tap selects or sends, hold / right-click opens the hold menu (`src/ui/context.ts`), S is all stop, screen-space picking.
+- **Interface.** The six drawers are full screens (`src/ui/drawers.ts`: `SCREENS`, `TABS`, header stats, master/detail, art cards) with shortcuts C A T Y R L. Cinematic title and dialogue with painted portraits. **Scale** (`src/ui/scale.ts`): panels are laid out for 1920x1080 and zoomed as a whole with `--ui-zoom` (2x at 4K/100%, 1.33x at 1440p, ~0.9x on small laptops; Settings offers Smaller/Auto/Larger); the 3D view is never zoomed; map labels, hold ring and hold menu follow the factor in map space. Landscape phones get a thin bar and the rail on the left.
+- **Art.** `art/ART-BIBLE.md` is the style guide. 38 pictures (title, 7 portraits, 12 locations, 9 facilities, 3 hostiles, 2 backdrops, 3 endings) made with the local image studio (FLUX.2 Klein) plus 10 Blender renders live in `public/art/<group>/<id>.webp` (4K) and `<id>-1080.webp`; `art/manifest.json` holds every prompt and seed. Masters (PNG) are outside git at `%USERPROFILE%\starfall-art\masters`. `scripts/art-index.mjs` (run by `npm run build`) writes `public/art/index.json` and `public/models/index.json`; the client only asks for what is listed (`src/ui/art.ts`, `src/render/models.ts`) and falls back to procedural art otherwise. Large files go through Git LFS.
+- **Models.** 22 glTF files from `art/blender/*.py` (README there has axes, scale and node names): 9 hulls, 3 hostile craft, station core and one piece per module. `SystemView` swaps each in when loaded; `rigHull` attaches the throttle plumes. The two new doctrines (wreckers, minelayers) have no model or picture yet.
+- **Server.** `POST /api/commands` takes up to eight orders per round trip (client batches its queue). `public/` is served with path checks, ETags and Brotli. Service worker 0.11 never caches `/api`.
+- **Late game** (schema 9, see the section below): `buy`, `reclaim`, incursions, two new doctrines, level 5 for Command Core and Fusion Plant.
+- **Shared world, server side only** (`server/social.ts`, design in `docs/shared-world.md`): `transfer_in/out` through a `transfer` contra account that clients can never send; chat (`shelf`, `alliance:<id>`), player directory, alliances with roles, invites and a treasury, market with escrow, partial buys, 5% fee sink and 72 h expiry; `/admin/conservation` proves credits and goods are conserved across all campaigns. **No client UI yet.** Open UI questions are in the helper's report: chat polls `since` id in pages of 100; market prices per unit, partial buys allowed; lapsed listings whose return failed stay `open` with a past `expiresAt` (show as "collect"); standing bands at -40/-10/10/40.
+- **Store design**: `docs/store.md` (scrip ledger account, catalogue, Stripe checkout and webhook, Play Billing on Android, age gate for crates, login rewards, events). Not built.
 
-Not yet seen by eye: the hold ring's fill animation (headless Chrome here renders at 2 fps, too slow for CSS animation).
+### Rules for working on this PC (learned the hard way)
 
-Late game and balance pass (schema 9, content `0.12.0-late-game`, 107 tests pass; done on branch `work/late-game`, not yet seen in a browser):
+The PC crashed on 28 November under: the image engine (15 GB RAM when its text encoder spills from the 10 GB GPU), Blender on 8 threads, two helpers running `npm test`, and headless Chrome rasterising 4K screenshots in software, all at once.
 
-- **Buying stock**: `buy` command at Tallow's standing order, 2.5x the sell price (`BUY_PRICE_PCT`), limited by warehouse room, both sides on the ledger under reason `purchase`. Station, Market tab has "Buy 100" beside Sell. Falls to 1.5x once the Hollows are reclaimed.
-- **Shelf reclamation** (`src/content/reclamation.ts`): each derelict (hollows, needle, deepwell; quietus as the capstone, which needs the other three done and `chapter_3_complete`) is restored in three stages via the `reclaim` command. A stage needs the site surveyed and clear, an idle ship of yours on station, and credits plus refined materials plus hull components (ledger reasons `reclaim:<node>:<stage>`); it then runs as a `reclaim_done` job for 1 to 4 campaign hours. Twelve stages total 1.76 M credits, 610 components and about 9,900 refined units. Each pays standing and research; stage three grants a perk: Hollows +1 drone slot and the cheaper market, Needle +30 fleet scan on surveys and scan-gated activities plus every activity at charted sites revealed, Deepwell +1 refinery line (`refineLines`), Quietus a closing beat (`QUIETUS_CLOSE`), `shelf_reclaimed` flag and a big standing boost. State: `reclamation[node] = { stage, job }`. UI: Station, Reclamation tab; hold menu on the node when a stage can begin.
-- **Incursions**: once `chapter_1_complete` is granted an `incursion` job is booked 60 to 120 minutes out (`scheduleIncursion`, seeded dice). It picks a charted belt or outpost with nobody there (never Tallow), one of five forces (`INCURSION_FORCES`), strength 200 + 40% of the fleet's engagement strength (clamped 250 to 2000) with a ±10% roll, and books an `incursion_end` 3 to 5 hours later. The force is a normal hostile with `incursion: true, until`; clearing it pays salvage as usual and drops the end job. Mining (`assign_mining`, and `mine_yield` mid-run) and activities now refuse at a hostile site. Shown as a toast, log line, the hint bar and the hold-menu subtitle.
-- **Two new doctrines**: `wreckers` (kinetic, close, weak to explosive, resists kinetic) and `minelayers` (explosive, long, weak to energy, resists kinetic). Five in all, each with a distinct profile. No hostile art yet for the two new ones (falls back).
-- **Level 5** for Command Core (150 k credits) and Fusion Plant (120 k credits), one hour each.
-- Migration 8 to 9 adds `reclamation` and, for a save already past chapter one, books the first incursion. `hashState` covers reclamation and incursion flags. `sanitizeCommand` accepts `buy` and `reclaim` field by field.
+- Never rasterise above 1440p in headless Chrome; emulate 4K layouts with `deviceScaleFactor: 0.5`. One browser at a time, and none while the image engine is generating.
+- Image generation: one job at a time, Klein or Z-Image only (Chroma took free RAM to 0.27 GB), free the engine between jobs (`/api/engine?action=free` on the studio), require >= 8 GB free RAM before a submit.
+- Blender: CPU only, `-t 6`, one process, check free RAM before every export or render.
+- At most two helpers at once; one `npm test` at a time anywhere on the machine (the load test is CPU-heavy).
+- Keep a guard running that acts, not just warns: under 2.5 GB free kill headless Chrome, under 1.5 GB free the engine, under 1 GB stop Blender.
 
-Next: Phase 2 graphics (Blender-modelled hulls and station as glTF, lighting, effects, interface restyle), then Lucid's list of missing features.
+### Still open
+
+- Lucid runs these two (the session's permission checks refuse them): `git -C %USERPROFILE%\starfall-dominion push origin main`, and the logon task `schtasks /Create /TN "Starfall alpha server" /SC ONLOGON /RL LIMITED /F /TR "cmd.exe /c start \"Starfall alpha\" /D \"%USERPROFILE%\starfall\starfall-dominion-main\" \"%USERPROFILE%\starfall\starfall-dominion-main\host\start-public-alpha.bat\""`.
+- Blender polish pass (Ember red, gunline detail, Glaive/Sable silhouettes) was running at the time of writing; redeploy `public/models` and `public/art/ships` when it lands.
+- Shared-world client UI (chat drawer, players, alliance screen, market screen); store slice 1 (`docs/store.md`); Android build (SDK, Java 21 and Android Studio are installed; needs free RAM); desktop (Electron not in package.json); art and models for wreckers and minelayers; the hold ring's fill animation has still not been seen on a real screen.
+- Known: online, a predicted dice roll can differ from the server's until the next sync. Refined materials and components have no storage ceiling (design call).
 
 Full plan with phases, decisions and research: https://claude.ai/artifact/MXjxQwVMfoFrRBMEVeCCng
 Research report: `docs/Starfall success factors research.md`
@@ -40,9 +50,9 @@ Feature history: `README.md`
 
 ## First jobs on this PC
 
-1. `npm install`, then `npm test` and `npm run build`. Confirm all 80 tests pass on Windows.
-2. Start the alpha and beta servers: `host\start-alpha.bat` (port 8787) and `host\start-beta.bat` (port 8788). These scripts were written on Linux and have never been run. Fix them if they fail.
-3. Open http://localhost:8787, choose Play online, create an account, send an order, reload. Confirm it stays signed in.
+1. Done: `npm install`, `npm test` (120 pass) and `npm run build` on Windows.
+2. Done: `host\start-public-alpha.bat` and `host\start-beta.bat` both run unchanged on Windows (`start-alpha.bat` is the same script on 8787 and cannot run beside the public one).
+3. Done by the alpha's first player: Play online, create an account, send an order, reload.
 4. Android: `npm run android:sync`, then build the APK in `android/`. Never built.
 5. Desktop: `npm run desktop` (Electron wrapper in `desktop/main.cjs`). Never run; Electron is not in package.json yet.
 
