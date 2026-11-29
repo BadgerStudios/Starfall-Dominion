@@ -342,17 +342,33 @@ export class Ui {
       <p class="title-kicker">Badger Studios presents</p>
       <h1>Starfall<span>Dominion</span></h1>
       <p class="title-sub">A hundred years ago the Vantor Shelf went quiet in a single hour. Somebody is still keeping the books.</p>
-      <div class="title-actions">
-        ${
-          on.signedIn
-            ? `<button class="primary" data-act="title-continue">Continue online as ${esc(on.name)}</button><button data-act="online-out">Sign out</button>`
-            : `${has ? '<button class="primary" data-act="title-continue">Continue campaign</button>' : '<button class="primary" data-act="title-begin">Begin campaign</button>'}
-        ${has ? '<button data-act="ask-new">New campaign</button>' : ''}
-        ${on.available ? '<button data-act="online-open">Play online</button>' : ''}`
-        }
-        <button data-act="settings">Settings</button>
+      <div class="title-modes">
+        <section class="mode${on.signedIn ? '' : ' primary-mode'}">
+          <h2>Campaign</h2>
+          <p>Solo, on this device. Three chapters, three endings, 500 activities. Saved in this browser; nothing here carries to the Shelf.</p>
+          <div class="mode-actions">
+            <button class="${on.signedIn ? '' : 'primary'}" data-act="title-campaign">${has ? 'Continue campaign' : 'Begin campaign'}</button>
+            ${has ? '<button data-act="ask-new">New campaign</button>' : ''}
+          </div>
+        </section>
+        <section class="mode${on.signedIn ? ' primary-mode' : ''}${on.available ? '' : ' off'}">
+          <h2>The Shelf online</h2>
+          <p>${
+            on.available
+              ? 'The persistent world: your commander lives on the server, keeps running while you are away, and shares the Shelf with other players. Separate from the campaign.'
+              : 'The persistent world. Not available from this copy of the game: open the alpha at starfall.badgerstudios.net.'
+          }</p>
+          <div class="mode-actions">
+            ${
+              on.signedIn
+                ? `<button class="primary" data-act="title-online">Continue as ${esc(on.name)}</button><button data-act="online-out">Sign out</button>`
+                : `<button class="${on.available ? 'primary' : ''}" data-act="title-online" ${on.available ? '' : 'disabled'}>Sign in or create a commander</button>`
+            }
+          </div>
+        </section>
       </div>
-      <p class="title-foot">Build 0.11 · ${on.available ? 'Online play is available on this server.' : 'Three chapters, three endings, 500 activities.'}</p>
+      <div class="title-actions"><button data-act="settings">Settings</button></div>
+      <p class="title-foot">Build 0.11${on.signedIn ? ` · signed in as ${esc(on.name)}` : ''}</p>
     </div>`;
   }
 
@@ -1042,7 +1058,14 @@ export class Ui {
       }
       return;
     }
-    if (this.ui.title) return;
+    if (this.ui.title) {
+      // On the title only a dialog (sign-in, settings) answers Escape.
+      if (e.key === 'Escape' && this.ui.modal) {
+        this.ui.modal = null;
+        this.invalidate();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       if (this.ui.ctx) this.ui.ctx = null;
       else if (this.ui.modal) this.ui.modal = null;
@@ -1163,6 +1186,16 @@ export class Ui {
         break;
       case 'title-continue':
         ui.title = false;
+        break;
+      case 'title-campaign':
+        // The campaign is the offline save on this device; leave an online session first.
+        if (this.host.online().signedIn) this.host.signOut();
+        ui.title = false;
+        if (!this.host.hasSave()) this.showIntro();
+        break;
+      case 'title-online':
+        if (this.host.online().signedIn) ui.title = false;
+        else this.onlineModal('');
         break;
       case 'title-begin':
         ui.title = false;
