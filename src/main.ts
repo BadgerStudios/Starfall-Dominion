@@ -1,4 +1,6 @@
 import './ui/style.css';
+import { NODE_BY_ID } from './content';
+import { SPECIES_BY_ID } from './content/species';
 import './ui/screens.css';
 import './ui/sovereign.css';
 import '@fontsource/cinzel/latin-500.css';
@@ -233,6 +235,24 @@ function boot(): void {
   // Ship portraits for the interface, rendered once from the real models.
   const thumbs = renderHullThumbnails(HULLS);
 
+  // The Shelf's peoples: who this device has seen, where their ships are, and their radio chatter.
+  const PEOPLES_KEY = 'starfall.peoples';
+  const peoples = {
+    seen: new Set<string>(
+      (() => {
+        try {
+          const raw = JSON.parse(window.localStorage.getItem(PEOPLES_KEY) ?? '[]') as unknown;
+          return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+        } catch {
+          return [];
+        }
+      })(),
+    ),
+    where: {} as Record<string, string[]>,
+    radio: [] as string[],
+    lastRadio: 0,
+  };
+
   const host: Host = {
     state: () => state,
     send(cmd: Command): SimEvent[] {
@@ -333,6 +353,8 @@ function boot(): void {
       }
       return storeInfo.payments;
     },
+    peoples: () => ({ seen: peoples.seen, where: peoples.where }),
+    radio: () => peoples.radio,
     async checkout(productId: string): Promise<string | null> {
       if (!isOnline()) return 'Sign in to the Shelf first.';
       // Google Play requires its own billing for in-app purchases; until that is wired, the app does not sell scrip.
@@ -372,7 +394,46 @@ function boot(): void {
     onTap: (target, additive) => ui.tap(target, additive),
     onHold: (target, screen) => ui.hold(target, screen),
     onProfile: (name) => ui.openProfile(name),
+    onSpecies: (id) => ui.openPeople(id),
   });
+
+  // Every few seconds: record peoples whose ships are where yours are, and let the radio talk.
+  window.setInterval(() => {
+    if (document.hidden) return;
+    const places = new Set<string>([state.station.node]);
+    for (const s of state.ships) if (s.job.kind !== 'travelling' && s.node) places.add(s.node);
+    peoples.where = view.peoplesWhereabouts();
+    const here = view.peoplesAt(places);
+    let changed = false;
+    for (const id of here) {
+      if (peoples.seen.has(id)) continue;
+      peoples.seen.add(id);
+      changed = true;
+      const s = SPECIES_BY_ID[id];
+      const at = (peoples.where[id] ?? []).find((n) => places.has(n)) ?? state.station.node;
+      if (s) ui.toast(`First contact: the ${s.name}. ${s.sighting.replace('{place}', NODE_BY_ID[at]?.name ?? at)} Recorded under Records → Peoples.`, 'good');
+    }
+    if (changed) {
+      try {
+        window.localStorage.setItem(PEOPLES_KEY, JSON.stringify([...peoples.seen]));
+      } catch {
+        /* private window: the record lasts the session */
+      }
+    }
+    // Radio chatter about once a minute, from traffic near your ships.
+    const now = Date.now();
+    if (here.length && now - peoples.lastRadio > 50_000) {
+      peoples.lastRadio = now;
+      const id = here[Math.floor(Math.random() * here.length)] ?? '';
+      const s = SPECIES_BY_ID[id];
+      const at = (peoples.where[id] ?? []).find((n) => places.has(n));
+      if (s && at) {
+        peoples.radio.unshift(s.sighting.replace('{place}', NODE_BY_ID[at]?.name ?? at));
+        peoples.radio.length = Math.min(peoples.radio.length, 6);
+      }
+    }
+    if (changed || here.length) ui.invalidate();
+  }, 3000);
   /** The presence feed last handed to the view; the client replaces the array on every change. */
   let shownPresence: unknown = null;
 

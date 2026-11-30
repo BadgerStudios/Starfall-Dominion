@@ -128,6 +128,7 @@ export class Ui {
     snoozed: {},
     statWindow: '1h',
     codexQuery: '',
+    people: '',
     codexKind: '',
     tipsSeen: readList('starfall.tips'),
     tracker: false,
@@ -903,6 +904,14 @@ export class Ui {
     this.onEvents(events);
     this.invalidate();
     return events;
+  }
+
+  /** A passing ship was tapped on the map: open its people's entry. */
+  openPeople(id: string): void {
+    this.ui.people = id;
+    this.ui.drawer = 'overview';
+    this.ui.tabs = { ...this.ui.tabs, overview: 'peoples' };
+    this.invalidate();
   }
 
   /** Worn cosmetics: the label colour on your own ship names, the frame around your emblem. */

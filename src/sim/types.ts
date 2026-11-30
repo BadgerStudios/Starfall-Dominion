@@ -85,7 +85,8 @@ export const SLOTS: readonly SlotId[] = [
 ] as const;
 
 /** 1 = Standard … 5 = Relic. Higher tiers are earned, never purchased. */
-export type Rarity = 1 | 2 | 3 | 4 | 5;
+/** 1 Standard, 2 Refined, 3 Marked, 4 Sovereign, 5 Relic; 6 Ultra (store-only specialists with a drawback). */
+export type Rarity = 1 | 2 | 3 | 4 | 5 | 6;
 
 /** Hull rarity. Ultra hulls are sold in the store and never built or found. */
 export type HullRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'ultra';

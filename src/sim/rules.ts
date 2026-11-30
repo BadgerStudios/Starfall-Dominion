@@ -48,7 +48,7 @@ export const XP_PER_LEVEL = 100;
 
 /** Apply an integer percentage to an integer base, rounding down. */
 function applyPct(base: number, pct: number): number {
-  return Math.floor((base * (100 + pct)) / 100);
+  return Math.max(0, Math.floor((base * (100 + Math.max(-100, pct))) / 100));
 }
 
 export function shipLevel(xp: number): number {
@@ -81,6 +81,8 @@ export function shipStats(ship: ShipInstance): Record<StatId, number> {
     const def = MODULE_BY_ID[moduleId];
     if (!def) continue;
     bonus[def.stat] = (bonus[def.stat] ?? 0) + def.bonusPct;
+    // Ultra components pay for their bonus with another stat.
+    if (def.malus) bonus[def.malus.stat] = (bonus[def.malus.stat] ?? 0) - def.malus.pct;
   }
   for (const [stat, pct] of Object.entries(bonus) as [StatId, number][]) {
     out[stat] = applyPct(out[stat], pct);

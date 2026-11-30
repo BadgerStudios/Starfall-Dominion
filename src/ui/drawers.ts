@@ -147,6 +147,7 @@ export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string
     { id: 'reports', label: 'Reports' },
     { id: 'stats', label: 'Statistics' },
     { id: 'codex', label: 'Codex' },
+    { id: 'peoples', label: 'Peoples' },
   ],
   fleet: [
     { id: 'fleets', label: 'Fleets' },
@@ -771,7 +772,7 @@ function shipyardHead(state: GameState): string {
 
 function moduleLine(m: ModuleDef): string {
   return `<b class="rarity r${m.rarity}">${esc(m.name)}</b>
-    <span>${RARITY_NAMES[m.rarity]} · +${m.bonusPct}% ${STAT_LABEL[m.stat].toLowerCase()}${m.powerDraw ? ` · ${m.powerDraw} power` : ''}${m.battery ? ` · ${DAMAGE_NAME[m.battery.damage].toLowerCase()}, ${RANGE_NAME[m.battery.range]}` : ''}</span>`;
+    <span>${RARITY_NAMES[m.rarity]} · +${m.bonusPct}% ${STAT_LABEL[m.stat].toLowerCase()}${m.malus ? ` · −${m.malus.pct}% ${STAT_LABEL[m.malus.stat].toLowerCase()}` : ''}${m.powerDraw ? ` · ${m.powerDraw} power` : ''}${m.battery ? ` · ${DAMAGE_NAME[m.battery.damage].toLowerCase()}, ${RANGE_NAME[m.battery.range]}` : ''}</span>`;
 }
 
 /**

@@ -12,7 +12,7 @@ import { esc } from './format';
  * pixels or more, gets the 4K copy.
  */
 
-export type ArtGroup = 'title' | 'portraits' | 'locations' | 'facilities' | 'hostiles' | 'backdrops' | 'endings' | 'ships';
+export type ArtGroup = 'title' | 'portraits' | 'locations' | 'facilities' | 'hostiles' | 'backdrops' | 'endings' | 'ships' | 'species' | 'species-ships';
 
 let full = false;
 /** `group/id` of every picture that exists, from `art/index.json`. */

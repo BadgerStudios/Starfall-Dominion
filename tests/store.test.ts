@@ -1,3 +1,5 @@
+import { HULLS, HULL_BY_ID, MODULES, MODULE_BY_ID } from '../src/content';
+import { shipStats } from '../src/sim/rules';
 import { describe, expect, it } from 'vitest';
 import { sanitizeCommand } from '../server/world';
 import { LOGIN_CALENDAR, OFFERS, SCRIP_PACKS, STORE_ITEMS } from '../src/content';
@@ -12,9 +14,14 @@ function refused(events: SimEvent[]): string | undefined {
 }
 
 describe('store catalogue', () => {
-  it('sells no hulls, nothing random, and prices every pack at about 100 scrip a dollar or better', () => {
+  it('sells only ultra hulls and components (never a buildable hull or an earned part), nothing random, and prices every pack at about 100 scrip a dollar or better', () => {
     for (const p of SCRIP_PACKS) expect(p.scrip / (p.cents / 100)).toBeGreaterThanOrEqual(100);
-    expect(STORE_ITEMS.every((i) => ['token', 'label', 'frame'].includes(i.kind))).toBe(true);
+    expect(STORE_ITEMS.every((i) => ['token', 'label', 'frame', 'hull', 'module'].includes(i.kind))).toBe(true);
+    for (const i of STORE_ITEMS.filter((x) => x.kind === 'hull')) expect(HULL_BY_ID[i.ref ?? '']?.storeOnly, i.id).toBe(true);
+    for (const i of STORE_ITEMS.filter((x) => x.kind === 'module')) expect(MODULE_BY_ID[i.ref ?? '']?.source, i.id).toBe('store');
+    // Every store-only hull and part is actually on sale.
+    for (const h of HULLS.filter((x) => x.storeOnly)) expect(STORE_ITEMS.some((i) => i.ref === h.id), h.id).toBe(true);
+    for (const m of MODULES.filter((x) => x.source === 'store')) expect(STORE_ITEMS.some((i) => i.ref === m.id), m.id).toBe(true);
     for (const o of OFFERS) for (const c of o.cosmetics) expect(STORE_ITEMS.some((i) => i.id === c)).toBe(true);
     expect(LOGIN_CALENDAR.length).toBe(28);
   });
@@ -179,5 +186,38 @@ describe('store server', () => {
     clock.now += 86_400_000;
     world.state(reg.value.token);
     expect(world.peek(1)!.login).toEqual({ days: 2, last: '2026-11-30' });
+  });
+});
+
+describe('ultra hulls and components', () => {
+  it('deliver a ship or a part for scrip, and stay specialists: no ultra out-classes the best earned hull or part overall', () => {
+    const s = createGame(7);
+    dispatch(s, { type: 'grant_purchase', productId: 'PACK-6500', ref: 'cs_u' });
+    const ships = s.ships.length;
+    expect(refused(dispatch(s, { type: 'store_buy', itemId: 'ULTRA-HULL-NOVA' }))).toBeUndefined();
+    expect(s.ships.length).toBe(ships + 1);
+    expect(s.ships.at(-1)?.hull).toBe('HULL-NOVA');
+    expect(refused(dispatch(s, { type: 'store_buy', itemId: 'ULTRA-MOD-ULT-WPN' }))).toBeUndefined();
+    expect(s.inventory['MOD-ULT-WPN']).toBe(1);
+    expect(ledgerBalanced(s)).toBe(true);
+    // Sum of base stats: every ultra stays at or under the best buildable hull.
+    const total = (h: (typeof HULLS)[number]): number => Object.values(h.base).reduce((a, b) => a + b, 0);
+    const bestEarned = Math.max(...HULLS.filter((h) => !h.storeOnly).map(total));
+    for (const h of HULLS.filter((x) => x.storeOnly)) expect(total(h), h.id).toBeLessThanOrEqual(bestEarned);
+    // Every ultra component carries a drawback and is weaker than the Relic of its slot.
+    for (const m of MODULES.filter((x) => x.source === 'store')) {
+      expect(m.malus, m.id).toBeDefined();
+      const relic = MODULES.find((r) => r.rarity === 5 && r.slot === m.slot && r.stat === m.stat);
+      if (relic) expect(m.bonusPct, m.id).toBeLessThan(relic.bonusPct);
+    }
+  });
+
+  it('applies the drawback when fitted', () => {
+    const s = createGame(8);
+    const ship = s.ships[0]!;
+    const before = shipStats(ship);
+    ship.equip['weapon'] = 'MOD-ULT-WPN';
+    const after = shipStats(ship);
+    expect(after.shield).toBeLessThan(before.shield);
   });
 });

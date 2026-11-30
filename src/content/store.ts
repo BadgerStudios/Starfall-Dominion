@@ -63,7 +63,7 @@ export const OFFERS: readonly Offer[] = [
   },
 ];
 
-export type StoreItemKind = 'token' | 'label' | 'frame';
+export type StoreItemKind = 'token' | 'label' | 'frame' | 'hull' | 'module';
 
 export interface StoreItem {
   id: string;
@@ -74,6 +74,8 @@ export interface StoreItem {
   /** Colour shown in the swatch and, for labels and frames, used in the game. */
   colour?: string;
   blurb: string;
+  /** Ultra hulls and components: the hull or module id this item delivers. */
+  ref?: string;
 }
 
 export const STORE_ITEMS: readonly StoreItem[] = [
@@ -92,6 +94,28 @@ export const STORE_ITEMS: readonly StoreItem[] = [
   { id: 'FRAME-GILT', kind: 'frame', name: 'Gilt frame', scrip: 200, colour: '#ecca86', blurb: 'A gilt ring around your emblem on your profile, in chat and at the top right.' },
   { id: 'FRAME-ICE', kind: 'frame', name: 'Ice frame', scrip: 200, colour: '#a8e4f0', blurb: 'An ice-blue ring around your emblem.' },
   { id: 'FRAME-EMBER', kind: 'frame', name: 'Ember frame', scrip: 200, colour: '#f08a5d', blurb: 'An ember ring around your emblem.' },
+  // Ultra hulls and components: specialists, each strong in one thing and weak in another (no paid power).
+  { id: 'ULTRA-HULL-EMBER', kind: 'hull', ref: 'HULL-EMBER', name: 'Ember Crown', scrip: 3000, colour: '#d8584a', blurb: 'A strike hull in oxide red: hits like a frigate, folds like a corvette.' },
+  { id: 'ULTRA-HULL-HALO', kind: 'hull', ref: 'HULL-HALO', name: 'Halo Regent', scrip: 2400, colour: '#d8584a', blurb: 'Far surveyor with a halo of sensor petals. Sees furthest; cannot fight.' },
+  { id: 'ULTRA-HULL-SPECTER', kind: 'hull', ref: 'HULL-SPECTER', name: 'Specter Veil', scrip: 2200, colour: '#d8584a', blurb: 'The fastest hull on the Shelf. A courier and scout, not a warship.' },
+  { id: 'ULTRA-HULL-CARAVEL', kind: 'hull', ref: 'HULL-CARAVEL', name: 'Gilt Caravel', scrip: 2600, colour: '#d8584a', blurb: 'A clipper with a warehouse for a hold. Quick, rich and unarmed.' },
+  { id: 'ULTRA-HULL-ANVIL', kind: 'hull', ref: 'HULL-ANVIL', name: 'Anvil Sovereign', scrip: 2800, colour: '#d8584a', blurb: 'Three cutting heads. Eats a seam in a shift and cannot defend it.' },
+  { id: 'ULTRA-HULL-THRESHER', kind: 'hull', ref: 'HULL-THRESHER', name: 'Thresher', scrip: 3000, colour: '#d8584a', blurb: 'A close-range breaker. Deadly at knife range, helpless at a distance.' },
+  { id: 'ULTRA-HULL-NOVA', kind: 'hull', ref: 'HULL-NOVA', name: 'Nova Lance', scrip: 3200, colour: '#d8584a', blurb: 'A spinal lance with a ship around it. Long reach, glass jaw.' },
+  { id: 'ULTRA-HULL-BASTION', kind: 'hull', ref: 'HULL-BASTION', name: 'Ironwake Bastion', scrip: 3200, colour: '#d8584a', blurb: 'A slab of armour that draws fire for the fleet and barely shoots back.' },
+  { id: 'ULTRA-HULL-MERIDIAN', kind: 'hull', ref: 'HULL-MERIDIAN', name: 'Meridian Ark', scrip: 3400, colour: '#d8584a', blurb: 'A slow white ark: power and holds for the whole fleet, no teeth.' },
+  { id: 'ULTRA-MOD-ULT-RCT', kind: 'module', ref: 'MOD-ULT-RCT', name: 'Ember Heart', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-ENG', kind: 'module', ref: 'MOD-ULT-ENG', name: 'Wraithline Drive', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-ENG2', kind: 'module', ref: 'MOD-ULT-ENG2', name: 'Comet Kicker', scrip: 400, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-ARM', kind: 'module', ref: 'MOD-ULT-ARM', name: 'Bastion Lattice', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-SHD', kind: 'module', ref: 'MOD-ULT-SHD', name: 'Aegis Bloom', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-WPN', kind: 'module', ref: 'MOD-ULT-WPN', name: 'Sunspear', scrip: 600, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-WPN2', kind: 'module', ref: 'MOD-ULT-WPN2', name: 'Breaker Maw', scrip: 600, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-WPN3', kind: 'module', ref: 'MOD-ULT-WPN3', name: 'Needlestorm', scrip: 550, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-SNS', kind: 'module', ref: 'MOD-ULT-SNS', name: 'Oracle Array', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-CRG', kind: 'module', ref: 'MOD-ULT-CRG', name: 'Leviathan Hold', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-UTL', kind: 'module', ref: 'MOD-ULT-UTL', name: 'Crown Cutter', scrip: 450, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
+  { id: 'ULTRA-MOD-ULT-UTL2', kind: 'module', ref: 'MOD-ULT-UTL2', name: 'Phantom Baffle', scrip: 400, colour: '#d8584a', blurb: 'Ultra component: a specialist that trades one stat for another. See Refit for the numbers.' },
   { id: 'FRAME-VOID', kind: 'frame', name: 'Void frame', scrip: 200, colour: '#7c6cff', blurb: 'A deep violet ring around your emblem.' },
 ];
 

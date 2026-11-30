@@ -89,7 +89,9 @@ export interface ModuleDef {
   powerDraw: number;
   cost: Cost;
   /** Whether the player can fabricate it, or only earn it. */
-  source: 'fabricate' | 'reward';
+  source: 'fabricate' | 'reward' | 'store';
+  /** Ultra components trade one stat for another: this stat falls by this many percent. */
+  malus?: { stat: StatId; pct: number };
   /** Refinery level required to fabricate. Ignored for reward-only modules. */
   refineryLevel: number;
   /** Weapon components only: the battery this mount gives the ship. */

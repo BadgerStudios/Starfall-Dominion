@@ -6,6 +6,7 @@
  * Factorio and Anno statistics, the Civilopedia, and first-visit tips.
  * Everything here reads state; nothing sends a command.
  */
+import { peoplesTab } from './peoples';
 import {
   ACTIVITIES,
   ACTIVITY_BY_ID,
@@ -694,6 +695,8 @@ export function renderOverview(host: Host, ui: UiState, tab: string): string {
       return statsTab(host, ui);
     case 'codex':
       return codexTab(host, ui);
+    case 'peoples':
+      return peoplesTab(host, ui.people);
     default:
       return nowTab(host, ui);
   }

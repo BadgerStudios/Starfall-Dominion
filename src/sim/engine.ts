@@ -1489,11 +1489,20 @@ function applyOrder(state: GameState, cmd: Command): SimEvent[] {
     case 'store_buy': {
       const item = STORE_ITEM_BY_ID[cmd.itemId];
       if (!item) return reject('no_item', 'No such item in the store.');
-      if (item.kind !== 'token' && state.cosmetics.includes(item.id)) return reject('owned', 'You already own that.');
+      const cosmetic = item.kind === 'label' || item.kind === 'frame';
+      if (cosmetic && state.cosmetics.includes(item.id)) return reject('owned', 'You already own that.');
+      if (item.kind === 'hull' && !HULL_BY_ID[item.ref ?? '']) return reject('no_item', 'No such hull.');
+      if (item.kind === 'module' && !MODULE_BY_ID[item.ref ?? '']) return reject('no_item', 'No such component.');
       if (state.scrip < item.scrip) return reject('no_scrip', `Costs ${item.scrip} scrip; you hold ${state.scrip}.`);
       post(state, 'scrip', -item.scrip, `store:${item.id}`);
       if (item.kind === 'token') post(state, 'token', 1, `store:${item.id}`);
-      else {
+      else if (item.kind === 'hull') {
+        const ship = makeShip(state, item.ref ?? '');
+        state.ships.push(ship);
+        log(state, `${HULL_BY_ID[item.ref ?? '']?.className} delivered to Tallow as ${ship.name}.`, 'good');
+      } else if (item.kind === 'module') {
+        state.inventory[item.ref ?? ''] = (state.inventory[item.ref ?? ''] ?? 0) + 1;
+      } else {
         state.cosmetics.push(item.id);
         // A first cosmetic of its kind goes straight on.
         if (!state.equipped[item.kind]) state.equipped[item.kind] = item.id;
@@ -1975,8 +1984,15 @@ function resolveJob(state: GameState, job: Job): SimEvent[] {
           // Top-tier work occasionally turns up pre-Quietus hardware.
           const rareRoll = rollChance(state.seed, state.rngCursor, def.tier >= 5 ? 25 : 0);
           state.rngCursor = rareRoll.cursor;
-          const rarity = rareRoll.hit ? 4 : Math.min(3, Math.ceil(def.tier / 2));
-          const pool = MODULES.filter((m) => m.rarity === rarity);
+          let rarity = rareRoll.hit ? 4 : Math.min(3, Math.ceil(def.tier / 2));
+          // One rare find in five from the hardest work is a Relic.
+          if (rareRoll.hit) {
+            const relic = rollChance(state.seed, state.rngCursor, 20);
+            state.rngCursor = relic.cursor;
+            if (relic.hit) rarity = 5;
+          }
+          // Store-only (ultra) parts are never found.
+          const pool = MODULES.filter((m) => m.rarity === rarity && m.source !== 'store');
           if (pool.length > 0) {
             const pick = rollInt(state.seed, state.rngCursor, 0, pool.length - 1);
             state.rngCursor = pick.cursor;

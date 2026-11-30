@@ -2244,3 +2244,185 @@ p.reason .link {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* Ultra tier: hulls and components. */
+.rarity.r6 {
+  color: var(--rar-ultra, #ef4a3c);
+}
+
+.store-grid.ultra {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.store-card.ultra-hull,
+.store-card.ultra-mod {
+  box-shadow: inset 0 0 0 1px rgba(239, 74, 60, 0.35), inset 0 2px 0 rgba(239, 74, 60, 0.55);
+}
+
+.ultra-art {
+  position: relative;
+  height: 130px;
+  margin: -16px -16px 4px;
+  background: radial-gradient(ellipse at 50% 60%, rgba(239, 74, 60, 0.16), transparent 70%), rgba(2, 6, 10, 0.8);
+  overflow: hidden;
+}
+
+.ultra-art .art {
+  position: absolute;
+  inset: 0;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+.ultra-art .rar {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  font: 700 11px var(--num);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ultra-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ultra-stats div {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ultra-stats span {
+  font: 600 10px var(--ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.ultra-stats b {
+  font: 700 14px var(--num);
+}
+
+.ultra-stats .up b,
+.ultra-trade .up {
+  color: var(--good, #8fd3a8);
+}
+
+.ultra-stats .down b,
+.ultra-trade .down {
+  color: var(--rar-ultra, #ef4a3c);
+}
+
+.ultra-trade {
+  display: flex;
+  gap: 12px;
+  font: 700 14px var(--num);
+}
+
+/* ---------------------------------------------------------- peoples */
+
+.peoples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.people {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 14px;
+  padding: 12px;
+  background: linear-gradient(180deg, rgba(20, 22, 24, 0.92), rgba(8, 10, 12, 0.96));
+  box-shadow: inset 0 0 0 1px rgba(212, 173, 98, 0.22);
+}
+
+.people.on {
+  box-shadow: inset 0 0 0 2px var(--gold-1, #fbe5ae);
+}
+
+.people-art {
+  position: relative;
+  height: 150px;
+  background: rgba(2, 6, 10, 0.8);
+  overflow: hidden;
+}
+
+.people-art .art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 20%;
+}
+
+.people-art .people-ship {
+  inset: auto 0 0 0;
+  height: 48px;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-color: rgba(2, 6, 10, 0.7);
+}
+
+.people-unknown {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font: 600 56px var(--display);
+  color: rgba(212, 173, 98, 0.25);
+}
+
+.people-body small {
+  font: 600 11px var(--ui);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.people-body h3 {
+  margin: 2px 0 6px;
+  font-family: var(--display);
+  font-size: 17px;
+  letter-spacing: 0.05em;
+  color: var(--gold-text, #f3d48f);
+}
+
+.people-body .blurb {
+  margin: 0 0 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.people.stance-friendly .stance { color: var(--good, #8fd3a8); }
+.people.stance-wary .stance { color: #e8c070; }
+.people.stance-hostile .stance { color: var(--rar-ultra, #ef4a3c); }
+.people .now { color: var(--signal, #6fd6e6); }
+.people.unknown { opacity: 0.75; }
+
+/* Passing traffic on the map. */
+.map-label.traffic {
+  font: 500 11px var(--ui);
+  letter-spacing: 0.04em;
+  color: rgba(236, 228, 210, 0.62);
+  text-shadow: 0 1px 4px #000;
+  pointer-events: auto;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.map-label.traffic.stance-hostile { color: rgba(255, 120, 90, 0.8); }
+.map-label.traffic:hover { color: var(--gold-1, #fbe5ae); }
+
+#ticker p.radio {
+  color: rgba(159, 216, 210, 0.9);
+  font-style: italic;
+}
+
+@media (max-width: 900px) {
+  .peoples { grid-template-columns: 1fr; }
+  .people { grid-template-columns: 90px 1fr; }
+  .people-art { height: 120px; }
+}

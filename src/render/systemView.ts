@@ -11,6 +11,7 @@ import type { NodeDef } from '../content/types';
 import { SPACE, SPACE_RADIUS } from '../sim/rules';
 import type { GameState, Point, ShipInstance } from '../sim/types';
 import { buildHull, exhaustMaterial, hullScale, setThrottle } from './hulls';
+import { WorldLife } from './life';
 import { modelCopy, modelReady, rigHull } from './models';
 import { buildScenery, buildStation } from './scenery';
 import { createGiant, createSky, glowTexture, type Giant } from './space';
@@ -44,6 +45,8 @@ export interface ViewCallbacks {
   onHold(target: PickTarget, screen: { x: number; y: number }): void;
   /** Another player's fleet label was tapped: show their profile. */
   onProfile(name: string): void;
+  /** A passing ship of one of the Shelf's peoples was tapped: open its codex entry. */
+  onSpecies(id: string): void;
 }
 
 /** Press time before a touch or click counts as a hold. */
@@ -230,6 +233,7 @@ export class SystemView {
   private readonly ping: THREE.Mesh;
   private pingAt = -1;
   private quality: Quality = 'high';
+  private readonly life: WorldLife;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -258,6 +262,7 @@ export class SystemView {
     this.controls.addEventListener('start', () => {
       this.focusTarget = null;
     });
+    this.life = new WorldLife(this.scene, labelLayer, { onSpecies: (id) => this.callbacks.onSpecies(id) });
 
     // HDR pipeline: scene -> bloom -> tone map and colour conversion.
     const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
@@ -810,6 +815,10 @@ export class SystemView {
 
     const spin = this.station.getObjectByName('spin');
     if (spin) spin.rotation.y = clock * 0.02;
+    const ring = this.station.getObjectByName('ring');
+    if (ring && ring !== spin) ring.rotation.y = clock * 0.03;
+    this.life.watchStation(this.station);
+    this.life.update(clock, this.camera, nodeVec(state.station.node), (el, at, dx, dy) => this.place(el, at, dx, dy));
 
     // Nodes.
     for (const def of NODES) {
@@ -1278,7 +1287,18 @@ export class SystemView {
     this.controls.autoRotate = on;
   }
 
+  /** Peoples whose ships are at one of these places now. */
+  peoplesAt(places: ReadonlySet<string>): string[] {
+    return this.life.seenAt(places);
+  }
+
+  /** Where each people's ships are dwelling now. */
+  peoplesWhereabouts(): Record<string, string[]> {
+    return this.life.whereabouts();
+  }
+
   setQuality(quality: Quality): void {
+    this.life.setQuality(quality);
     this.quality = quality;
     this.resize();
   }

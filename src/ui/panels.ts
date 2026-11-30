@@ -741,5 +741,6 @@ export function renderTicker(host: Host): string {
         .slice(0, 2)
         .map((m) => `<p class="said"><b>${esc(m.from)}</b>${esc(m.text)}</p>`)
     : [];
-  return [...chat, ...log].join('');
+  const radio = host.radio().slice(0, 1).map((line) => `<p class="radio">${esc(line)}</p>`);
+  return [...chat, ...radio, ...log].join('');
 }

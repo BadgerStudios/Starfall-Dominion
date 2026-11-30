@@ -75,6 +75,8 @@ export interface UiState {
   snoozed: Record<string, string>;
   statWindow: string;
   codexQuery: string;
+  /** The people whose codex entry was opened from the map. */
+  people: string;
   codexKind: string;
   /** First-visit tips already read. */
   tipsSeen: string[];
@@ -179,4 +181,8 @@ export interface Host {
   storePayments(): boolean | null;
   /** Open the payment page for a pack or offer. Resolves to an error message, or null when leaving for checkout. */
   checkout(productId: string): Promise<string | null>;
+  /** Peoples recorded on this device, and where their ships dwell now. */
+  peoples(): { seen: ReadonlySet<string>; where: Readonly<Record<string, string[]>> };
+  /** Radio chatter from passing traffic, newest first, for the feed. */
+  radio(): readonly string[];
 }
