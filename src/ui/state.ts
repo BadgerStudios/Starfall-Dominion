@@ -3,7 +3,7 @@ import type { Command, GameState, Point, SimEvent, SlotId } from '../sim/types';
 import type { ArtGroup } from './art';
 import type { GoodKind, SocialClient } from './social';
 
-export type DrawerId = 'overview' | 'fleet' | 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf';
+export type DrawerId = 'overview' | 'fleet' | 'contracts' | 'activities' | 'station' | 'shipyard' | 'refit' | 'ledger' | 'shelf' | 'store';
 
 export interface ModalSpec {
   title: string;
@@ -175,4 +175,8 @@ export interface Host {
   sync(): void;
   /** The shared world: chat, players, alliance and market. Only answers while signed in. */
   social: SocialClient;
+  /** Whether the server takes payments: null until the store has been asked. */
+  storePayments(): boolean | null;
+  /** Open the payment page for a pack or offer. Resolves to an error message, or null when leaving for checkout. */
+  checkout(productId: string): Promise<string | null>;
 }

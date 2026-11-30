@@ -2046,3 +2046,201 @@ p.reason .link {
     padding-left: 2px;
   }
 }
+
+/* ---------------------------------------------------------- store */
+
+.store-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+  margin: 8px 0 22px;
+}
+
+.store-grid.offers {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+
+.store-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  background: linear-gradient(180deg, rgba(24, 22, 17, 0.92), rgba(10, 10, 9, 0.96));
+  box-shadow: inset 0 0 0 1px rgba(212, 173, 98, 0.28), inset 0 1px 0 rgba(255, 236, 190, 0.08);
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+}
+
+.store-card h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  color: var(--gold-text, #f3d48f);
+}
+
+.store-card .blurb {
+  margin: 0;
+  color: var(--dim);
+  font-size: 13px;
+  flex: 1;
+}
+
+.store-card button.primary,
+.store-card > button {
+  margin-top: auto;
+  align-self: stretch;
+}
+
+.store-card.owned {
+  box-shadow: inset 0 0 0 1px rgba(143, 211, 168, 0.4);
+}
+
+.store-card.worn {
+  box-shadow: inset 0 0 0 2px rgba(243, 212, 143, 0.75);
+}
+
+.store-card.pack {
+  align-items: center;
+  text-align: center;
+}
+
+.store-coin {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  color: #1a1408;
+  background: radial-gradient(circle at 35% 30%, #fbe5ae, #c79a4b 60%, #7d5a24);
+  box-shadow: 0 0 0 3px rgba(10, 9, 7, 0.9), 0 0 0 4px rgba(212, 173, 98, 0.6);
+}
+
+.store-amount {
+  margin: 0;
+  color: var(--dim);
+}
+
+.store-amount b {
+  font: 700 24px var(--num);
+  color: var(--vellum, #efe6d2);
+}
+
+.store-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 7px;
+  font: 700 11px var(--num);
+  color: #1a1408;
+  background: linear-gradient(180deg, #fbe5ae, #c79a4b);
+}
+
+.store-swatch {
+  display: grid;
+  place-items: center;
+  height: 56px;
+  background: rgba(2, 8, 12, 0.7);
+  box-shadow: inset 0 0 0 1px rgba(115, 224, 240, 0.18);
+}
+
+.store-swatch.token {
+  color: var(--gold-text, #f3d48f);
+}
+
+.store-swatch.label span {
+  font: 600 13px var(--ui);
+  letter-spacing: 0.06em;
+  color: var(--sw);
+  text-shadow: 0 1px 6px #000;
+}
+
+.store-swatch.frame i {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid var(--sw);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--sw) 50%, transparent);
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cal-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 84px;
+  padding: 10px;
+  background: rgba(14, 16, 18, 0.9);
+  box-shadow: inset 0 0 0 1px rgba(212, 173, 98, 0.2);
+}
+
+.cal-day span {
+  font: 600 11px var(--ui);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.cal-day b {
+  font: 600 12px var(--num);
+  color: var(--vellum, #efe6d2);
+  line-height: 1.35;
+}
+
+.cal-day.big {
+  background: linear-gradient(180deg, rgba(40, 32, 16, 0.9), rgba(14, 12, 8, 0.95));
+}
+
+.cal-day.claimed {
+  opacity: 0.55;
+}
+
+.cal-day.claimed i {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--good, #8fd3a8);
+}
+
+.cal-day.next {
+  box-shadow: inset 0 0 0 2px var(--gold-1, #fbe5ae), 0 0 14px rgba(243, 212, 143, 0.25);
+}
+
+.token-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+/* Worn cosmetics. */
+.worn-label .map-label.ship:not(.selected) {
+  color: var(--own-label);
+}
+
+/* The emblem's hexagon rim takes the frame's colour. */
+.worn-frame .account-chip .avatar {
+  background: linear-gradient(180deg, var(--own-frame), color-mix(in srgb, var(--own-frame) 50%, #000));
+}
+
+.worn-frame .profile-card .avatar {
+  box-shadow: 0 0 0 2px var(--own-frame), 0 0 10px color-mix(in srgb, var(--own-frame) 45%, transparent);
+}
+
+@media (max-width: 900px) {
+  .cal-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .store-grid,
+  .store-grid.offers {
+    grid-template-columns: 1fr 1fr;
+  }
+}

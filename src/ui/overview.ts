@@ -311,7 +311,7 @@ export function renderNeeds(host: Host, ui: UiState): string {
   return `${shown
     .map(
       (n) => `<div class="need ${n.tone}" title="${esc(n.why)}">
-        <button class="need-go" data-act="${n.act}" data-v="${esc(n.v)}">${icon(n.icon, 16)}<span>${esc(n.label)}</span>${n.count > 1 ? `<b>${n.count}</b>` : ''}</button>
+        <button class="need-go" data-act="${n.act}" data-v="${esc(n.v)}" title="${esc(n.label)}">${icon(n.icon, 16)}<span>${esc(n.label)}</span>${n.count > 1 ? `<b>${n.count}</b>` : ''}</button>
         <button class="need-x" data-act="snooze" data-v="${esc(n.id)}" data-sig="${esc(n.sig)}" aria-label="Dismiss until it changes" title="Dismiss until it changes">${icon('close', 12)}</button>
       </div>`,
     )

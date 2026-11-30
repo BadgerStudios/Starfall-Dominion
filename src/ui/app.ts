@@ -19,7 +19,7 @@ import {
 import type { SceneLine } from '../content/types';
 import type { PickTarget } from '../render/systemView';
 import { fleetById, nodePoint, shipPoint, spreadPoint, trustCount } from '../sim/rules';
-import type { Command, Point, ResourceId, SimEvent, SlotId } from '../sim/types';
+import type { Command, GameState, Point, ResourceId, SimEvent, SlotId } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
 import { renderContext, selectedMovers } from './context';
 import { artLayer, missionPlace, portraitLayer } from './art';
@@ -33,6 +33,7 @@ import { type Bookmark, renderFinder } from './finder';
 import { renderRadar } from './radar';
 import { renderCommand } from './command';
 import { awaySummary, idleShips, renderNeeds, renderTracker } from './overview';
+import { STORE_ITEM_BY_ID } from '../content/store';
 import { groupFor, nodeName, renderHint, renderInspector, renderRail, renderTicker, renderTopbar } from './panels';
 import { DEFAULT_SHELF, chatChannel, goodName, profileDirty, renderChatBar, renderProfileCard, renderProfileEditor } from './shelf';
 import { ALLIANCE_NAME_RE, ALLIANCE_TAG_RE, cleanChat, type GoodKind, type ProfileView, type SocialResult } from './social';
@@ -371,6 +372,7 @@ export class Ui {
     host.social.poll(this.shelfFocus());
     this.paint('topbar', renderTopbar(host, ui));
     this.paint('rail', renderRail(host, ui));
+    this.applyCosmetics(host.state());
     this.paint('title', ui.title ? this.titleHtml() : '');
     this.paint('roster', renderFleetPanel(host, ui));
     this.paint('inspector', renderInspector(host, ui));
@@ -902,6 +904,24 @@ export class Ui {
     this.invalidate();
     return events;
   }
+
+  /** Worn cosmetics: the label colour on your own ship names, the frame around your emblem. */
+  private applyCosmetics(state: GameState): void {
+    const label = state.equipped?.label ? STORE_ITEM_BY_ID[state.equipped.label]?.colour : undefined;
+    const frame = state.equipped?.frame ? STORE_ITEM_BY_ID[state.equipped.frame]?.colour : undefined;
+    const key = `${label ?? ''}|${frame ?? ''}`;
+    if (key === this.cosmeticKey) return;
+    this.cosmeticKey = key;
+    const root = document.documentElement;
+    if (label) root.style.setProperty('--own-label', label);
+    else root.style.removeProperty('--own-label');
+    if (frame) root.style.setProperty('--own-frame', frame);
+    else root.style.removeProperty('--own-frame');
+    root.classList.toggle('worn-label', !!label);
+    root.classList.toggle('worn-frame', !!frame);
+  }
+
+  private cosmeticKey = '';
 
   toast(text: string, tone: 'info' | 'good' | 'warn' | 'bad' = 'info'): void {
     const el = document.createElement('div');
@@ -1716,6 +1736,7 @@ export class Ui {
       case 'goto': {
         // "screen:tab": always opens (never toggles), for "go and fix it" links.
         const [screen, tab] = v.split(':');
+        if (screen === 'store') this.host.sync();
         ui.drawer = screen as DrawerId;
         if (tab) ui.tabs = { ...ui.tabs, [screen ?? '']: tab };
         if (ui.minimized?.kind === 'screen' && ui.minimized.id === screen) ui.minimized = null;
@@ -2328,6 +2349,33 @@ export class Ui {
       case 'restore':
         this.send({ type: 'restore_wreck', wreckId: v });
         break;
+      case 'store-buy': {
+        const events = this.send({ type: 'store_buy', itemId: v });
+        if (!events.some((ev) => ev.type === 'rejected')) {
+          play('good');
+          this.toast(v === 'TOKEN' ? 'Bought a service token. Use it with Finish now beside any timer.' : 'Bought. It is in your collection and ready to wear.', 'good');
+        }
+        break;
+      }
+      case 'store-equip': {
+        const slot = target.dataset['slot'] === 'frame' ? 'frame' : 'label';
+        this.send({ type: 'equip_cosmetic', slot, itemId: v });
+        break;
+      }
+      case 'store-checkout':
+        target.setAttribute('disabled', '');
+        void this.host.checkout(v).then((error) => {
+          if (error) {
+            this.toast(error, 'warn');
+            this.invalidate();
+          }
+        });
+        break;
+      case 'use-token': {
+        const events = this.send({ type: 'use_token', jobId: Number(v) });
+        if (!events.some((ev) => ev.type === 'rejected')) this.toast('Finished with a service token.', 'good');
+        break;
+      }
       case 'pause':
         this.openPause();
         break;

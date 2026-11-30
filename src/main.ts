@@ -319,9 +319,43 @@ function boot(): void {
       flush();
     },
     social,
+    storePayments(): boolean | null {
+      if (storeInfo.payments === null && !storeInfo.asked) {
+        storeInfo.asked = true;
+        void api('./api/store', undefined, '')
+          .then((r) => {
+            storeInfo.payments = r.status === 200 && r.data['payments'] === true;
+            ui.invalidate();
+          })
+          .catch(() => {
+            storeInfo.asked = false;
+          });
+      }
+      return storeInfo.payments;
+    },
+    async checkout(productId: string): Promise<string | null> {
+      if (!isOnline()) return 'Sign in to the Shelf first.';
+      try {
+        const r = await api('./api/store/checkout', { productId });
+        const url = String(r.data['url'] ?? '');
+        if (r.status !== 200 || !/^https:\/\//.test(url)) return String(r.data['error'] ?? 'The payment page could not be opened.');
+        window.location.assign(url);
+        return null;
+      } catch {
+        return 'Cannot reach the server.';
+      }
+    },
   };
+  const storeInfo = { payments: null as boolean | null, asked: false };
 
   const ui = new Ui(host, root);
+  // Back from the payment page: say what happens next, then tidy the address.
+  {
+    const back = new URLSearchParams(window.location.search).get('store');
+    if (back === 'thanks') ui.toast('Thank you. Your scrip arrives within a minute of the payment clearing.', 'good');
+    else if (back === 'cancelled') ui.toast('Payment cancelled. Nothing was charged.', 'info');
+    if (back) window.history.replaceState(null, '', window.location.pathname);
+  }
   let lenses: Lenses = (() => {
     try {
       const raw = JSON.parse(window.localStorage.getItem('starfall.lenses') ?? '{}') as Partial<Lenses>;

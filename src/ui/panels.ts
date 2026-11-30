@@ -213,7 +213,7 @@ function renderAccount(host: Host, ui: UiState): string {
         <header class="menu-head"><b>${on.signedIn ? esc(on.name) : 'Campaign'}</b>${closeButton('account', 'Close the menu')}</header>
         ${
           on.signedIn
-            ? `${item('profile-edit', 'My profile')}${item('open-friends', 'Friends')}${item('chatbar', 'Chat')}<hr />`
+            ? `${item('profile-edit', 'My profile')}${item('open-friends', 'Friends')}${item('chatbar', 'Chat')}${item('goto', 'Store', 'store')}<hr />`
             : on.available
               ? `${item('online-open', 'Sign in to the Shelf online')}<hr />`
               : ''
@@ -248,7 +248,7 @@ export function renderRail(host: Host, ui: UiState): string {
     shelf: unread ? `<i class="badge${urgentChat ? ' urgent' : ''}" title="${unread} unread">${urgentChat ? `@${urgentChat}` : unread > 99 ? '99+' : unread}</i>` : '',
   };
   const active = groupOf(ui.drawer).id;
-  const dest = GROUPS.map((g) => {
+  const dest = GROUPS.filter((g) => !g.offRail).map((g) => {
     const first = g.screens[0];
     const keys = g.screens.map((sid) => SCREENS.find((x) => x.id === sid)?.key ?? '').join(' ');
     const act = g.id === 'map' ? 'data-act="close-drawer"' : `data-act="drawer" data-v="${first}"`;
@@ -263,6 +263,7 @@ export function renderRail(host: Host, ui: UiState): string {
       ui.menuOpen
         ? `<div class="menu" role="menu">
             <header class="menu-head"><b>Menu</b>${closeButton('menu', 'Close the menu')}</header>
+            <button data-act="goto" data-v="store">Store</button>
             <button data-act="settings">Settings</button>
             <button data-act="help">Help and controls</button>
             <button data-act="save">Save now</button>

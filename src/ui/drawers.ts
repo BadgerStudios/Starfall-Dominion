@@ -80,6 +80,7 @@ import { fleetHead, renderFleetScreen } from './fleets';
 import { icon } from './icons';
 import { currentObjective, roleLabel, shipStatus } from './panels';
 import { SHELF_TABS, renderShelf, shelfHead } from './shelf';
+import { STORE_TABS, renderStore, storeHead, tokenButton } from './store';
 import type { DrawerId, Host, UiState } from './state';
 
 const STAT_LABEL: Record<StatId, string> = {
@@ -115,6 +116,7 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
   { id: 'refit', title: 'Refit', key: 'R' },
   { id: 'ledger', title: 'Ledger', key: 'L' },
   { id: 'shelf', title: 'The Shelf', key: 'H' },
+  { id: 'store', title: 'Store', key: 'K' },
 ];
 
 /**
@@ -122,13 +124,15 @@ export const SCREENS: readonly { id: DrawerId; title: string; key: string }[] = 
  * at most): Station holds the shipyard and refit, Work holds contracts and
  * activities, Records holds the overview and the ledger.
  */
-export const GROUPS: readonly { id: string; title: string; icon: string; screens: readonly DrawerId[] }[] = [
+export const GROUPS: readonly { id: string; title: string; icon: string; screens: readonly DrawerId[]; offRail?: boolean }[] = [
   { id: 'map', title: 'Map', icon: 'map', screens: [] },
   { id: 'fleet', title: 'Fleet', icon: 'fleet', screens: ['fleet'] },
   { id: 'station', title: 'Station', icon: 'station', screens: ['station', 'shipyard', 'refit'] },
   { id: 'work', title: 'Work', icon: 'contracts', screens: ['contracts', 'activities'] },
   { id: 'shelf', title: 'Shelf', icon: 'shelf', screens: ['shelf'] },
   { id: 'records', title: 'Records', icon: 'ledger', screens: ['overview', 'ledger'] },
+  // Reached from the Menu and the account menu, not the rail.
+  { id: 'store', title: 'Store', icon: 'credits', screens: ['store'], offRail: true },
 ];
 
 export function groupOf(id: DrawerId | null): (typeof GROUPS)[number] {
@@ -170,6 +174,7 @@ export const TABS: Partial<Record<DrawerId, readonly { id: string; label: string
     { id: 'log', label: 'Station log' },
   ],
   shelf: SHELF_TABS,
+  store: STORE_TABS,
 };
 
 function tabOf(ui: UiState, id: DrawerId): string {
@@ -403,7 +408,7 @@ function facilityCard(state: GameState, key: string): string {
     const job = state.jobs.find((j) => j.id === live.upgradingJob);
     const total = Math.max(1, stationUpgradeSeconds(def.key, next));
     const left = job ? job.dueAt - state.time : 0;
-    body = `<div class="works"><span class="status work">Crews at work · ${duration(left)}</span>${bar(1 - left / total, 'work')}</div>`;
+    body = `<div class="works"><span class="status work">Crews at work · ${duration(left)}</span>${bar(1 - left / total, 'work')}${tokenButton(state, job, signedIn)}</div>`;
   } else if (!spec || next > def.maxLevel) {
     body = '<div class="works"><span class="pill good">Fully built</span></div>';
   } else {
@@ -464,7 +469,7 @@ function stationProduction(state: GameState): string {
         j.kind === 'refine_done'
           ? `${j.count ?? 0} ${REFINED_NAME[j.refined ?? 'plating'].toLowerCase()}`
           : `${j.count ?? 0} hull component${j.count === 1 ? '' : 's'}`;
-      return `<div class="queue-row"><b>${j.kind === 'refine_done' ? 'Refinery' : 'Fabricator'}: ${what}</b><span>${duration(Math.max(0, j.dueAt - state.time))}</span></div>`;
+      return `<div class="queue-row"><b>${j.kind === 'refine_done' ? 'Refinery' : 'Fabricator'}: ${what}</b><span>${duration(Math.max(0, j.dueAt - state.time))}</span>${tokenButton(state, j, signedIn)}</div>`;
     })
     .join('');
 
@@ -646,7 +651,7 @@ function slipBanner(state: GameState): string {
     .map((j) => {
       const total = Math.max(1, j.wreckId ? restoreSeconds(state, j.wreckId) : buildSeconds(state, j.hullId ?? ''));
       const left = j.dueAt - state.time;
-      return `<div class="slip-row"><span class="kicker">In the slip</span><b>${esc(HULL_BY_ID[j.hullId ?? '']?.className ?? '')}</b><span>${duration(left)}</span>${bar(1 - left / total, 'work')}</div>`;
+      return `<div class="slip-row"><span class="kicker">In the slip</span><b>${esc(HULL_BY_ID[j.hullId ?? '']?.className ?? '')}</b><span>${duration(left)}</span>${bar(1 - left / total, 'work')}${tokenButton(state, j, signedIn)}</div>`;
     })
     .join('')}</div>`;
 }
@@ -1080,11 +1085,17 @@ function bannerFor(state: GameState, ui: UiState, id: DrawerId): [ArtGroup, stri
       return ['facilities', 'command'];
     case 'shelf':
       return ['locations', 'hollows'];
+    case 'store':
+      return ['facilities', 'command'];
   }
 }
 
+/** Whether the player is on the Shelf, for buttons that need the server (tokens). Set per render. */
+let signedIn = false;
+
 export function renderDrawer(host: Host, ui: UiState): string {
   if (!ui.drawer) return '';
+  signedIn = host.online().signedIn;
   const state = host.state();
   const id = ui.drawer;
   const tab = tabOf(ui, id);
@@ -1126,6 +1137,10 @@ export function renderDrawer(host: Host, ui: UiState): string {
     case 'shelf':
       body = renderShelf(host, ui, tab);
       head = shelfHead(host);
+      break;
+    case 'store':
+      body = renderStore(host, tab, host.storePayments());
+      head = storeHead(state);
       break;
   }
   const screen = SCREENS.find((s) => s.id === id);
