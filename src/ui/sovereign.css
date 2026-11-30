@@ -1706,3 +1706,216 @@ button.primary:disabled {
     transform: translateX(-50%) scale(0.9);
   }
 }
+
+
+/* ================================================================
+   Close controls: every panel, menu and dialog has one ✕ in the same
+   place (top right), the same size and the same brass.
+   ================================================================ */
+.x-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid rgba(212, 173, 98, 0.45);
+  border-radius: 0;
+  background: rgba(12, 10, 6, 0.75);
+  color: var(--gold-1);
+  cursor: pointer;
+}
+
+.x-close:hover:not(:disabled) {
+  border-color: var(--gold-1);
+  background: rgba(212, 173, 98, 0.16);
+  color: #fff4d6;
+}
+
+.x-close:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+/* Fleet panel: title, count, then the ✕ */
+#roster .sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#roster .sheet-head h2 {
+  flex: 1;
+}
+
+#roster .sheet-head > span:not(.panel-grip) {
+  font: 500 11px var(--num);
+  color: var(--faint);
+  letter-spacing: 0.06em;
+}
+
+/* Selection panel: fold and close, over the picture */
+#inspector .panel-tools {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+}
+
+#inspector .plate .tag {
+  right: auto;
+  left: 12px;
+  top: 12px;
+}
+
+#inspector .plate .reg {
+  left: 12px;
+}
+
+#inspector {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Menus: a titled panel with its ✕, not a loose list */
+.menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 8px 10px;
+  margin-bottom: 4px;
+  background: linear-gradient(90deg, transparent, rgba(160, 122, 56, 0.7) 15%, var(--gold-1) 50%, rgba(160, 122, 56, 0.7) 85%, transparent) bottom / 100% 1px no-repeat;
+}
+
+.menu-head b {
+  font: 600 13px var(--display);
+  letter-spacing: 0.16em;
+  color: #f3e4bf;
+  text-transform: uppercase;
+}
+
+#rail .menu,
+.account-menu {
+  min-width: 250px;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  background:
+    var(--corner-tl) top left / 20px 20px no-repeat,
+    var(--corner-tr) top right / 20px 20px no-repeat,
+    var(--corner-bl) bottom left / 20px 20px no-repeat,
+    var(--corner-br) bottom right / 20px 20px no-repeat,
+    var(--ink-glass);
+  box-shadow: var(--brass-edge), 0 18px 50px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(14px);
+}
+
+#rail .menu > button,
+.account-menu > button {
+  justify-content: flex-start;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font: 500 14px var(--ui, inherit);
+  color: #e8dcc0;
+  text-align: left;
+}
+
+#rail .menu > button:hover,
+.account-menu > button:hover {
+  background: linear-gradient(90deg, rgba(212, 173, 98, 0.18), transparent);
+  color: #fff4d6;
+}
+
+#rail .menu > button.danger {
+  color: #f08a6a;
+}
+
+/* Chat: the ✕ sits at the right end of the header */
+.chat-panel header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat-panel header .pills {
+  flex: 1;
+}
+
+.chat-panel header b + .x-close {
+  margin-left: auto;
+}
+
+/* The selection panel never covers the map tools under the radar */
+@media (min-width: 901px) {
+  #inspector {
+    top: calc(var(--top) + 262px);
+    max-height: calc(100% - var(--top) - 262px - 150px);
+  }
+}
+
+
+/* Map tools: a vertical strip beside the radar, so the selection panel
+   below can never cover them. */
+@media (min-width: 901px) {
+  .radar-tools {
+    position: absolute;
+    top: 6px;
+    right: calc(100% + 8px);
+    margin: 0;
+    flex-direction: column;
+    width: auto;
+  }
+
+  #inspector {
+    top: calc(var(--top) + 226px);
+    max-height: calc(100% - var(--top) - 226px - 150px);
+  }
+}
+
+#inspector .plate .tag {
+  left: 34px;
+}
+
+/* An empty Next plaque is not drawn at all. */
+#hint:not(:has(b)) {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  /* The menu opens above the bottom bar instead of being clipped by it. */
+  #rail {
+    overflow: visible;
+  }
+
+  #rail .menu {
+    position: fixed;
+    top: auto;
+    left: auto;
+    right: 8px;
+    bottom: 72px;
+    max-height: calc(100vh - 160px);
+    overflow-y: auto;
+    z-index: 80;
+  }
+
+  .account-menu {
+    position: fixed;
+    top: calc(var(--top) + 6px);
+    right: 8px;
+  }
+}
+
+@media (max-width: 900px) {
+  #hint,
+  #app.commanding #hint {
+    max-width: none;
+    width: auto;
+  }
+}

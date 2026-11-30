@@ -1,4 +1,5 @@
 import { emblem, portrait } from '../assets/portraits';
+import { objectivePlan } from './objective';
 import { play } from '../audio/sound';
 import {
   ACTIVITY_BY_ID,
@@ -1540,6 +1541,14 @@ export class Ui {
 
   private onKey(e: KeyboardEvent): void {
     if (e.target instanceof HTMLInputElement) {
+      // Escape in the chat line closes the chat.
+      if (e.key === 'Escape' && e.target.id === 'chat-input') {
+        e.preventDefault();
+        this.ui.chatbar = false;
+        this.invalidate();
+        this.render(true);
+        return;
+      }
       // The inline fleet rename field: Enter saves, Escape leaves the name alone.
       const fleetId = Number(e.target.dataset['fleet']);
       if (e.target.dataset['fleet'] !== undefined && Number.isInteger(fleetId)) {
@@ -1596,6 +1605,7 @@ export class Ui {
     }
     if (e.key === 'Escape') {
       if (this.ui.ctx) this.ui.ctx = null;
+      else if (this.ui.menuOpen) this.ui.menuOpen = false;
       else if (this.ui.account) this.ui.account = false;
       else if (this.ui.modal) this.ui.modal = null;
       else if (this.ui.chatbar && !this.ui.drawer) this.ui.chatbar = false;
@@ -1637,6 +1647,12 @@ export class Ui {
 
   private onClick(e: MouseEvent): void {
     const target = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-act]') : null;
+    // A click anywhere outside an open menu closes it.
+    if ((this.ui.menuOpen || this.ui.account) && !(e.target instanceof Element && e.target.closest('.menu, .account-menu, [data-act="menu"], [data-act="account"]'))) {
+      this.ui.menuOpen = false;
+      this.ui.account = false;
+      this.invalidate();
+    }
     if (!target) {
       // Clicking the dimmed backdrop of the drawer closes it.
       if (e.target instanceof HTMLElement && e.target.id === 'drawer') {
@@ -1706,6 +1722,35 @@ export class Ui {
       case 'lens': {
         const k = v as 'yields' | 'danger' | 'routes' | 'players';
         this.host.setLens(k, !this.host.lenses()[k]);
+        break;
+      }
+      case 'objective': {
+        const def = MISSION_BY_ID[v];
+        if (!def) break;
+        const plan = objectivePlan(this.host.state(), def);
+        if (!plan) break;
+        if (plan.screen) {
+          ui.drawer = plan.screen as DrawerId;
+          break;
+        }
+        let ok = true;
+        for (const cmd of plan.commands) {
+          const events = this.send(cmd);
+          const no = events.find((ev) => ev.type === 'rejected');
+          if (no && no.type === 'rejected') {
+            this.toast(no.message, 'warn');
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          ui.drawer = null;
+          if (plan.ship !== undefined) {
+            this.pickShip(plan.ship);
+            this.host.focusShip(plan.ship);
+          }
+          this.toast(plan.note, 'good');
+        }
         break;
       }
       case 'goal-mine':
@@ -1842,6 +1887,8 @@ export class Ui {
         break;
       case 'chatbar':
         ui.chatbar = !ui.chatbar;
+        // Phones show one panel at a time: chat replaces the fleet or selection sheet.
+        if (ui.chatbar && window.innerWidth <= 900) ui.sheet = null;
         if (ui.chatbar) {
           this.invalidate();
           this.render(true);
@@ -1933,6 +1980,7 @@ export class Ui {
         break;
       case 'sheet':
         ui.sheet = ui.sheet === v ? null : (v as 'roster' | 'inspector');
+        if (ui.sheet) ui.chatbar = false;
         break;
       case 'fleet-select':
         this.pickFleet(Number(v));
@@ -2042,7 +2090,14 @@ export class Ui {
         ui.group = [];
         break;
       case 'focus-node':
-        if (NODE_BY_ID[v]) this.host.focusNode(v);
+        if (NODE_BY_ID[v]) {
+          this.host.focusNode(v);
+          // From the radar or the finder, the place also opens in the selection panel.
+          if (target.closest('#radar') && ui.selectedShip === null) {
+            ui.selectedNode = v;
+            ui.hidden.inspector = false;
+          }
+        }
         break;
       case 'confirm-order':
         if (ui.pending) {

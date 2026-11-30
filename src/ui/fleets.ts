@@ -17,7 +17,7 @@ import type { FleetState, GameState, ShipInstance } from '../sim/types';
 import { FORMATIONS } from '../sim/types';
 import { shipLayer } from './art';
 import { bar, duration, esc, num } from './format';
-import { icon } from './icons';
+import { icon, closeButton } from './icons';
 import { nodeName, registration, shipStatus } from './panels';
 import type { Host, UiState } from './state';
 
@@ -180,11 +180,12 @@ export function renderFleetPanel(host: Host, ui: UiState): string {
     )
     .join('');
 
-  return `<header class="sheet-head"><span class="panel-grip" data-drag="roster" title="Drag to move this panel" aria-hidden="true">⠿</span><h2>Fleet</h2><button class="panel-fold" data-act="panel-toggle" data-v="roster" aria-label="Fold the fleet panel" title="Fold away">${icon('minimize', 16)}</button><span>${state.ships.length} ${state.ships.length === 1 ? 'hull' : 'hulls'}${fleets.length ? ` · ${fleets.length} ${fleets.length === 1 ? 'fleet' : 'fleets'}` : ''}</span></header>
+  return `<header class="sheet-head"><span class="panel-grip" data-drag="roster" title="Drag to move this panel" aria-hidden="true">⠿</span><h2>Fleet</h2><span>${state.ships.length} ${state.ships.length === 1 ? 'hull' : 'hulls'}${fleets.length ? ` · ${fleets.length} ${fleets.length === 1 ? 'fleet' : 'fleets'}` : ''}</span>${closeButton('panel-toggle', 'Hide the fleet panel', 'roster')}</header>
     <div class="fleet-tools">
       <button class="primary small" data-act="fleet-new" ${canForm ? '' : 'disabled'} title="${canForm ? `Form a fleet from the ${picked.length} selected` : 'Select ships on the map or in this list first'}">New fleet${picked.length > 1 ? ` (${picked.length})` : ''}</button>
       <button class="small" data-act="drawer" data-v="fleet" title="Fleet screen (F)">Fleet table</button>
     </div>
+    ${canForm ? '' : '<p class="fine fleet-how">To form a fleet, tap a ship below, Shift-tap more, then New fleet.</p>'}
     ${groups}${unassigned}
     ${queue ? `<div class="rows">${queue}</div>` : ''}
     <div class="howto"><p><kbd>Tap</kbd> select · tap the map to send</p><p><kbd>Hold</kbd> or right-click for orders</p><p><kbd>Shift</kbd>-tap a ship: add to group · a place: add to course</p><p><kbd>S</kbd> all stop · <kbd>.</kbd> next idle · <kbd>F</kbd> fleet table</p></div>`;
@@ -298,6 +299,7 @@ function fleetsTab(host: Host, ui: UiState): string {
       <h3 class="list-head">Register</h3>
       ${list || '<p class="fine">No fleets yet.</p>'}
       <button class="primary" data-act="fleet-new" ${picked.length ? '' : 'disabled'}>New fleet${picked.length ? ` from ${picked.length} selected` : ''}</button>
+      ${picked.length ? '' : '<p class="fine">Select ships first: tap one in the Ships tab or on the map, Shift-tap to add more.</p>'}
       ${loose ? `<p class="fine">${loose} ${loose === 1 ? 'hull is' : 'hulls are'} in no fleet. Assign them on the Ships tab.</p>` : ''}
     </nav>
     <div class="split-detail">${

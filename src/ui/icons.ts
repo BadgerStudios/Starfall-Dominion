@@ -57,3 +57,8 @@ export function icon(name: string, size = 20): string {
   const body = PATHS[name] ?? PATHS['hull'] ?? '';
   return `<svg class="icon" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
+
+/** The ✕ every panel, menu and dialog carries in its top right corner. */
+export function closeButton(act: string, label: string, v = '', extra = ''): string {
+  return `<button class="x-close${extra ? ` ${extra}` : ''}" data-act="${act}"${v ? ` data-v="${v}"` : ''} aria-label="${label}" title="${label} (Esc)">${icon('close', 16)}</button>`;
+}

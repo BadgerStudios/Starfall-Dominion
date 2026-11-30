@@ -1,4 +1,5 @@
 import { emblem, portrait } from '../assets/portraits';
+import { objectivePlan } from './objective';
 import { overviewHead, renderOverview, renderTip } from './overview';
 import {
   ACTIVITIES,
@@ -282,8 +283,12 @@ function missionDetail(state: GameState, def: MissionDef): string {
       const now = live.phase === 'active' && i === current;
       const count = obj.kind === 'deliver' && !complete ? `<em>${num(done)} / ${num(target)}</em>${bar(done / Math.max(1, target), 'move')}` : '';
       const decide = obj.kind === 'decide' && now ? `<button class="primary small" data-act="decide" data-v="${obj.choiceId}">Decide now</button>` : '';
+      const plan = now && obj.kind !== 'decide' ? objectivePlan(state, def) : null;
+      const doIt = plan
+        ? `<div class="step-do">${plan.label ? `<button class="primary small" data-act="objective" data-v="${def.id}">${esc(plan.label)}</button>` : ''}<span class="fine">${esc(plan.note)}</span>${'node' in obj && state.nodes[obj.node]?.discovered ? `<button class="small" data-act="focus-node" data-v="${esc(obj.node)}">Show on map</button>` : ''}</div>`
+        : '';
       return `<li class="${complete ? 'done' : now ? 'current' : ''}"><i class="step">${complete ? '✓' : i + 1}</i>
-        <div><p>${esc(obj.text)}</p>${count}${decide}</div></li>`;
+        <div><p>${esc(obj.text)}</p>${count}${decide}${doIt}</div></li>`;
     })
     .join('');
 
@@ -293,7 +298,7 @@ function missionDetail(state: GameState, def: MissionDef): string {
       : live.phase === 'objectives_complete'
         ? `<button class="primary big" data-act="claim" data-v="${def.id}">Settle and collect</button>`
         : live.phase === 'active'
-          ? `<span class="pill on">In progress</span><button data-act="focus-node" data-v="${esc(place)}">Show on map</button>`
+          ? `<span class="pill on">In progress</span>${(() => { const plan = objectivePlan(state, def); return plan?.label ? `<button class="primary" data-act="objective" data-v="${def.id}">${esc(plan.label)}</button>` : ''; })()}<button data-act="focus-node" data-v="${esc(place)}">Show on map</button>`
           : live.phase === 'completed'
             ? '<span class="pill">Settled</span>'
             : '<span class="pill">Locked</span>';

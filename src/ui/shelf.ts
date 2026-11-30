@@ -13,7 +13,7 @@ import { REFINED, RESOURCES } from '../sim/types';
 import { artLayer } from './art';
 import { esc, num } from './format';
 import { EMBLEM_NAMES, emblemGlyph, emblemName } from './emblems';
-import { icon } from './icons';
+import { icon, closeButton } from './icons';
 import {
   ALLIANCE_NAME_RE,
   ALLIANCE_TAG_RE,
@@ -222,7 +222,7 @@ export function renderChatBar(host: Host, ui: UiState): string {
       ${icon('shelf', 18)}<span>Chat</span>${unread && !ui.chatbar ? `<i class="badge${urgent ? ' urgent' : ''}" title="${urgent ? `${urgent} for you` : `${unread} unread`}">${urgent ? `@${urgent}` : unread > 99 ? '99+' : unread}</i>` : ''}</button>`;
   if (!ui.chatbar) return tab;
   if (!on.signedIn) {
-    return `${tab}<div class="chat-panel"><header><b>Chat</b><button class="link" data-act="chatbar">Close</button></header>
+    return `${tab}<div class="chat-panel"><header><b>Chat</b>${closeButton('chatbar', 'Close chat')}</header>
       <p class="chat-quiet">Chat is part of the Shelf online. ${on.available ? '<button class="link" data-act="online-open">Sign in</button> to talk.' : 'Open the alpha at starfall.badgerstudios.net.'}</p></div>`;
   }
   const channel = chatChannel(host, ui);
@@ -230,7 +230,7 @@ export function renderChatBar(host: Host, ui: UiState): string {
   const draft = cleanChat(ui.shelf.draft);
   const empty = channel.startsWith('dm:') ? 'No messages yet. Only the two of you read this.' : channel === 'shelf' ? 'Nobody has said anything yet.' : 'Your alliance channel.';
   return `${tab}<div class="chat-panel">
-    <header><b>Chat</b><div class="pills">${channelPills(host, channel, false)}</div><button class="link" data-act="chatbar">Close</button></header>
+    <header><b>Chat</b><div class="pills">${channelPills(host, channel, false)}</div>${closeButton('chatbar', 'Close chat')}</header>
     <div class="chat-log" id="chat-log" data-key="bar-${esc(channel)}">${chatLog(lines, on.name, empty, { divider: social.dividerAt.get(channel), online: onlineNames(host) })}</div>
     ${social.chatError ? `<p class="fine reason chat-reason">${esc(social.chatError)}</p>` : ''}
     <div class="chat-compose">

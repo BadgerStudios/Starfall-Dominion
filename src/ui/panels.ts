@@ -1,4 +1,5 @@
 import { ACTIVITIES, ACTIVITIES_BY_NODE, HULL_BY_ID, MISSIONS, NODES, NODE_BY_ID, WRECK_BY_ID } from '../content';
+import { objectivePlan } from './objective';
 import type { MissionDef } from '../content/types';
 import { storageCap, stationPower } from '../sim/ledger';
 import {
@@ -33,7 +34,7 @@ import { FORMATIONS, RESOURCES } from '../sim/types';
 import { DAMAGE_NAME, RANGE_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num } from './format';
 import { artLayer, shipLayer } from './art';
 import { emblemGlyph } from './emblems';
-import { icon } from './icons';
+import { icon, closeButton } from './icons';
 import { nextGoal } from './goals';
 import { flows, lastHour, needs } from './overview';
 import { CREST, GROUPS, SCREENS, groupOf } from './drawers';
@@ -209,6 +210,7 @@ function renderAccount(host: Host, ui: UiState): string {
   const item = (act: string, label: string, v = ''): string => `<button data-act="${act}"${v ? ` data-v="${v}"` : ''}>${esc(label)}</button>`;
   const menu = ui.account
     ? `<div class="account-menu" role="menu">
+        <header class="menu-head"><b>${on.signedIn ? esc(on.name) : 'Campaign'}</b>${closeButton('account', 'Close the menu')}</header>
         ${
           on.signedIn
             ? `${item('profile-edit', 'My profile')}${item('open-friends', 'Friends')}${item('chatbar', 'Chat')}<hr />`
@@ -258,7 +260,8 @@ export function renderRail(host: Host, ui: UiState): string {
     <button data-act="menu" class="dest${ui.menuOpen ? ' on' : ''}" aria-expanded="${ui.menuOpen}" title="Menu"><span class="dest-gem">${icon('menu', 20)}</span><span class="dest-name">Menu</span></button>
     ${
       ui.menuOpen
-        ? `<div class="menu">
+        ? `<div class="menu" role="menu">
+            <header class="menu-head"><b>Menu</b>${closeButton('menu', 'Close the menu')}</header>
             <button data-act="settings">Settings</button>
             <button data-act="help">Help and controls</button>
             <button data-act="save">Save now</button>
@@ -614,7 +617,7 @@ export function renderInspector(host: Host, ui: UiState): string {
   const state = host.state();
   const ship = state.ships.find((s) => s.id === ui.selectedShip);
   const parts: string[] = [
-    `<span class="panel-grip floating" data-drag="inspector" title="Drag to move this panel" aria-hidden="true">⠿</span><button class="panel-fold" data-act="panel-toggle" data-v="inspector" aria-label="Fold the selection panel" title="Fold away">${icon('minimize', 16)}</button>`,
+    `<span class="panel-grip floating" data-drag="inspector" title="Drag to move this panel" aria-hidden="true">⠿</span><div class="panel-tools"><button class="x-close" data-act="panel-toggle" data-v="inspector" aria-label="Fold the selection panel away" title="Fold away">${icon('minimize', 16)}</button>${closeButton('none', 'Close and deselect')}</div>`,
   ];
 
   if (ship && ui.pending && ui.pending.shipId === ship.id) {
@@ -652,7 +655,7 @@ function hintBody(host: Host, goalsDone: readonly string[]): string {
   const claim = MISSIONS.find((m) => state.missions[m.id]?.phase === 'objectives_complete');
   if (claim) {
     return `<b>${esc(claim.name)}</b><span>Objectives complete. Settle the contract.</span>
-      <button data-act="drawer" data-v="contracts">Open contracts</button>`;
+      <button data-act="claim" data-v="${claim.id}">Settle and collect</button>`;
   }
 
   const active = MISSIONS.filter((m) => state.missions[m.id]?.phase === 'active').sort(
@@ -684,7 +687,12 @@ function hintBody(host: Host, goalsDone: readonly string[]): string {
       text = `${obj.text} (strength ${hostileAt(state, obj.node)?.strength ?? 0})`;
     }
     const where = obj && 'node' in obj && typeof obj.node === 'string' && state.nodes[obj.node]?.discovered ? obj.node : '';
-    return `<b>${esc(active.name)}</b><span>${esc(text)}</span>${where ? `<button data-act="focus-node" data-v="${where}">Show</button>` : ''}`;
+    const plan = objectivePlan(state, active);
+    if (plan?.label) {
+      return `<b>${esc(active.name)}</b><span>${esc(text)}</span><button data-act="objective" data-v="${active.id}">${esc(plan.label)}</button>`;
+    }
+    const busy = plan && !plan.label && obj?.kind !== 'deliver' ? plan.note : text;
+    return `<b>${esc(active.name)}</b><span>${esc(busy)}</span>${where ? `<button data-act="focus-node" data-v="${where}">Show</button>` : ''}`;
   }
 
   const incursion = activeIncursions(state)[0];
