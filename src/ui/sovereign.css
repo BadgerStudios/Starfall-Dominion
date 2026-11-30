@@ -1969,3 +1969,39 @@ button.primary:disabled {
     height: min(460px, 60vh);
   }
 }
+
+/* "Go and fix it" buttons under empty states and shortfall lines. */
+.empty-go {
+  display: flex;
+  justify-content: center;
+  margin: -4px 0 12px;
+}
+
+p.reason .link {
+  margin-left: 4px;
+  font: inherit;
+  color: var(--gold-1, #d4ad62);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  cursor: pointer;
+}
+
+.callout .primary.small {
+  margin-top: 8px;
+}
+
+.bays-line p .link {
+  margin-left: 4px;
+  font: inherit;
+  color: var(--gold-1, #d4ad62);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+}

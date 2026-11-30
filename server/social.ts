@@ -395,6 +395,21 @@ export interface ConservationLine {
   held: number;
 }
 
+/** A player report as the admin page sees it. */
+export interface ReportView {
+  at: number;
+  byId: number;
+  by: string;
+  targetId: number;
+  target: string;
+  reason: string;
+  /** What the moderator did, or null while open. */
+  resolved: string | null;
+  resolvedAt: number | null;
+  /** The reported player's last lines before the report. */
+  context: { channel: string; at: number; text: string }[];
+}
+
 /* ---------------------------------------------------------------- social */
 
 export class Social {
@@ -560,6 +575,73 @@ export class Social {
     this.store.setMute(accountId, minutes === 0 ? 0 : this.clock() + minutes * 60_000);
     this.store.audit({ at: this.clock(), accountId, type: minutes === 0 ? 'unmute' : 'mute', accepted: true, detail: `admin:${minutes}` });
     return true;
+  }
+
+  /* ------------------------------------------------------------- reports */
+
+  /**
+   * For the admin route: the reports in the audit tail, newest first, each with
+   * whether a moderator has resolved it and the reported player's last few
+   * lines before the report (Shelf, the pair's direct messages, the target's
+   * alliance channel). A report is keyed by its reporter and time; a reporter
+   * can send one every thirty seconds, so the pair is unique.
+   */
+  reportsAdmin(): ReportView[] {
+    const tail = this.store.auditTail(500);
+    const resolved = new Map<string, { action: string; at: number }>();
+    for (const r of tail) {
+      if (r.type !== 'report_resolved') continue;
+      const [reportAt, action] = r.detail.split(':');
+      resolved.set(`${r.accountId}:${reportAt}`, { action: action ?? 'dismissed', at: r.at });
+    }
+    const reports = tail.filter((r) => r.type === 'report').sort((a, b) => b.at - a.at);
+    return reports.map((r) => {
+      const [id, name, ...why] = r.detail.split(':');
+      const targetId = Number(id);
+      const done = resolved.get(`${r.accountId}:${r.at}`);
+      return {
+        at: r.at,
+        byId: r.accountId,
+        by: this.store.accountById(r.accountId)?.name ?? `#${r.accountId}`,
+        targetId,
+        target: name ?? '',
+        reason: why.join(':'),
+        resolved: done?.action ?? null,
+        resolvedAt: done?.at ?? null,
+        context: this.reportContext(r.accountId, targetId, r.at),
+      };
+    });
+  }
+
+  /** The reported player's last three lines at or before `at`, on the channels the reporter could have seen. */
+  private reportContext(reporterId: number, targetId: number, at: number): { channel: string; at: number; text: string }[] {
+    if (!Number.isInteger(targetId) || targetId < 1) return [];
+    const channels = ['shelf', `dm:${Math.min(reporterId, targetId)}:${Math.max(reporterId, targetId)}`];
+    const member = this.store.memberByAccount(targetId);
+    if (member) channels.push(`alliance:${member.allianceId}`);
+    const lines: { channel: string; at: number; text: string }[] = [];
+    for (const ch of channels) {
+      for (const m of this.store.chatSince(ch, 0, CHAT_KEEP)) {
+        if (m.accountId === targetId && m.at <= at) lines.push({ channel: ch, at: m.at, text: m.text });
+      }
+    }
+    return lines.sort((a, b) => a.at - b.at).slice(-3);
+  }
+
+  /**
+   * Mark a report handled. Admin only; the route checks the token. `action`
+   * records what the moderator did (the mute or ban itself goes through its
+   * own route). Stored as an audit row like the report itself.
+   */
+  resolveReport(reporterId: unknown, at: unknown, action: unknown): Result<{ resolved: string }> {
+    if (!isInt(reporterId, 1, 2 ** 31) || !isInt(at, 0, Number.MAX_SAFE_INTEGER)) return fail(400, 'Which report?');
+    const verb = action === undefined ? 'dismissed' : action;
+    if (verb !== 'dismissed' && verb !== 'muted' && verb !== 'banned') return fail(400, 'Action must be dismissed, muted or banned.');
+    const tail = this.store.auditTail(500);
+    if (!tail.some((r) => r.type === 'report' && r.accountId === reporterId && r.at === at)) return fail(404, 'No such report (it may have aged out of the last 500 audit rows).');
+    if (tail.some((r) => r.type === 'report_resolved' && r.accountId === reporterId && r.detail.split(':')[0] === String(at))) return fail(409, 'That report is already resolved.');
+    this.store.audit({ at: this.clock(), accountId: reporterId, type: 'report_resolved', accepted: true, detail: `${at}:${verb}` });
+    return { ok: true, value: { resolved: verb } };
   }
 
   /* ------------------------------------------------------------- players */

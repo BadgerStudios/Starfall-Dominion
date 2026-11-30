@@ -660,9 +660,9 @@ export class Ui {
     if (ui.minimized?.kind === 'screen') {
       const id = ui.minimized.id;
       const screen = SCREENS.find((sc) => sc.id === id);
-      chips.push(`<button class="dock-chip" data-act="restore">${icon(id, 16)}<span>${esc(screen?.title ?? 'Screen')}</span>${icon('caret', 14)}</button>`);
+      chips.push(`<button class="dock-chip" data-act="dock-restore">${icon(id, 16)}<span>${esc(screen?.title ?? 'Screen')}</span>${icon('caret', 14)}</button>`);
     } else if (ui.minimized?.kind === 'modal') {
-      chips.push(`<button class="dock-chip" data-act="restore">${icon('help', 16)}<span>${esc(ui.minimized.spec.title)}</span>${icon('caret', 14)}</button>`);
+      chips.push(`<button class="dock-chip" data-act="dock-restore">${icon('help', 16)}<span>${esc(ui.minimized.spec.title)}</span>${icon('caret', 14)}</button>`);
     }
     if (ui.hidden.roster) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="roster">${icon('fleet', 16)}<span>Fleet panel</span></button>`);
     if (ui.hidden.inspector) chips.push(`<button class="dock-chip quiet" data-act="panel-toggle" data-v="inspector">${icon('scan', 16)}<span>Selection panel</span></button>`);
@@ -1713,6 +1713,14 @@ export class Ui {
       case 'close-drawer':
         ui.drawer = null;
         break;
+      case 'goto': {
+        // "screen:tab": always opens (never toggles), for "go and fix it" links.
+        const [screen, tab] = v.split(':');
+        ui.drawer = screen as DrawerId;
+        if (tab) ui.tabs = { ...ui.tabs, [screen ?? '']: tab };
+        if (ui.minimized?.kind === 'screen' && ui.minimized.id === screen) ui.minimized = null;
+        break;
+      }
       case 'account':
         ui.account = !ui.account;
         break;
@@ -1877,7 +1885,7 @@ export class Ui {
         if (ui.modal) ui.minimized = { kind: 'modal', spec: ui.modal };
         ui.modal = null;
         break;
-      case 'restore':
+      case 'dock-restore':
         if (ui.minimized?.kind === 'screen') ui.drawer = ui.minimized.id;
         else if (ui.minimized?.kind === 'modal') ui.modal = ui.minimized.spec;
         ui.minimized = null;
@@ -2214,6 +2222,15 @@ export class Ui {
       case 'recall':
         this.send({ type: 'recall', shipId });
         break;
+      case 'go-home': {
+        const st = this.host.state();
+        const ship = st.ships.find((s) => s.id === shipId);
+        // A busy ship stands down first, then flies home.
+        if (ship && ship.job.kind !== 'idle' && ship.job.kind !== 'travelling') this.send({ type: 'recall', shipId });
+        if (ship?.run) this.send({ type: 'clear_run', shipId });
+        this.send({ type: 'order_travel', shipId, to: st.station.node });
+        break;
+      }
       case 'unload':
         this.send({ type: 'unload', shipId });
         break;
@@ -2288,9 +2305,26 @@ export class Ui {
       case 'online-out':
         this.host.signOut();
         break;
-      case 'recover':
-        if (ui.selectedShip !== null) this.send({ type: 'recover_wreck', shipId: ui.selectedShip, wreckId: v });
+      case 'recover': {
+        const by = target.dataset['ship'] ? Number(target.dataset['ship']) : ui.selectedShip;
+        if (by === null) break;
+        const towed = this.send({ type: 'recover_wreck', shipId: by, wreckId: v });
+        // A wreck counts once it reaches the yard, so head straight home.
+        if (!towed.some((ev) => ev.type === 'rejected')) {
+          const home = this.host.state().station.node;
+          if (!this.send({ type: 'order_travel', shipId: by, to: home }).some((ev) => ev.type === 'rejected')) this.toast('Under tow and heading home to Tallow.', 'good');
+        }
         break;
+      }
+      case 'send-to': {
+        const to = target.dataset['node'] ?? '';
+        const events = this.send({ type: 'order_travel', shipId, to });
+        if (!events.some((ev) => ev.type === 'rejected')) {
+          ui.selectedShip = shipId;
+          this.toast(`${this.host.state().ships.find((s) => s.id === shipId)?.name ?? 'Ship'} is on the way to ${nodeName(to)}.`);
+        }
+        break;
+      }
       case 'restore':
         this.send({ type: 'restore_wreck', wreckId: v });
         break;

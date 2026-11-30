@@ -67,13 +67,15 @@ import {
   researchPool,
   objectiveTarget,
   shipPowerBudget,
+  fleetScanBonus,
+  hostileAt,
   shipStats,
   stationUpgradeBlockers,
   stationUpgradeSeconds, shipPowerDraw } from '../sim/rules';
 import type { GameState, ShipInstance, SlotId } from '../sim/types';
 import { REFINED, RESOURCES } from '../sim/types';
 import { artLayer, missionGiver, missionPlace, portraitLayer, shipLayer, type ArtGroup } from './art';
-import { DAMAGE_NAME, RANGE_NAME, REFINED_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag } from './format';
+import { DAMAGE_NAME, RANGE_NAME, REFINED_NAME, RESOURCE_NAME, bar, clock, costChips, duration, esc, num, pips, rarityTag, shortLine } from './format';
 import { fleetHead, renderFleetScreen } from './fleets';
 import { icon } from './icons';
 import { currentObjective, roleLabel, shipStatus } from './panels';
@@ -183,6 +185,30 @@ const stat = (label: string, value: string, tone = ''): string =>
 /** An empty state with a reason and, where it helps, the next step. */
 const empty = (title: string, text: string): string =>
   `<div class="empty-state"><h3>${esc(title)}</h3><p>${esc(text)}</p></div>`;
+
+/**
+ * A drifting wreck: tow it with an idle ship already on site, or send the
+ * best free ship there. Never a dead disabled button.
+ */
+function towButton(state: GameState, wreckId: string, node: string): string {
+  const place = esc(NODE_BY_ID[node]?.name ?? node);
+  if (hostileAt(state, node)) return `<p class="fine reason">Hostiles hold ${place}. Clear them first.</p>`;
+  const free = state.ships.filter((s) => s.job.kind === 'idle' && !s.run && !s.tow);
+  const there = free.find((s) => s.node === node);
+  if (there) return `<button class="primary" data-act="recover" data-v="${wreckId}" data-ship="${there.id}">Tow with ${esc(there.name)}</button>`;
+  const going = state.ships.find((s) => s.job.kind === 'travelling' && s.job.to === node);
+  if (going) return `<span class="pill">${esc(going.name)} on the way</span>`;
+  const ship = free.sort((a, b) => shipStats(b).speed - shipStats(a).speed)[0];
+  if (!ship) return '<p class="fine reason">Every ship is busy. Free one to fetch it.</p>';
+  return `<button class="primary" data-act="send-to" data-v="${ship.id}" data-node="${node}">Send ${esc(ship.name)} to ${place}</button>`;
+}
+
+function towedLine(state: GameState, wreckId: string): string {
+  const ship = state.ships.find((s) => s.tow === wreckId);
+  if (!ship) return '<span class="pill">Under tow</span>';
+  if (ship.job.kind === 'idle' && ship.node !== state.station.node) return `<button class="primary" data-act="go-home" data-v="${ship.id}">Bring ${esc(ship.name)} home</button>`;
+  return `<span class="pill">${esc(ship.name)} towing it home</span>`;
+}
 
 /* ---------------------------------------------------------------- contracts */
 
@@ -384,10 +410,11 @@ function facilityCard(state: GameState, key: string): string {
     const now = stationPower(state);
     const then = stationPowerIf(state, def.key, next);
     const powerLine = spec.power < 0 ? `Supply ${now.supply} → ${then.supply}` : `Draw ${now.draw} → ${then.draw} of ${then.supply}`;
-    const reasons = blockers
-      .filter((b) => b.code !== 'cost')
-      .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
-      .join('');
+    const reasons =
+      blockers
+        .filter((b) => b.code !== 'cost')
+        .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
+        .join('') + (blockers.some((b) => b.code === 'cost') ? shortLine(state, spec.cost) : '');
     body = `<div class="upgrade">
       <div><div class="chips">${costChips(state, spec.cost)}<span class="chip quiet">${duration(spec.seconds)}</span><span class="chip quiet">${powerLine}</span></div>${reasons}</div>
       <button class="primary" data-act="upgrade" data-v="${def.key}" ${blockers.length ? 'disabled' : ''}>${live.level === 0 ? 'Build' : `Upgrade to ${next}`}</button>
@@ -416,7 +443,7 @@ function stationProduction(state: GameState): string {
       <div class="line-stock"><b>${num(state.refined[out])}</b><span>in store</span></div>
       <div class="line-act">
         <button data-act="refine" data-v="${r}" data-n="${Math.max(1, lot)}" ${ok ? '' : 'disabled'}>Refine ${Math.max(1, lot)} · ${duration(refineSeconds(state, Math.max(1, lot)))}</button>
-        <button data-act="refine" data-v="${r}" data-n="${Math.max(1, most)}" ${ok && most > lot ? '' : 'disabled'}>All ${Math.max(1, most)}</button>
+        ${most > lot ? `<button data-act="refine" data-v="${r}" data-n="${most}" ${ok ? '' : 'disabled'}>All ${most}</button>` : ''}
       </div>
       ${!ok && reason ? `<p class="fine reason">${esc(reason)}</p>` : ''}
     </div>`;
@@ -425,7 +452,9 @@ function stationProduction(state: GameState): string {
   const one = partsCost(1);
   const fabFree = fabricatorLevel(state) - partsRuns(state);
   const maxCraft = Math.min(PARTS_MAX_RUN, ...REFINED.map((r) => Math.floor(state.refined[r] / PARTS_RECIPE[r])));
-  const fabReason = partsBlockers(state, 1)[0]?.message ?? '';
+  const fabBlock = partsBlockers(state, 1)[0];
+  const lacking = REFINED.filter((r) => state.refined[r] < one[r]).map((r) => `${num(one[r] - state.refined[r])} ${REFINED_NAME[r].toLowerCase()}`);
+  const fabReason = fabBlock?.code === 'cost' && lacking.length ? `Short of ${lacking.join(', ')}. Refine raw stock in the Refinery first.` : (fabBlock?.message ?? '');
   const onLine = partsIncoming(state);
 
   const runs = state.jobs
@@ -488,7 +517,9 @@ function stationDrones(state: GameState): string {
   return `<div class="bays-line"><div class="bays">${bays}</div><p>${
     slots > 0
       ? `${state.drones.length} of ${slots} drones working. Drones gather on their own and deliver straight to the warehouse.`
-      : 'Build a Drone Bay to field gathering drones. They work a surveyed site on their own.'
+      : (state.station.modules['dronebay']?.upgradingJob ?? null) !== null
+        ? 'The Drone Bay is under construction. Drones can be assigned when it completes.'
+        : 'Build a Drone Bay to field gathering drones. They work a surveyed site on their own. <button class="link" data-act="tab" data-v="facilities">Build it under Facilities</button>'
   }</p></div>
     <div class="sites">${working}${sites || (working ? '' : empty('No sites yet', 'Survey deposits across the Shelf to open them to drones.'))}</div>`;
 }
@@ -549,7 +580,7 @@ function reclamationCard(state: GameState, node: string): string {
     const reasons = blockers
       .filter((b) => b.code !== 'cost' && b.code !== 'refined' && b.code !== 'parts')
       .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
-      .join('');
+      .join('') + shortLine(state, { credits: stage.credits }, { parts: stage.parts, refined: stage.refined });
     body = `<h4>Stage ${done + 1} of 3 · ${esc(stage.title)}</h4><p class="blurb">${esc(stage.text)}</p>
       <div class="upgrade"><div><div class="chips">${chips}</div><p class="fine">Pays +${stage.standing} standing with ${esc(FACTION_NAME[site.faction] ?? site.faction)} and ${stage.research} research.</p>${reasons}</div>
         <button class="primary" data-act="reclaim" data-v="${node}" ${blockers.length ? 'disabled' : ''}>Begin stage ${done + 1}</button></div>
@@ -637,16 +668,17 @@ function shipyardWrecks(host: Host): string {
       const blockers = st === 'yard' ? restoreBlockers(state, w.id) : [];
       const where =
         st === 'found' ? `Drifting at ${esc(NODE_BY_ID[w.node]?.name ?? w.node)}. Send a ship to tow it home.` : st === 'towed' ? 'Under tow to Tallow.' : 'In the fleet yard.';
-      const reasons = blockers
-        .filter((b) => b.code !== 'cost')
-        .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
-        .join('');
+      const reasons =
+        blockers
+          .filter((b) => b.code !== 'cost' && b.code !== 'parts')
+          .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
+          .join('') + (blockers.some((b) => b.code === 'cost' || b.code === 'parts') ? shortLine(state, restoreCost(w.id), { parts: restoreParts(w.id) }) : '');
       return `<article class="hull wreck tier-${hull?.rarity ?? 'common'}">
         <div class="hull-stage">${shipLayer(w.hull, host.thumb(w.hull), 'stage-ship wrecked')}${rarityTag(hull?.rarity ?? 'common')}<span class="cond">${esc(CONDITION_LABEL[w.condition] ?? w.condition)}</span></div>
         <div class="card-body"><h3>${esc(w.name)}</h3><p class="sub">${esc(hull?.className ?? w.hull)} · ${where}</p>
           <p class="blurb">${esc(w.blurb)}</p>
           <div class="upgrade"><div><div class="chips">${costChips(state, restoreCost(w.id))}${restoreParts(w.id) ? `<span class="chip${restoreParts(w.id) > state.parts ? ' short' : ''}">${restoreParts(w.id)} components</span>` : ''}<span class="chip quiet">${duration(restoreSeconds(state, w.id))}</span><span class="chip quiet">${RESTORE_PCT[w.condition]}% of a new build</span></div>${reasons}</div>
-            <button class="primary" data-act="restore" data-v="${w.id}" ${st === 'yard' && blockers.length === 0 ? '' : 'disabled'}>Restore</button></div>
+            ${st === 'found' ? towButton(state, w.id, w.node) : st === 'towed' ? towedLine(state, w.id) : `<button class="primary" data-act="restore" data-v="${w.id}" ${blockers.length === 0 ? '' : 'disabled'}>Restore</button>`}</div>
         </div>
       </article>`;
     })
@@ -686,10 +718,11 @@ function shipyardBlueprints(host: Host): string {
     .map((hull) => {
       const blockers = hullBlockers(state, hull.id);
       const locked = blockers.some((b) => b.code === 'not_unlocked');
-      const reasons = blockers
-        .filter((b) => b.code !== 'cost')
-        .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
-        .join('');
+      const reasons =
+        blockers
+          .filter((b) => b.code !== 'cost' && b.code !== 'parts')
+          .map((b) => `<p class="fine reason">${esc(b.message)}</p>`)
+          .join('') + (!locked && blockers.some((b) => b.code === 'cost' || b.code === 'parts') ? shortLine(state, hull.cost, { parts: hull.parts }) : '');
       const owned = state.flags.includes(`hull:${hull.id}`);
       const how = hull.storeOnly ? 'Store only' : owned ? 'Blueprint held' : WRECKS.some((w) => w.hull === hull.id) ? 'Recover a wreck to build' : 'No blueprint yet';
       const s = (label: string, value: number): string => `<div><span>${label}</span><b>${value > 0 ? value : '—'}</b></div>`;
@@ -808,7 +841,7 @@ function renderRefit(host: Host, ui: UiState, tab: string): string {
         const blockers = fabricationBlockers(state, m.id);
         const gate = blockers.find((b) => b.code === 'refinery_level');
         return `<div class="inv-row${gate ? ' locked' : ''}"><div>${moduleLine(m)}<span class="fine">${SLOT_LABEL[m.slot]} slot · ${num(state.inventory[m.id] ?? 0)} in store</span>
-          <div class="chips">${costChips(state, m.cost)}</div>${gate ? `<p class="fine reason">${esc(gate.message)}</p>` : ''}</div>
+          <div class="chips">${costChips(state, m.cost)}</div>${gate ? `<p class="fine reason">${esc(gate.message)}</p>` : blockers.some((b) => b.code === 'cost') ? shortLine(state, m.cost) : blockers[0] ? `<p class="fine reason">${esc(blockers[0].message)}</p>` : ''}</div>
           <button class="primary" data-act="fabricate" data-v="${m.id}" ${blockers.length ? 'disabled' : ''}>Fabricate</button></div>`;
       })
       .join('');
@@ -846,10 +879,10 @@ function renderRefit(host: Host, ui: UiState, tab: string): string {
             <button class="primary" data-act="fit" data-v="${ship.id}" data-slot="${def.slot}" data-m="${def.id}" ${blockers.length ? 'disabled' : ''}>Fit</button></div>`;
         })
         .join('')
-    : empty(
+    : `${empty(
         slotFilter ? `Nothing for the ${SLOT_LABEL[slotFilter].toLowerCase()} slot` : 'Station inventory is empty',
-        'Fabricate components on the Fabricate tab, or earn recovered hardware from contracts and activities.',
-      );
+        'Fabricate a module, then fit it here. Contracts and activities also pay out recovered hardware.',
+      )}<div class="empty-go"><button class="primary" data-act="tab" data-v="fabricate">Fabricate a module</button></div>`;
 
   const statBars = (Object.keys(STAT_LABEL) as StatId[])
     .map(
@@ -865,7 +898,7 @@ function renderRefit(host: Host, ui: UiState, tab: string): string {
         <div class="stage-title"><h2>${esc(ship.name)}</h2><p>${esc(hull?.className ?? '')} · ${esc(shipStatus(state, ship).text)}</p></div>
         <div class="stage-power"><span>Power</span><b>${budget.draw} / ${budget.capacity}</b>${bar(budget.capacity > 0 ? budget.draw / budget.capacity : 0, budget.draw > budget.capacity * 0.9 ? 'bad' : 'work')}</div>
       </div>
-      ${docked ? '' : '<div class="callout warn"><b>Not docked</b><p>Fittings can only change while the ship is idle at Tallow Station. Hold the ship on the map and choose Return to Tallow.</p></div>'}
+      ${docked ? '' : `<div class="callout warn"><b>Not docked</b><p>Fittings can only change while the ship is idle at Tallow Station.</p>${ship.job.kind === 'travelling' && ship.job.to === state.station.node ? '<p class="fine">On the way home now.</p>' : `<button class="primary small" data-act="go-home" data-v="${ship.id}">Return to Tallow</button>`}</div>`}
       <div class="stats">${statBars}</div>
       <h4>Slots</h4><div class="slot-grid">${slots}</div>
     </section>
@@ -951,10 +984,20 @@ function activityCard(state: GameState, def: ActivityDef): string {
       status = `<div class="actions">${able
         .map((s) => `<button class="primary small" data-act="activity" data-v="${s.id}" data-a="${def.id}">Send ${esc(s.name)}</button>`)
         .join('')}</div>`;
-    } else if (onStation.length) {
-      status = `<p class="fine reason">No idle ship here meets ${STAT_LABEL[def.stat].toLowerCase()} ${def.min}.</p>`;
     } else {
-      status = `<div class="actions"><button class="small" data-act="focus-node" data-v="${def.node}">Show ${esc(NODE_BY_ID[def.node]?.name ?? def.node)}</button></div>`;
+      // Nobody able is on site: offer to send the best free ship that qualifies.
+      const place = esc(NODE_BY_ID[def.node]?.name ?? def.node);
+      const show = `<button class="small" data-act="focus-node" data-v="${def.node}">Show ${place}</button>`;
+      const meets = (s: ShipInstance): boolean => shipStats(s)[def.stat] + (def.stat === 'scan' ? fleetScanBonus(state) : 0) >= def.min;
+      const going = state.ships.find((s) => s.job.kind === 'travelling' && s.job.to === def.node && meets(s));
+      const ship = state.ships
+        .filter((s) => s.job.kind === 'idle' && !s.run && s.node !== def.node && meets(s))
+        .sort((a, b) => shipStats(b).speed - shipStats(a).speed)[0];
+      const need = `${STAT_LABEL[def.stat].toLowerCase()} ${def.min}`;
+      if (going) status = `<p class="fine">${esc(going.name)} is on the way; start the run when it arrives.</p><div class="actions">${show}</div>`;
+      else if (ship) status = `<div class="actions"><button class="primary small" data-act="send-to" data-v="${ship.id}" data-node="${def.node}">Send ${esc(ship.name)} to ${place}</button>${show}</div>`;
+      else if (state.ships.some(meets)) status = `<p class="fine reason">Every ship with ${need} is busy. Free one to take this.</p><div class="actions">${show}</div>`;
+      else status = `<p class="fine reason">No ship has ${need} yet. Fit a module at Refit or build a hull that does.</p><div class="actions">${show}</div>`;
     }
   }
 

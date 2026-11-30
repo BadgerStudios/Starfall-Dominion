@@ -100,3 +100,35 @@ export const HULL_RARITY_LABEL: Record<string, string> = {
 export function rarityTag(rarity: string): string {
   return `<span class="rar rar-${rarity}">${HULL_RARITY_LABEL[rarity] ?? rarity}</span>`;
 }
+
+/**
+ * One line naming what a disabled button is short of, with a button to the
+ * place that fixes it, so a red chip is never the only explanation.
+ */
+export function shortLine(state: GameState, cost: Cost, extra: { parts?: number; refined?: Partial<Record<string, number>> } = {}): string {
+  const out: string[] = [];
+  let go = '';
+  if (cost.credits && cost.credits > state.credits) {
+    out.push(`${num(cost.credits - state.credits)} credits`);
+    go ||= `<button class="link" data-act="goto" data-v="station:market">Sell at the Market</button>`;
+  }
+  for (const r of RESOURCES) {
+    const amount = cost[r];
+    if (amount && amount > state.stock[r]) {
+      out.push(`${num(amount - state.stock[r])} ${RESOURCE_NAME[r].toLowerCase()}`);
+      go ||= `<button class="link" data-act="goto" data-v="station:market">Buy at the Market</button>`;
+    }
+  }
+  for (const [k, amount] of Object.entries(extra.refined ?? {})) {
+    const have = (state.refined as Record<string, number>)[k] ?? 0;
+    if (amount && amount > have) {
+      out.push(`${num(amount - have)} ${(REFINED_NAME as Record<string, string>)[k]?.toLowerCase() ?? k}`);
+      go ||= `<button class="link" data-act="goto" data-v="station:production">Refine at Production</button>`;
+    }
+  }
+  if (extra.parts && extra.parts > state.parts) {
+    out.push(`${num(extra.parts - state.parts)} hull components`);
+    go = `<button class="link" data-act="goto" data-v="station:production">Make components</button>`;
+  }
+  return out.length ? `<p class="fine reason">Short of ${out.join(', ')}. ${go}</p>` : '';
+}

@@ -12,7 +12,8 @@
  * Routes: /api/register, /api/login, /api/state, /api/command(s) for the solo
  * campaigns; /api/social/... (chat, players, alliance, market) for the shared
  * layer in server/social.ts and (profile, friends, presence) for
- * server/profiles.ts; /admin/... when ADMIN_TOKEN is set.
+ * server/profiles.ts; /admin/... when ADMIN_TOKEN is set or on ADMIN_PORT. The
+ * staff page (server/admin.ts) is GET /admin/ behind the same gate.
  *
  * Put a reverse proxy with TLS in front of this in production; it speaks plain HTTP.
  */
@@ -25,6 +26,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { brotliCompressSync, constants as zlib, gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import type { GameState } from '../src/sim/types';
+import { ADMIN_HTML, ADMIN_PAGE_HEADERS, loopbackAdminOk } from './admin';
 import { Profiles } from './profiles';
 import type { BlockRow, FriendRequestRow, FriendRow, ProfileRow } from './profiles';
 import { Social } from './social';
@@ -1053,8 +1055,16 @@ const handler: RequestListener = (req, res) => {
       return reply(res, hooked);
     }
 
-    if (path.startsWith('/admin/')) {
+    if (path === '/admin' || path.startsWith('/admin/')) {
       if (!isAdmin(req)) return send(res, 404, { error: 'Not found.' });
+      if ((req.method === 'GET' || req.method === 'HEAD') && (path === '/admin' || path === '/admin/' || path === '/admin/ui')) {
+        if (path === '/admin') {
+          res.writeHead(308, { location: '/admin/', 'cache-control': 'no-store' });
+          return res.end();
+        }
+        res.writeHead(200, ADMIN_PAGE_HEADERS);
+        return res.end(req.method === 'HEAD' ? undefined : ADMIN_HTML);
+      }
       if (req.method === 'GET' && path === '/admin/payments') return send(res, 200, shop.recent(Number(url.searchParams.get('limit') ?? 50)));
       if (req.method === 'GET' && path === '/admin/stats') {
         const accounts = store.allAccounts();
@@ -1074,20 +1084,17 @@ const handler: RequestListener = (req, res) => {
       }
       if (req.method === 'GET' && path === '/admin/chat') {
         const ch = url.searchParams.get('channel') ?? 'shelf';
-        return send(res, 200, store.chatSince(ch, Math.max(0, Number(url.searchParams.get('since') ?? 0)), 200));
+        const since = Math.max(0, Number(url.searchParams.get('since') ?? 0)) || 0;
+        // Without a cursor, the newest 200 (a channel keeps at most CHAT_KEEP rows); with one, the next 200 after it.
+        return send(res, 200, since > 0 ? store.chatSince(ch, since, 200) : store.chatSince(ch, 0, 1000).slice(-200));
       }
-      if (req.method === 'GET' && path === '/admin/reports') {
-        return send(
-          res,
-          200,
-          world
-            .auditTail(500)
-            .filter((r) => r.type === 'report')
-            .map((r) => {
-              const [id, name, ...why] = r.detail.split(':');
-              return { at: r.at, by: store.accountById(r.accountId)?.name ?? `#${r.accountId}`, targetId: Number(id), target: name, reason: why.join(':') };
-            }),
-        );
+      if (req.method === 'GET' && path === '/admin/reports') return send(res, 200, social.reportsAdmin());
+      if (req.method === 'POST' && path === '/admin/reports/resolve') {
+        const body = await readJson(req);
+        if (!body) return send(res, 400, { error: 'Bad request.' });
+        const done = social.resolveReport(body['reporterId'], body['at'], body['action']);
+        logLine('admin', `resolve report by #${Number(body['reporterId'])} at ${Number(body['at'])}: ${done.ok ? done.value.resolved : done.error}`);
+        return reply(res, done);
       }
       if (req.method === 'POST' && path === '/admin/announce') {
         const body = await readJson(req);
@@ -1103,7 +1110,18 @@ const handler: RequestListener = (req, res) => {
         logLine('admin', `grant ${String(body?.['productId'] ?? '')} to #${Number(body?.['accountId'])} ${granted.ok ? 'ok' : granted.error}`);
         return reply(res, granted);
       }
-      if (req.method === 'GET' && path === '/admin/players') return send(res, 200, world.players());
+      if (req.method === 'GET' && path === '/admin/players') {
+        const accounts = new Map(store.allAccounts().map((a) => [a.id, a]));
+        const now = Date.now();
+        return send(
+          res,
+          200,
+          world.players().map((p) => {
+            const until = store.muteUntil(p.id);
+            return { ...p, lastSeen: accounts.get(p.id)?.lastSeen ?? 0, createdAt: accounts.get(p.id)?.createdAt ?? 0, mutedUntil: until > now ? until : 0 };
+          }),
+        );
+      }
       if (req.method === 'GET' && path === '/admin/economy') return send(res, 200, world.economy());
       if (req.method === 'GET' && path === '/admin/audit') return send(res, 200, world.auditTail(Number(url.searchParams.get('limit') ?? 100)));
       if (req.method === 'POST' && (path === '/admin/ban' || path === '/admin/unban')) {
@@ -1139,7 +1157,10 @@ const server = tls
 
 if (ADMIN_PORT > 0) {
   createServer((req, res) => {
-    (req as IncomingMessage & { [LOCAL_ADMIN]?: boolean })[LOCAL_ADMIN] = true;
+    // Trusted without a token, but only for requests that cannot come from another web page (see server/admin.ts).
+    if (loopbackAdminOk(header(req, 'host'), header(req, 'origin'), header(req, 'sec-fetch-site'))) {
+      (req as IncomingMessage & { [LOCAL_ADMIN]?: boolean })[LOCAL_ADMIN] = true;
+    }
     handler(req, res);
   }).listen(ADMIN_PORT, '127.0.0.1', () => logLine('start', `control panel port 127.0.0.1:${ADMIN_PORT}`));
 }
