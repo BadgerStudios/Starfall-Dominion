@@ -2005,3 +2005,44 @@ p.reason .link {
   padding: 0;
   min-height: 0;
 }
+
+/* Laptops: the alert tickets keep to one row between the fleet panel and the radar. */
+@media (min-width: 901px) and (max-width: 1440px) {
+  #needs {
+    left: calc(var(--rail) + 292px);
+    right: 236px;
+    transform: none;
+    max-width: none;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .need {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  .need-go {
+    padding: 7px 4px 7px 13px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .need-go span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .need-go b {
+    min-width: 19px;
+  }
+
+  .need-x {
+    padding-right: 10px;
+    padding-left: 2px;
+  }
+}
