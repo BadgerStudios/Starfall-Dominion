@@ -1919,3 +1919,53 @@ button.primary:disabled {
     width: auto;
   }
 }
+
+/* ------------------------------------------- chat: middle of the left side */
+
+/* Desktop: Chat is a rail button; the panel opens beside the rail, centred. */
+#chatbar {
+  left: calc(var(--rail) + 12px);
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  z-index: 14;
+}
+
+#chatbar .chat-tab {
+  display: none;
+}
+
+#chatbar .chat-panel {
+  position: absolute;
+  left: 0;
+  right: auto;
+  top: 0;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: 380px;
+  height: min(500px, 62vh);
+}
+
+/* The feed goes back to the bottom corner now chat has left it. */
+#ticker {
+  bottom: 16px;
+}
+
+@media (max-width: 900px) {
+  /* Phone: Chat is in the bottom bar, so no extra edge tab. */
+  #chatbar {
+    left: 0;
+    top: 50%;
+    bottom: auto;
+  }
+
+  #chatbar .chat-panel {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    top: 50%;
+    bottom: auto;
+    width: auto;
+    height: min(460px, 60vh);
+  }
+}

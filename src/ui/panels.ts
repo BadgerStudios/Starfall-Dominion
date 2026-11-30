@@ -256,6 +256,7 @@ export function renderRail(host: Host, ui: UiState): string {
   }).join('');
   return `
     ${dest}
+    <button data-act="chatbar" class="dest dest-chat${ui.chatbar ? ' on' : ''}" aria-expanded="${ui.chatbar}" title="Chat (/)"><span class="dest-gem">${icon('chat', 20)}</span><span class="dest-name">Chat</span>${!ui.chatbar ? badge.shelf : ''}</button>
     <span class="spacer"></span>
     <button data-act="menu" class="dest${ui.menuOpen ? ' on' : ''}" aria-expanded="${ui.menuOpen}" title="Menu"><span class="dest-gem">${icon('menu', 20)}</span><span class="dest-name">Menu</span></button>
     ${
