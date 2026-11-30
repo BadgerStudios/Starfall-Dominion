@@ -15,7 +15,7 @@ import '@fontsource/barlow-semi-condensed/latin-600.css';
 import { HULLS } from './content';
 import { renderHullThumbnails } from './render/hulls';
 import { SystemView, type Quality, DEFAULT_LENSES, type Lenses } from './render/systemView';
-import { advance, createGame, dispatch, migrate } from './sim/engine';
+import { CURRENT_SCHEMA, advance, createGame, dispatch, migrate } from './sim/engine';
 import type { Command, GameState, SimEvent } from './sim/types';
 import { Ui } from './ui/app';
 import { loadArtIndex, setArtQuality } from './ui/art';
@@ -131,7 +131,11 @@ function boot(): void {
 
   const adopt = (next: unknown): void => {
     if (typeof next !== 'object' || next === null) return;
-    state = next as GameState;
+    // A server not yet restarted onto this build sends an older schema: bring it
+    // forward so the screens find every field (tokens, scrip, ...) they expect.
+    const incoming = next as GameState;
+    if (typeof incoming.schema === 'number' && incoming.schema < CURRENT_SCHEMA) migrate(incoming);
+    state = incoming;
     displayClock = state.time;
     ui.invalidate();
   };

@@ -753,7 +753,7 @@ export class Ui {
         </section>
       </div>
       <div class="title-actions"><button data-act="settings">Settings</button></div>
-      <p class="title-foot">Build 0.11${on.signedIn ? ` · signed in as ${esc(on.name)}` : ''}</p>
+      <p class="title-foot">Build 0.14${on.signedIn ? ` · signed in as ${esc(on.name)}` : ''}</p>
     </div>`;
   }
 

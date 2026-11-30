@@ -1603,3 +1603,106 @@ button.primary:disabled {
     grid-row: 1 / span 2;
   }
 }
+
+/* ---- debug pass: layout faults found by the screen sweep ---- */
+
+/* The Next plaque never runs into the chat tab or the panels on narrower desktops. */
+#hint {
+  max-width: min(680px, calc(100% - 2 * (var(--rail) + 150px)));
+}
+
+#drawer .sheet-head {
+  padding-right: 18px;
+}
+
+@media (max-width: 900px) {
+  /* Sheets fill the phone: the spine is at the bottom, not the left. */
+  #drawer {
+    inset: var(--top) 0 64px 0;
+  }
+
+  #drawer .screen.sheet {
+    left: 0;
+    right: 0;
+    width: 100%;
+  }
+
+  #drawer .screen-body {
+    padding: 14px 12px 40px;
+  }
+
+  #drawer .sheet-sub .tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 100%;
+  }
+
+  #drawer .sheet-sub {
+    padding: 0 8px;
+  }
+
+  /* Every card grid and two-column layout becomes one column. */
+  #drawer .grid.cards,
+  #drawer .grid,
+  #drawer .two-col,
+  #drawer .ov-grid,
+  #drawer .flows,
+  #drawer .codex-list,
+  #drawer .stat-grid,
+  #drawer .chain,
+  #drawer .away-tiles {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  #drawer .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  /* List and detail stack instead of sitting side by side. */
+  #drawer .split {
+    display: flex;
+    flex-direction: column;
+  }
+
+  #drawer .split-list {
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+
+  /* Wide tables scroll inside themselves. */
+  #drawer table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  #drawer img {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  #drawer .split > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #drawer .split-list {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+/* Laptops: an older rule pushed the plaque to the left over Chat. Keep it centred. */
+@media (min-width: 901px) and (max-width: 1320px) {
+  #hint {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: 22px;
+    max-width: min(640px, calc(100% - 2 * (var(--rail) + 120px)));
+  }
+
+  #app.commanding #hint {
+    transform: translateX(-50%) scale(0.9);
+  }
+}
