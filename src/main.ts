@@ -335,6 +335,8 @@ function boot(): void {
     },
     async checkout(productId: string): Promise<string | null> {
       if (!isOnline()) return 'Sign in to the Shelf first.';
+      // Google Play requires its own billing for in-app purchases; until that is wired, the app does not sell scrip.
+      if ('Capacitor' in window) return 'Scrip cannot be bought in the Android app yet. Tokens and cosmetics bought with scrip still work here.';
       try {
         const r = await api('./api/store/checkout', { productId });
         const url = String(r.data['url'] ?? '');
